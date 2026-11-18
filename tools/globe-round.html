@@ -32,8 +32,8 @@
 <script type="module">
 import * as THREE from '../vendor/three.module.min.js';
 import { PostStack } from '../src/post.js';
-import { PRESETS } from '../src/daynight.js';
-import { StreetFurniture, LAMP_GLOBES, LAMP_GLOBE_LEVEL, globeMeanArea, patchGlobeImpostor } from '../src/streetfurniture.js';
+import { PRESETS, daylightLux, photocellLit } from '../src/daynight.js';
+import { StreetFurniture, LAMP_GLOBES, LAMP_GLOBE_LEVEL, GLOBE_FINISH_BEFORE, globeMeanArea, patchGlobeImpostor } from '../src/streetfurniture.js';
 import * as RM from './globe-round-math.mjs';
 
 const W = 1600, H = 900, K = 8;
@@ -261,8 +261,12 @@ try {
     show(arm);
     fur.poles.visible = fur.arms.visible = false;
     fur.setGlobeLevel(LAMP_GLOBE_LEVEL);
-    setEmissive(p.lampsOn ? fur.headMat.emissiveIntensity : 0);
-    if (!p.lampsOn) fur.headMat.emissiveIntensity = 0;
+    // #142: the globe is lit where the district's PHOTOCELL lights it, read off this page's own sun and sky
+    // (white, at the preset's sunLux and skyLux) — not by `lampsOn`, the cars' switch, which is on at dusk
+    // while the street lamps are not. So dusk shades an unlit globe, as the district now draws it.
+    const lit = photocellLit(daylightLux(p.sunLux, p.elevation, p.skyLux));
+    setEmissive(lit ? fur.headMat.emissiveIntensity : 0);
+    if (!lit) fur.headMat.emissiveIntensity = 0;
     const d = sunDir(p);
     sun.position.set(g171.x + d.x * 50, g171.y + d.y * 50, g171.z + d.z * 50);
     sun.target.position.copy(g171);
@@ -273,6 +277,12 @@ try {
     const x0 = Math.floor(g.on.sx - half), y0 = Math.floor(g.on.sy - half), w = 2 * half, h = w;
     const rt = floatTarget(w, h);
     camera.setViewOffset(W, H, x0, y0, w, h);
+    // #142 round 2: this compares GEOMETRY, the impostor against a 96x64 sphere in a plain material, so the
+    // shipped head is drawn in the finish that plain material has: GLOBE_FINISH_BEFORE, 0xd8d2c4 with no
+    // transmitted light (the sun casts nothing here, so the shadow term is moot). The shipped finish is
+    // tools/globe-glass.mjs's to judge, against a white ball.
+    const finish = fur.globeFinishReport();
+    if (arm === 'shipped') fur.setGlobeFinish(GLOBE_FINISH_BEFORE);
     renderer.setRenderTarget(rt);
     renderer.setClearColor(0x000000, 1);
     renderer.clear();
@@ -280,6 +290,7 @@ try {
     const f = new Float32Array(w * h * 4);
     renderer.readRenderTargetPixels(rt, 0, 0, w, h, f);
     renderer.setRenderTarget(null);
+    fur.setGlobeFinish(finish);
     camera.clearViewOffset();
     rt.dispose();
     sun.intensity = 0;

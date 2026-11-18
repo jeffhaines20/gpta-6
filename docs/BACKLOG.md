@@ -6566,6 +6566,286 @@ play. And at night nothing darkens the road under a car once #138's guard stops 
 through the sill: the lamps cast no shadow, so a contact term for cars (an occlusion footprint) is the
 candidate there. Order: #141 first, then #138 re-reviewed with both arms carrying it.
 
+### #142 OPEN, ROUND 2 BUILT, NOT YET BLIND-REVIEWED: AN UNLIT GLOBE AS A FROSTED SHELL — it takes the sun's shadow, its colour is neutral, and it passes on the light it does not reflect; the photocell is unchanged
+
+**Built on wip/dusk-142 (f8b440a for the code, 46e520c for the captures), with the working branch merged in at 8d0f36a; not merged.** Round 1's
+photocell stands as it was. This round answers the blind review that refused it: an unlit globe read as an
+"orange, opaque ball" where the lit one read as glass. Every number here is linear light within one frame, and
+every statistic is read with one instrument, `tools/globe-glass-stats.mjs`. It is used offline, on the district
+page and on the gate's page:
+
+- **globe pixels:** the projected circle less 0.7 px of rim, inside the reviewer's box, with occluders dropped
+  (anything at or under 0.25 of the median);
+- **caps:** where |n_y| > 0.4;
+- **under/top:** the under cap's luminance over the top cap's;
+- **cast:** (R-B)/(R+G+B) of the under cap;
+- **globe/sky:** the globe's luminance over the reviewer's sky box.
+
+**The reviewer's statistics, reproduced on round 1's own frames, in its own boxes** (`globe-glass --reviewer`;
+mine against the reviewer's in brackets):
+
+    corridor main (leaf dropped, 74 px)   lit  0.573 (0.625)  0.435 (0.438)  0.814 (0.82)    unlit 0.397 (0.473)  0.535 (0.541)  0.588 (0.59)
+    fivepoints top-left                   lit  0.509 (0.53)   0.444 (0.436)  0.659 (0.659)   unlit 0.370 (0.377)  0.552 (0.538)  0.546 (0.537)
+    fivepoints left (the box crops it)    lit  0.584 (0.506)  0.411 (-)      0.637 (0.636)   unlit 0.450 (0.39)   0.489 (-)      0.512 (0.508)
+
+- **globe/sky** agrees within 0.009 at all six readings.
+- **The cast** agrees within 0.014 at the four the reviewer gave.
+- **under/top** agrees on the best-resolved globe, fivepoints top-left (0.021 and 0.007).
+- It does not agree on the other two: corridor reads 0.05-0.08 low, where the leaf takes 74 of 265 px, and left
+  reads 0.06-0.08 high, where the box cuts the globe. The cap mask decides the absolute value, and the
+  reviewer's mask is not known.
+- **What reproduces at every globe is the gap between the arms:**
+
+      corridor     0.176 against the reviewer's 0.152
+      top-left     0.139 against 0.153
+      left         0.134 against 0.116
+
+  That gap is what the gate below is built on: each check compares two arms on one page, not an absolute
+  under/top.
+
+**The three terms, one at a time, in the district** (`globe-glass --district`, docs/globe-glass-r2-terms.json).
+The setup:
+
+- **Load and cameras:** one page load per hero camera, with clouds frozen, no traffic and no pedestrians.
+- **Hours:** each hour settled, then every finish applied through the module's own lever `setGlobeFinish`, and
+  the composited frame read back.
+- **Globes:** the three globes are the ones nearest the reviewer's boxes. Fivepoints' left globe is lamp 831
+  here and was 837 in round 1's frames, the same globe at the same 65.27, 281.89 px: #148 removed six lamps.
+- **The probe's gain:** it ran the transmitted light at 0.55, and the shipped gain (below) is 0.5516.
+
+Each cell is under/top, cast, globe/sky. The columns are corridor main, fivepoints top-left and fivepoints left.
+
+    DUSK (the photocell holds the street lamps off)
+    before           0.488 0.531 0.554   0.369 0.551 0.544   0.450 0.489 0.512
+    +shadow          0.422 0.474 0.467   0.309 0.503 0.477   0.396 0.444 0.449
+    +neutral         0.481 0.481 0.549   0.363 0.508 0.541   0.445 0.452 0.510
+    +transmit        0.738 0.362 0.816   0.540 0.370 0.689   0.572 0.361 0.643
+    all three        0.689 0.248 0.720   0.487 0.266 0.623   0.527 0.269 0.580
+    before, lit      0.695 0.433 0.770   0.508 0.443 0.657   0.583 0.412 0.636    <- the globe lit on the same page, as in the build the review preferred
+    GOLDEN (unlit in every build)
+    before           0.535 0.312 0.336   0.516 0.321 0.507   0.547 0.300 0.520
+    +shadow          0.529 0.310 0.330   0.502 0.327 0.488   0.530 0.306 0.496
+    +neutral         0.529 0.238 0.334   0.512 0.263 0.505   0.545 0.250 0.518
+    +transmit        0.977 0.255 0.840   0.777 0.240 0.860   0.678 0.240 0.784
+    all three        0.840 0.137 0.614   0.773 0.190 0.848   0.670 0.194 0.769
+    NIGHT: 1.010 0.003 1.059 / 1.000 0.003 4.100 / 0.998 0.004 4.096 under all seven finishes, byte for byte
+
+Read term by term:
+
+- **The shadow alone takes 8-11% off the top cap and 20-23% off the underside at dusk.** At a 3.2-degree sun
+  the direct beam reaches both caps nearly equally, so removing it takes a larger share of the dimmer underside.
+  That makes the globe look MORE like a ball by under/top (0.488 -> 0.422). It is right all the same: these
+  globes stand in street canyons whose buildings shade them from a sun that low, and before this round they
+  took the whole beam wherever they stood (round 1's 16-19% "direct sun" was that).
+- **The neutral colour alone moves only the cast**, by 0.04-0.05, so most of the orange is the light and not
+  the paint.
+- **The transmitted light is the term that does the work.** It moves all three statistics, and it is what turns
+  the cast: alone, 0.36-0.37 against 0.49-0.55, because the glow is the MEAN irradiance over the sphere, and the
+  mean is mostly sky.
+- **All three together put the unlit globe's underside under the reviewer's 0.33 white bound at every globe
+  (0.248-0.269).** That is under the lit build's 0.41-0.44. Its under/top (0.49-0.69) is within 0.06 of the lit
+  build's at each globe, and around the reviewer's shell model of 0.55 (mean 0.568). Its globe/sky stays under
+  the lit build's (0.58-0.72 against 0.64-0.77), as an unlit globe should.
+- **Night is identical to the byte under every finish.** That is evidence only up to the clip, because the lit
+  globe is at 0.99 of white there, so the gate re-measures it below the clip.
+
+**What shipped: `GLOBE_FINISH` in src/streetfurniture.js, three terms, each its own lever (`setGlobeFinish`).**
+`GLOBE_FINISH_BEFORE` is kept as a value so a tool can draw the build before.
+
+1. **The shadow, looked up at the ray's hit.** The heads now receive the sun's shadow. They cannot do it the way
+   three does, at the vertex: every vertex of a globe card is the globe's centre, inside the sphere and behind
+   the disc the globe casts in the sun's pass, so a globe would shade itself in full sun. The lighting chunk's
+   shadow coordinate is therefore rebuilt at the hit, offset along the sphere's normal by the shadow's own
+   normalBias. The seam is asserted and asserted unique.
+2. **A neutral shell, 0xd2d2d2.** It has 0xd8d2c4's luminance (linear 0.6445 against 0.6468) and none of its
+   cast (0 against 0.0715).
+3. **The light the shell passes on.** It is a uniform glow at `uGlobeTransmit` x the shell's diffuse colour x the
+   MEAN irradiance over the sphere / pi. The mean is the environment and the hemisphere lights averaged over
+   six axes, plus a quarter of each direct beam, shadowed at the pole that faces it. It is added after
+   `lights_fragment_end`.
+   - A thin diffusing shell of reflectance R and transmittance T, with the light that enters reflected around
+     inside it, glows at T^2 / (1 - R) of that mean.
+   - The gain is DERIVED, not picked (`globeShellGain`). A shell that absorbs nothing has T = 1 - R, which makes
+     the gain (1 - R) / R. That is 0.5516 for 0xd2d2d2, where the probe had used 0.55.
+   - At that gain the sphere hands back exactly the light it receives, because R x E(N) averages to R x the mean
+     over a sphere. So in a uniform field it is exactly as bright as a white ball, and the gate measures that.
+   - It is an UPPER bound. Real opal glass absorbs some of what it does not reflect, and how much a lamp globe
+     absorbs is not measured here. No source for it was read: the one a search turned up, a university lighting
+     guide, returned 404.
+   - At night the lit globe's own emission swamps the glow (below).
+
+**The gate: `tools/globe-glass.mjs` on `tools/globe-glass.html`, 16 of 16 in 4.5 s.**
+
+- **The scene.** The module's own lamp stands beside a white ball of the same radius, a plain
+  MeshStandardMaterial and the opaque reference the reviewer's bounds are about. The colour arms use a grey
+  ball of the shell's own luminance instead. Each subject is seen head on by its own camera, and both stand
+  under the dusk preset's light:
+  - its sun, at its 3.2-degree elevation and casting with the district's own SUN_SHADOW (a 0.117 m texel, its
+    normalBias);
+  - its sky and ground colours as a hemisphere light;
+  - a gradient dome that is both the environment and the visible sky beside the ball.
+- **The arms.** Thirteen arms come off one load, and each is the shipped finish with ONE term changed. Each
+  check reads one term against its own known-bad, and every known-bad runs on every pass.
+
+    arm               globe: under/top   cast    globe/sky   sun side  |  ball: under/top   cast    ball/sky
+    ship                       0.567   0.0403     1.295     0.1251   |         0.434   0.1906     1.388   white
+    before                     0.439   0.2612     0.905     0.0907   |         0.434   0.1906     1.388   white
+    shadow off                 0.571   0.0536     1.312     0.1256   |         0.434   0.1906     1.388   white
+    transmit off               0.435   0.1919     0.901     0.0900   |         0.435   0.1920     0.901   grey, both unshadowed
+    0xd8d2c4, transmit off     0.439   0.2612     0.905     0.0907   |         0.435   0.1920     0.901   grey, both unshadowed
+    ship, wall                 0.498  -0.1953     1.001     0.0854   |         0.317  -0.1418     0.998   white
+    shadow off, wall           0.571   0.0536     1.312     0.1256   |         0.317  -0.1418     0.998   white
+    furnace (uniform field)    globe over ball x1.0000; the build before x0.6511; twice the gain x1.3550
+    night, lit                 x1.0000 of the build before's mean, cast 0.3185 in both, top cap 0.399 (no clip)
+    night, unlit               0.0000 of the lit globe
+
+What it asserts (16 checks, with a selftest of 25 on the instrument and on doctored reports):
+
+- **The shadow.**
+  - A wall between the sun and the lamp shades the globe's sun side as it shades the ball's.
+  - With the term off, the wall changes nothing on the globe.
+  - In open sun, the lookup at the hit takes nothing off a sunlit globe.
+- **The colour.**
+  - With the transmitted light and the shadow held off on both subjects, the underside's cast is that of a
+    neutral grey ball of the shell's luminance.
+  - 0xd8d2c4 reads 0.04 or more warmer than that grey ball.
+  - The shipped underside is no more orange than white in the same light: the reviewer's bound, defined on
+    this page's own white. The build before fails it.
+- **The transmitted light.**
+  - under/top lifts by at least 0.10 over the ball's, and with the light off it is the ball's.
+  - globe/sky rises by x1.10 over the build before, and without the light it does not.
+  - In a uniform field the lossless shell is as bright as the white ball, while the build before reads its
+    albedo and twice the gain reads brighter than white. That last one is energy, measured: the furnace test.
+- **The night.** Read through a linear tone map at an exposure that puts the lit globe at 0.4, so below the
+  clip, a lit globe's mean is within 1% of the build before's and its cast within 0.01. An unlit globe at night
+  is a small fraction of it.
+
+**Two wrong versions of the page, both found by the page itself.**
+
+1. **One camera between the globe and the ball.** It saw the globe 5.7 degrees from its sunward side and the
+   ball 5.7 degrees from the other side, under a sun on the right.
+   - **What it printed:** the colour check passed at 0.0115 of cast against the white ball, then at 0.0104
+     against a grey ball of the shell's albedo, both under a 0.012 bound. I wrote "0.010 of cast, the two
+     shadow paths" into the page and the gate.
+   - **What it was:** that 0.010 is two terms of opposite sign. With the shadow off on both subjects the view
+     alone put the shell 0.031 warmer than a grey ball of its own albedo (0.2063 against 0.1755). The shadow
+     paths were the other term, -0.021, below. Both comments now state the two terms (46e520c).
+   - **The fix:** each subject is seen head on by its own camera. Unshadowed, the impostor and a 128x96 sphere
+     in the same grey then match to the fourth decimal: under/top 0.435 and 0.435, cast 0.1919 and 0.1920, top
+     cap 0.10265 and 0.10264.
+   - **The rule:** an A/B of two subjects needs each subject seen the same way, or the view is a term in it. A
+     small residual can be two large terms cancelling.
+2. **`flat` is a reserved word in GLSL ES 3.0.** The sky dome's uniform took the page down on its first run,
+   so it is `uFlat` now.
+
+**One residual the gate prices rather than removes: the shell shades its own terminator.** In open sun, head
+on, with the transmitted light held off:
+
+- the shell loses 1.7% off its top cap and 3.9% off its underside, and reads 0.021 bluer underneath;
+- the grey ball is identical with its shadow on and off;
+- with the light on, the loss is 1.3% and 2.1%, and the sun side 0.4%, which the gate allows up to 3%.
+
+**The cause.** The shell's shadow-map depth is its own FRONT surface (`globeDepthMaterial`), so near the
+terminator the PCF taps compare the hit with the sphere bulging toward the sun beside it. A three mesh draws its
+BACK faces into the map. At dusk in the district the term takes 8-11% and 20-23% off, so building shade is most
+of it. Moving the globe's depth to its back surface is #140/#141's shadow to re-derive, so it is not done here.
+
+**Restated in the same change:**
+
+- `tools/globe-round.html`'s shading section compares the impostor's GEOMETRY against a 96x64 sphere in a
+  plain 0xd8d2c4 material. It now draws the shipped head in that plain material's finish
+  (`GLOBE_FINISH_BEFORE`) for the comparison and restores it after, so it keeps measuring geometry. The finish
+  is globe-glass's to judge.
+- `mutation-sweep`'s `globe-unpatched` row had gone STALE, because the material is now built before it is
+  patched (the finish's uniform has to be on it first). It is repointed by its intent: the patch line dropped.
+
+**Mutation rows, each run alone.** Each row ran through `--only`, so through the whole 58-entry list, in 2.8-3.6 minutes, with the tree clean after
+every one. All six are caught, and the five new ones by globe-glass alone. The sweep prints only the first
+check a row trips, so for the three rows marked * the rest were named by applying the row by hand:
+
+    globe-shadow-off       the wall, the globe x1.000 against the ball's x0.614
+    globe-shadow-centre *  open sun x0.723 (a lookup at the centre shades a sunlit globe by 28%), the wall x0.940,
+                           and the lift (+0.087)
+    globe-warm             the colour, 0.2612 against the grey ball's 0.1920
+    globe-transmit-off  *  the derivation (0 against 0.5516), the lift (-0.009), globe/sky, and the furnace
+    globe-transmit-mean *  the clip (a byte at 255), the wall (x0.830, under half the ball's drop), and the
+                           furnace (x2.791 of a white ball)
+    globe-unpatched        (repointed) globe-level, globe-round and globe-glass
+
+Nothing else on the list reads an unlit globe, which is why the five new rows fall to one gate. globe-level
+lights it, and globe-round now compares its geometry in the plain material's finish.
+
+**Captures, two page loads per framing, and why not one.**
+
+- **The arms:**
+  - BEFORE is `d142r2b`, the working branch at 8d0f36a: today's build, with the street lamps lit at dusk by
+    `lampsOn`. It is served from an export.
+  - AFTER is `d142r2`, this tip: the photocell plus the frosted shell.
+  - Both are captured at corridor and fivepoints, at dusk, night and golden, with no traffic and no
+    pedestrians, and the cloud deck pinned at 20 s in both.
+- **One load was possible and was not taken.** Every rendering difference between the two builds is switchable
+  at runtime: the street-lamp switch in `TimeOfDay.apply()`, the pool's per-frame switch and the finish. But an
+  emulated BEFORE is not the build, and the real one is in hand.
+- **The two-load protocol registers here.** Round 1's pair, built the same way, differed by 10 isolated pixels
+  at corridor night, and this one by none (below).
+
+The reviewer's three statistics in its own boxes on the pair, `globe-glass --reviewer` with GG_PAIR
+(docs/globe-glass-reviewer-d142r2b-d142r2.json). Each cell is under/top, cast, globe/sky:
+
+                       BEFORE d142r2b         AFTER d142r2
+    corridor main
+      dusk             0.695 0.435 0.771      0.689 0.249 0.722     the lit build against the frosted unlit globe
+      golden           0.531 0.314 0.336      0.839 0.137 0.615     unlit in both: the finish alone
+      night            1.010 0.003 1.059      1.010 0.003 1.059
+    fivepoints top-left
+      dusk             0.509 0.444 0.659      0.488 0.267 0.625
+      golden           0.510 0.322 0.507      0.775 0.189 0.850
+      night            1.000 0.003 4.100      1.000 0.003 4.100
+    fivepoints left
+      dusk             0.584 0.411 0.637      0.528 0.268 0.581
+      golden           0.547 0.300 0.521      0.670 0.194 0.770
+      night            0.998 0.004 4.096      0.998 0.004 4.096
+
+**What changed in the frame.** Pixels over 4/255, counted against round 1's projected globe circles plus
+1.5 px (a one-off count, not a committed tool):
+
+    corridor    night     0 px, and the largest difference anywhere is 1 level
+    fivepoints  night    14 px in specks round (490-610, 586-608), the red car round 1's reviewer also found
+    corridor    golden  557 px, 524 on a globe
+    fivepoints  golden 2,502 px, 2,388 on a globe
+    corridor    dusk    654 px, 524 on a globe
+    fivepoints  dusk   3,186 px, 2,388 on a globe
+
+- **Night is the control and holds.** So two page loads register here to the level.
+- **Golden is the finish alone.** Every globe is brighter: luma 152 -> 196 on the top-left one. At fivepoints
+  most of the 114 px off a globe hug the two nearest globes, as their bloom; the rest are specks of up to 19 px
+  that I did not attribute.
+- **Dusk is the finish plus round 1's photocell.** Two things go off besides the globes:
+  - a lamp's specular lobe on corridor's facade, 66 px round (1040-1080, 400-440), max 129, luma 76.6 -> 37.5;
+  - #148's hotspot at fivepoints, 616 px at (1120-1160, 240-320), max 146: a lamp's glint on building 401's
+    wall at grazing incidence, and the reviewer's one mark against the lit build.
+
+**The blind set** is docs/shots/blind, six pairs, with the key beside it at
+docs/shots/blind-key-d142r2b-d142r2.json (untracked, not read). `blind-compare` refused without `--force`: 6 of
+6 pairs carry under 8% of samples over 4/255 in any band (0.06-0.42% in the best band). The arms are what they
+should be: BEFORE was served from the 8d0f36a export on :8284 and AFTER from this tree on :8285, and the
+differences lie on the globes, a lamp's lobe and #148's hotspot (above). So the set was shipped with
+`--force`, and that is the reason. The change is a few hundred to a few thousand pixels a frame, by design.
+
+**Not measured, or open:**
+
+- How much a real lamp globe absorbs. The gain is the lossless upper bound.
+- The reviewer's own cap mask. Absolute under/top at corridor and at the box-cropped left globe depends on it.
+- How the shell reads at noon. It is not captured: the gate's light is dusk, and the district probe ran dusk,
+  golden and night.
+- Whether golden is now too bright. The shell takes golden's globe/sky from 0.34-0.52 to 0.62-0.85, x1.5-1.8,
+  and its under/top to 0.67-0.84. A frosted globe in a low sun does glow, but the review is what will say.
+- Weather reaching the light on surfaces before the hour is re-applied, round 1's third finding, is not this
+  round's.
+- `mission-test`'s wall-clock line (`update() does not scale with stage count`) read x2.41 once at load 15,
+  with three browsers alive on the box, and x0.95 and x1.01 straight after. That was the box.
+
+#### #142 round 1's blind review, the record as the working branch carried it at 8d0f36a, kept verbatim (the heading above is round 2's)
 ### #142 OPEN, THE PHOTOCELL REFUSED BY BLIND REVIEW (THE LIT BUILD PREFERRED IN BOTH DUSK PAIRS, SLIGHT) — at the dusk preset a real street lamp is off, and turning ours off shows that an unlit globe is an orange opaque ball
 **Built on wip/dusk-142 (5e8b7c9, 32 commits from a2e0626), which carries the round's full record and its
 tools; not merged.** The street lamps were put on a photocell and the cars kept `lampsOn`, from the page's
@@ -6599,6 +6879,381 @@ translucent shell at about 0.55). What the round found and did not fix is that n
 shadows and do not receive them (16-19% of an unlit globe is direct sun), the globe's base colour is warm
 (0xd8d2c4), and weather does not reach the light on surfaces until the hour is re-applied. The next
 round's arms are an unlit frosted globe behind the photocell against today's lit one.
+
+#### #142 round 1, the record as it stood on wip/dusk-142 at 5e8b7c9 before the blind review, kept verbatim
+### #142 FIXED (not yet blind-reviewed) — at the dusk preset a street lamp is OFF: the light on the street is x100 a photocell's turn-on, so the street lamps answer to a photocell and the cars keep their lamps
+
+**The first question, answered by the page.** `tools/dusk-lamps.mjs` (new) parks an albedo-1, specular-free
+(MeshPhysical, specularIntensity 0), unshadowed patch face up 2.4 m in front of each hero lens and reads pi
+times its radiance off the HDR scene target — the horizontal illuminance, which is the quantity both standards
+below are written in. At corridor dusk, base build (a2e0626, served from an export):
+
+    meter, corridor dusk     1,576.3 lux = pool 10.4 + sun 31.0 + sky 1,535.0
+    the module's quantity    1,623.9 lux = sun on the horizontal 27.5 + skyDelivery() 1,596.5 (the dome's integral)
+    ANSI C136.10 turn-on        16.1 lux (1.5 fc)          x100.6 under the light on the street
+
+(The meter's "sun" is 13% over the closed form because TimeOfDay.follow() recomputes the district bounce from
+the sun's intensity every frame, so switching the sun off also removes its share of the bounce. The meter's sky
+is 0.96 of the dome's own integral, the roughness-1 PMREM's usual shortfall.) The 1,764 lux the entry quotes is
+the meter from before the sky stopped being delivered twice; daynight.js's own table has 1,409 after it and the
+bounce has been added since.
+
+**The standards.** A street lamp switches on a photocontrol. Specified to ANSI C136.10, it turns on at 1.5 fc
+(16.1 lux), off at no more than 1.5x that, and reads only the sun and the sky: Riverside (CA) Public Utilities
+Specification No. 1-6.3 rev. 3 (2019), sections 2 and 5 ("Turn-on: instantaneous calibrated at 1.5 fc. Maximum
+ratio of Turn-Off to Turn-On is 1.5:1 ... Blind to LED and HID light, reacts only to sunlight"), and NSi
+Industries' TORK ZB124 sheet, listed to ANSI C136.10-2010 ("Turn On Light Level: 1.5fc Instant. Turn Off Light
+Level: 2.2fc"). The standard's own text is not public and was not read. A car's automatic dipped beams answer to
+UN Regulation No. 48, Annex 13 (OJ L 347, 30.9.2021): ON under 1,000 lux, OFF over 7,000, the maker's choice
+between, "measured on a horizontal surface, with a cosine corrected sensor"; Florida s. 316.217(1)(a) requires
+lighted lamps "at any time from sunset to sunrise including the twilight hours". The dusk preset's sun is 3.15
+degrees up (0.055 rad): 18 to 20 minutes before sunset at Sarasota's 27.3 N, where the sun falls 11.9-13.3
+degrees an hour at the horizon (15 cos(lat) cos(dec) sin(H0), equinox to solstice, sunset at -0.833).
+
+So at the same light the two standards part: the street lamps are off (x100 their turn-on) and the cars may be
+on (inside R48's band). One switch, `lampsOn`, was serving both.
+
+**What emits in the frame at dusk, and what switches it.** Every pixel whose emitted part (the #114 tag's share
+times its luminance) reaches 0.01 exposed, as connected components, each identified by a raycast at its peak and
+read again with the globes' emissive off and with the pool off. Corridor, base build:
+
+    what                                         peak nits   exposed   switched by
+    traffic-signal lenses (props, propMat)       745-2,934   0.38-1.51  always: "signal lenses burn day and night"
+    emitted light on the pavement by the shops   485-1,516   0.25-0.78  the hour (shop spill, src/signage.js)
+    shopfront trim, lit                          255-361     0.13-0.19  the hour (TRIM_EMISSIVE dusk 144)
+    shop signage                                 188-328     0.10-0.17  the hour (SIGN_EMISSIVE dusk 430)
+    street-lamp globes                           131.6       0.068      the street lamps (`furniture.setLit`)
+
+Every component but the globes reads x1.000 with the globes' emissive off and x0.998-1.000 with the pool off, so
+none of them is a street lamp or lit by one. (Two components the raycast names "lamp:pole", 178-381 nits at the
+foot of lamp 285's post, are not globes — they read x1.000 with the globes off and are not 131.6 — but an emitter
+behind the post that the ray stops short of; the "pavement" ones land on the sidewalk without naming the emitter
+drawn there. Neither is a street lamp.) So at dusk the street lamps' globes, at 131.6 nits, sat under every
+signal, shopfront and sign in the frame (only the lit office windows, 83 nits, were dimmer): the frame's own
+hierarchy already said the street lamps were not doing much.
+
+**The reviewer's corridor "low lamp" is not a lamp.** Its box [1025,405,1100,465] holds no globe (the nearest,
+lamp 285's inner, projects at x 903). Its brightest pixel, at (1056,437), is the midOffice facade 42.9 m out and
+5.7 m up: 648.4 nits at dusk, 58.8 of them left with the pool off, so the pool puts 589.5 nits there; at night
+it reads 589.7, and 0.0 with the pool off. The same light at both hours, because it is a LightPool light's
+specular lobe on the facade — the phenomenon #136 named "a light with no fixture" (#136's disc was at about
+(975,454) in its own frames; which light makes this one was not traced). At night it is 110 exposed and reads as
+a lamp; at dusk the pixel is 0.33 exposed, 0.30 of it the lobe, and reads as an unlit one. Nothing in that box is
+a fixture at either hour.
+
+**What the pool added at dusk.** At the corridor camera: 10.4 of the meter's 1,576 lux (0.66%), 0.11% of the
+frame's luminance, 2,119 pixels lifted over 5%, 49 over 25% — and its one visible piece is that lobe, x10.0 the
+pixel without it. At night the same ten lights are 10.3 of 10.8 lux at the meter and 65% of the frame.
+
+**The reviewer's fivepoints "wall lamp" is the same thing, brighter.** Its box [1095,230,1205,315] holds no globe
+either. Its brightest pixel, (1133,273), is the retailStrip facade 17.8 m out and 6.6 m up: 4,184 nits, 2.15
+exposed (the reviewer's "peak 0.72" is in their own units and was not reproduced), and 202 nits with the pool off. The
+nearest lamp head to that point is lamp 831's, 5.6 m away (placeStreetLamps offline, the page's own indices:
+lamp 831's two globes are the pair just left of the box). So the two lamps that "contradict each other" are one
+mechanism, a pool light's specular lobe on a facade, at two geometries: 0.30 exposed at corridor (dark) and 2.15
+at fivepoints (glints). Neither is a fixture, and neither is the globe the review was about. The pool's next
+brightest pieces at fivepoints dusk are glints on the player's car glass (653 and 516 nits, x2.5-3.1 the pixel
+without the pool); over the frame it adds 0.12% of the luminance, 1,537 pixels over 5% and 148 over 100%.
+
+At fivepoints the same table of emitters holds, with one addition: the player's car's lamps, 9,032 nits (4.64
+exposed), lit by `lampsOn` and untouched by either switch (x0.998-1.000). The globes again draw 131.6 nits under
+the signals (2,717), the trim (2,318) and the car.
+
+**The second question: the globe, with its emissive on and off on the SAME pixels.** Every street-lamp globe in
+frame (both of each lamp's, off the module's own LAMP_GLOBES and each lamp's instance matrix), its core where the
+pixel carries the material's own emitted luminance to 10%, against a ring of sky 1.4-2.2 radii out — sky by the
+composite's own rule (depth >= 0.999999), so a facade or a frond behind the globe is not "sky". Luminance in the
+HDR target, so the ratio is exposure-free; warmth as (R-B)/luma:
+
+                                    globe / its sky ring                    (R-B)/luma
+                                emissive on   off      sky alone      on          off         ring
+    corridor, 11 globes          0.61-1.70    0.48-1.34     -       1.26-1.41   1.36-1.52   0.38-1.11
+      the 4 at r >= 3 px         0.85-1.08    0.66-0.83     -
+    fivepoints, 9 globes         0.67-1.46    0.53-1.13   0.43-0.93 1.20-1.37   1.30-1.50   0.24-1.10
+                                                          (sky alone: (R-B)/luma 1.09-1.30; the sun 16-19% of an unlit globe)
+
+**The emissive is not what makes the globe orange: switching it off makes the globe WARMER**, on every globe in
+both frames. 0xffd9a0 alone is (R-B)/luma 0.88, and it is added to a base that reads 1.30-1.52, so it dilutes the
+orange. The orange is the light the globe's visible side is lit by: a neutral albedo-1 patch standing vertical and
+facing the lens at fivepoints reads (R-B)/luma 1.33 under 2,696 lux, and 1.14 under the 2,230 of it the sky gives
+with the sun off. Both hero cameras look along +x down Main Street (waypoint 3 to 4) and the dusk sun stands
+155.9 degrees from that view, so the side of anything that faces them faces the sunset, while the ring of sky
+behind a globe is the sky away from it, 0.24-1.11. An unlit globe lit by the west and seen
+against the east is warmer than its sky and, being an opaque diffuser of albedo 0.65 (0xd8d2c4), mostly darker
+than it — which is what a pale object facing a sunset does. Two smaller terms on top, measured and not changed
+here: the base colour is itself warm (0xd8d2c4 is (R-B)/luma 0.21, where opal glass is near neutral), and the
+head mesh CASTS shadows but does not RECEIVE them (`StreetFurniture._instanced` sets castShadow only), so a globe
+in building shade still takes the 3-degree sun's whole beam — 16-19% of an unlit globe at fivepoints. Both are
+filed below rather than folded in: neither is a switch.
+
+**So the dusk globe is an unlit globe now**, at 0.53-0.83 of its sky ring for the near ones and warm, where the
+lit one was 0.67-1.08 and a little less warm. The level question does not arise. Had the lamps been lit, the same
+reads price it: for a near globe to read twice its sky ring at dusk the emissive would need 600-960 nits over its
+lit base, 1/3 to 1/5 of the physical luminance and x4.5-7.3 the shipped level; #136's own glare table puts 1/10
+at 4.4 globe radii at 58 m against its x3.0 bound, so one level cannot serve both hours, and a level per hour is
+the second term #136 refused.
+
+**After the change, the same probe on the same cameras** (the tree at 9f5d797, served live). Corridor dusk: the
+street lamps off by their cell (1,623.9 lux, R48 "either"), no pool light lit, the globes' emissive 0; the meter
+1,565.9 lux = sun 31.0 + sky 1,535.0 and nothing else, which is the base build's pool-off reading to the decimal;
+the reviewer's box reads 108.384 nits, the base build's pool-off mean to the third decimal, its peak now a shop
+sign (442.6 nits) with the lobe gone; the emitter list is the base build's, line for line; and the frame mean,
+181.965 nits, is the base build's state D (pool off and globes dark) to the third decimal — two page loads, so
+that equality is also the registration of the pair. (That run's globe ROWS are void: the probe found a globe's
+pixels by its emission, which an unlit build has none of; fixed at f6dd36d, and the base run's state C is the same
+light on pixels its emission verified.)
+
+**Weather cannot move the decision.** The cell is decided in apply(), so the probe snaps to heavyRain (overcast 1,
+turbidity 4.4), re-applies the hour — the synchronous dome refresh apply() does — and reads the cell: corridor dusk
+goes from 1,623.9 to 564.8 lux (sky 1,596.5 to 537.3), x35 the turn-on, still off, and back to 1,623.9 on clearing.
+The scene's sun keeps its 27.5 lux under overcast — no weather state dims the DirectionalLight, which is its own
+question — so the sky alone is 537 lux, x33. (A first version read 4 frames after an asynchronous snap without
+re-applying, and saw clear and heavy identical to the hundredth: not a measurement of weather.)
+
+Fivepoints dusk after the change (f6dd36d, the probe fixed): the meter reads 1,565.9 lux = sun 31.0 + sky 1,535.0,
+the corridor's figure to the hundredth (one dome, one PMREM: the base run's 876.9 there was the box); the reviewer's
+box reads 229.679 nits, the base's pool-off mean exactly, its peak now open sky (620 nits) with lamp 831's lobe
+gone; the frame mean 294.374 against the base's state D 294.376. The globes, found by one read lit at the module's
+level and measured unlit, read 0.525-1.131 of their sky ring — the base run's state C to within 0.009 on every
+globe, the largest gap on an inner globe its twin's pool light had lifted 1.4% in the base. So the base run's state
+C is the after build's globe, measured on pixels its own emission verified. (With the pool off in both reads, 69
+pixels still differ between two frames, all on the player's car: the speckle #136's review found and did not
+explain, not this change.)
+
+**#141's footprint stays with the cars, and at dusk it is the sky's.** It keyed on `lampsOn` and its comment
+justified dusk by the street lamps. With them off, `tools/shadow-bias.mjs` at fivepoints dusk on the changed
+tree (915fd8c), arms `shipped` and `noContact`, one page.evaluate (registration max relative difference 0), the
+road under the body over its ring:
+
+                               HDR, before the AO           composited
+                               without     with            without    with
+    the red car, 26.9 m         0.613      0.245            0.082     0.072
+    a parked coupe, 22.3 m      0.770      0.378            0.156     0.143
+
+At dusk the sky lights the road under a car at 61-77% of the open road around it, because no shadow map carries the
+sky; the footprint takes it to 25-38%, which is the profile's own sky term (src/carcontact.js: the sky's share
+through one side is sin^2(atan(h/d))) doing at dusk what it does for the lamps at night (its night pairs were
+0.773/0.326 and 0.836/0.394). As at night, the composited pair moves less (-9 to -12%) because the AO already
+darkens most of the gap. Keyed to the photocell it would switch off exactly here, which is the row
+`contact-follows-photocell`. The comment says so now; the switch is unchanged.
+
+**The captures.** hero-shots, one process per framing, clouds frozen at 20 s, `traffic=0`, no crowd, dusk and
+night: `d142b` from an export of a2e0626 on :8284, `d142` from this tree on :8285 (src at 915fd8c). Both logs open
+`cloud deck: frozen at 20s` and settle the camera on the streamer's quiet (`corridor: camera at (112.4, -163.8),
+back -55, 11.2 m clear of the nearest footprint`; `fivepoints: camera at (31.5, -156.8), back 26, 5.1 m clear`).
+Frames and per-framing audits are committed (03844bd): `docs/shots/d142b-*.png`, `docs/shots/d142-*.png`,
+`docs/d142b-*-audits.json`, `docs/d142-*-audits.json`.
+
+The pair is registered: 83 chunks, LOD 16 near / 67 far, and draw calls and triangles identical between the arms
+at both hours — 177 / 573,413 and 164 / 567,007 at corridor, 200 / 621,569 and 186 / 599,602 at fivepoints. So the
+ten pool lights cost nothing in the gate's units: no shadow maps, no draws. Lit point lights 10 -> 0 at dusk and
+10 -> 10 at night, the after build's audit reading the cell at 1,623.94 lux (off) and 0.41 (on), and `implausible`
+empty in all eight.
+
+What differs, as connected components of pixels over 4/255, each placed against the globes dusk-lamps projected
+in the same frame:
+
+    corridor dusk      628 px  0.044% of the frame   498 on 15 street-lamp globes (max 53), 78 on the midOffice
+                                                     lobes (max 129, the reviewer's "low lamp"), 52 in small pool
+                                                     glints
+    fivepoints dusk  3,271 px  0.227%                2,474 on 12 globes (max 65), 616 on the retailStrip lobe
+                                                     (max 146, the reviewer's "wall lamp"), 42 on the player's
+                                                     car glass (the pool's glints, max 95), 139 small
+    corridor night       0 px                        byte-for-byte within 1/255
+    fivepoints night    62 px  0.004%                all on the player's car, x 484-732, y 555-604: the speckle
+                                                     #136's review found and the dusk-lamps reads put at 69 px
+                                                     with the pool off in both arms; not this change
+
+So the dusk change is exactly the globes going unlit (mean sRGB luma 155 -> 130 on lamp 283's outer globe, 21.7 m out) and the
+pool's lobes going out, and nothing else in either frame moves past 4/255 — no tail lens, no road, no facade. The
+night pairs are the control.
+
+**The blind set.** `node tools/blind-compare.mjs d142b d142` refused, correctly: all four pairs under its 8%
+signal floor in every band (corridor dusk 0.07%, fivepoints dusk 0.52%, night 0% and 0.01%). Built with `--force`,
+because neither reason the refusal guards against holds — the two arms are two builds (the audits differ in lit
+lights at dusk and the differing pixels sit on the globes the probe projected), and the change is small in area by
+construction (the pool was 0.11-0.12% of the dusk frame), with the night pairs the byte-identical control that
+says the pair is registered. `docs/shots/blind/` (untracked), four pairs, A is the before arm in 2 of 4. The key is
+`docs/shots/blind-key-d142b-d142.json`, untracked, and was not read.
+
+**The gates.** `boot-check`, BOOT_PORT 8283 at 03844bd: `BOOT: PASS — 127 checks in 926 s`, opening `BOOT CHECK / dom in
+0.7 s`. Its photocell lines read the boot hour at 1,602.6 lux (sky 1,575.1 on one path), x99.3 the turn-on, every
+street lamp off with the cars on and no flag; night at 0.4 lux with ten pool lights lit by the host; and back at dusk
+1,623.9 lux (sky 1,596.5), dark again. The first-boot reading is 1.3% under the re-applied one, which is the
+1,596.5 the probe and hero-shots read after their own apply(); what the dome's integral holds at first boot that
+it does not after a re-apply was not traced. Either way x99-100. The offline list's 34 node gates: `34 of 34 green in 142 s` (photocell 11 checks in 0.27 s,
+its selftest 13).
+
+The offline list's browser half: `18 of 18 green in 77 s` — globe-round 13 checks, its selftest 28, globe-level
+12 and 15, globe-order's selftest 13, bloom-lit 14 among them. So the whole offline list is 52 of 52.
+`daynight-sweep`, from an export of 915fd8c on :8282: `LIGHTING SWEEP: PASS` in 22 minutes, all four hours inside
+the plausible envelope with `implausible` empty; dusk's audit reads the cell at 1,623.941 lux against its 16.146
+turn-on, R48 "either", street lamps off, cars on, 0 lit point lights; the three negative tests caught (lamps at
+26 cd, the sky delivered twice, the bounce off). Its first attempt died at the NIGHT screenshot's hard-coded 150 s
+bound after noon, golden and dusk had landed, so that bound is `SWEEP_SHOT_TIMEOUT` now (2b89f92), the sibling
+of hero-shots' — the re-run used 1,200 s. Its record is committed beside the 2026-09-25 baseline rather than over
+it, as `docs/daynight-d142.json`: against that baseline the triangle column moved at every hour (noon +1,621,
+golden +4,901, dusk -216, night -349), which is two months of other rounds and not this change — the captures'
+audits hold draw calls and triangles identical between the arms. `mutation-sweep --selftest`: 19 checks, PASS.
+
+**The rows.** `mutation-sweep --only <id>`, one at a time from a clean tree, page gates on :8287, the tree clean
+after each and after the last (03:34-03:53, 2.2-2.8 minutes a row):
+
+    photocell-lampson      caught by photocell and its selftest   the verdict at dusk, the globes, the pool (6 FAILs)
+    photocell-level        caught by photocell and its selftest   "the turn-on is ANSI C136.10's 1.5 fc, in lux:
+                                                                  16.146" reads 1.5, and the x10 margin fails
+    photocell-sun-only     caught by photocell and its selftest   the cell recomputed off the lights: noon 90,088
+                                                                  against 103,164
+    photocell-apply-globe  caught by photocell and its selftest   the globes follow the cell: dusk lit at 131.5 nits
+    photocell-apply-pool   caught by photocell and its selftest   the LightPool follows it: dusk 1/1
+    photocell-audit-deaf   caught by photocell and its selftest   a lit street lamp at an hour its cell holds off: []
+    dusk-cars-dark         caught by photocell and its selftest   the cars inside R48's band at every hour
+
+Every offline row is caught by the new gate and by nothing else in the list, which is what a rule no other gate
+reads looks like — so its coverage rests on one file, and the page-side second protocol is boot-check's arm, which
+these runs did not include (`--browser` was not passed; the two host rows below are boot-check runs of their own).
+
+The two host rows, each a full `boot-check` run against an export of this tree differing from it in one line of
+district/main.js, on its own port:
+
+    photocell-frame-pool       :8288  BOOT: FAIL — 2 of 127 in 868 s, exactly the two checks written for it:
+                                      "...holds every street lamp off there" (10 pool lights on at the boot hour,
+                                      and the audit's own flag up: "street lamps are lit while their photocell reads
+                                      1602.6 lux") and "...is dark again back at the boot hour" (10 lit)
+    contact-follows-photocell  :8289  BOOT: FAIL — 2 of 127 in 757 s: the footprint's "at the boot hour the cars'
+                                      lamps are lit ... and the host feeds it every parked car" (visible false at
+                                      dusk) and "by day it draws nothing, and back at the boot hour it draws every
+                                      car again" (dusk visible false)
+
+So nine rows, nine caught, none by a timing line, and the tree clean after every one.
+
+**The pool's price at dusk, in the frame's own units.** In the gate's units it was nothing: the ten lights carry no
+shadow maps, and the captures' audits read draw calls and triangles identical between the arms at both hours. Its
+cost was per FRAGMENT. three counts only the lights it can see (`traverseVisible` -> `pushLight`, and the pool hides
+a light it switches off) and keys every lit program on `numPointLights`, so the loop length is read straight off the
+compiled fragment shaders, `uniform PointLight pointLights[ N ]` (a scratch probe, not committed): at the boot hour
+the base build's 20 lit programs ALL carried a ten-light loop — every lit fragment of the dusk frame evaluated ten
+point lights, for a pool that put 0.66% of the meter's light and 0.11% of the frame's luminance on the street — and
+this build's 20 carry none. The cost moves rather than vanishes: this build's first switch to night compiles 32
+programs (the 20 lit ones again with the loop, and 12 unlit) where the base compiled none, because the pool's on/off
+boundary moved from golden|dusk to dusk|night; by the same mechanism the base pays it on its first switch to noon or
+golden (not measured). Not timed: a SwiftShader frame is not a GPU's.
+
+**The decision.** The street lamps are OFF at the dusk preset, by a photocell computed off the light the hour
+delivers, because every number above says a real one would be: x100 its turn-on on the page, x35 under the
+heaviest weather, x24 even through the HemisphereLight's quarter of the sky offline. The cars keep `lampsOn`,
+because R48 leaves 1,000-7,000 lux to the maker and the page reads 1,624. That one decision answers the frame's
+contradiction (both "lamps" were the same lobe, and it is gone), removes nothing a player could miss (the pool
+was 0.11-0.12% of the dusk frame), and leaves every globe an unlit globe at dusk, lit by the sunset — warm,
+mostly darker than the sky behind it, and not orange because of the emissive, which it no longer has. Night does
+not move (the cell is lit there, every number identical), and noon and golden cannot (both switches off). The
+globe's level is untouched; it is the night's.
+
+**The change.** `src/daynight.js`: `FOOTCANDLE_LUX`, `PHOTOCELL_ON_LUX` (1.5 fc, 16.146 lux), `PHOTOCELL_OFF_RATIO`
+(1.5, recorded, unused: a preset is one light, not a falling one), `R48_ON_LUX`/`R48_OFF_LUX`, `daylightLux()`,
+`photocellLit()`, `r48Band()` (lines 785-808); `TimeOfDay.photocellLux()` (line 1701), the sun on the horizontal
+plus `skyDelivery()` — bounceDelivery's E_h, the dome's integral when its PMREM carries the sky and the
+HemisphereLight otherwise; `apply()` computes it after the dome block and the hemisphere and drives the globes
+(`furniture.setLit`), the LightPool and any registered lamp from it (lines 1665-1690), and the audit flags a lit
+street lamp or lit globes where the cell holds them off and reports the cell, R48's band and both switches
+(lines 1911-1918, 2005). `district/main.js`: the per-frame `lightPool.update` reads `tod.streetLampsOn` (line
+2236) — it re-lit the pool every frame whatever apply() decided, which is exactly the shape of the per-frame host
+line this file records twice; the cars (`setLights`, line 2248) and #141's footprint (line 2253) stay on
+`lampsOn`, with the reason at each. `src/carcontact.js`: the footprint's comment says why it stays on at dusk
+(the sky, line 39). Nothing else moves: facades and signage switch by hour (interior light and the shops'
+own timers, not street lighting), and the traffic signals burn always. The parked cars' tail reflectors are
+wired to the street lamps' flag (`StreetFurniture._lit`, "a reflector with nothing shining on it returns
+nothing"), and the wire reaches nothing: `RETRO.scale` in src/carbody.js has been 0 since 35cba0b (2026-09-16,
+"Parked lamps off"), so `retroEmissive` returns 0 whatever the flag says. The captures agree — no tail lens in
+either dusk pair moves by more than 4/255.
+
+**Gated.** `tools/photocell.mjs` (new, on both lists, 11 checks, 0.2 s): the real TimeOfDay through every preset
+with a real StreetFurniture and LightPool in its scene. Offline the sky is the HemisphereLight's, so dusk reads
+382.4 lux (sun 27.5 + sky 354.9), x23.7 the turn-on, and night 0.225 lux, x1/72: the quantity recomputed off
+the lights, the verdict at every hour, every street-lamp switch following the CELL's reading (not the module's
+own flag), the cars inside R48's band at every hour, the margin at least x10, and KNOWN-BAD, live: `lampsOn`
+and the cell part at dusk and nowhere else; the audit flags each provocation alone and the shipped light
+neither. `--selftest` (13): the measured report, eleven doctored reports, and the real module doctored to switch
+by `lampsOn`. `boot-check` (+3, one restated): the globe's level is read at NIGHT now (the boot preset is dusk,
+which the cell holds dark), and at the boot hour the page's cell reads the DOME's sky on one path at least x10
+the turn-on, every street lamp is off while the cars are on, and the host lights the pool at night and darkens it
+again back at the boot hour. `globe-round.html` lights its globe per hour by the cell read off its own white sun
+and sky (dusk 966 lux off, night 0.62 on), so its dusk shading row is an unlit globe; its gated shading is noon's.
+`globe-order` says a dusk run now reads no lamp light. `daynight-sweep` gates on an empty implausible list at
+every hour, which the new flags keep (see its line below).
+
+**Wrong on the way, in order.**
+
+- **The previous attempt's photocell read a light the district does not have.** Its row said the old rule lit the
+  lamps "at dusk at 382 lux": that is the HemisphereLight's closed form (900 x luma(0x93a9d6) = 354.9) plus the sun
+  on the horizontal (27.5) — and in the district the HemisphereLight is at intensity 0, the dome's PMREM carrying
+  the sky at 1,596 lux. Same verdict, a quarter of the quantity. This round's cell reads skyDelivery(), which is
+  the dome when the dome carries the sky; offline there is no dome, the gate says so, and boot-check asserts the
+  page's path.
+- **The brief's and the entry's figure, 1,764 lux, is two re-derivations old** — the meter before the sky stopped
+  being delivered twice. The brief's 3.2 degrees is 3.15 (0.055 rad), corrected in the comment that had copied it.
+- **The hypothesis that the emissive makes the globe orange**, in the entry and in the brief, is refuted: off is
+  warmer on every globe in both frames.
+- **My first gate compared the globes and the pool against the module's own flag** (`streetLampsOn`) rather than
+  the cell's reading, so a module that set its flag wrong agreed with itself; and it built the pool outside the
+  TimeOfDay's scene, so the audit's flag could not see the injected light. Its selftest caught both before the
+  first commit (the doctored real module failed none of the three checks it was written for).
+- **The probe's selftest had three defects of its own**: an expected value off the colour's 0.9992 luma, a NaN
+  pixel planted 25 px out for a 14-22 px ring, and a hand-rolled stride known-bad that read 15% off against a 20%
+  bound. Rewritten to feed an RGBA plane through the function itself.
+- **A shell loop dropped `.mjs`**: nine gates read rc=1 as `tools/photocell` and its siblings, ENOENT every one —
+  CLAUDE.md's `runGate` trap, in my own loop, an hour after reading it. Rerun split into file and arguments: nine
+  of nine green.
+- **The probe's per-hour screenshot timed out at 180 s at load 9**, twice a run, which is most of why its evaluate
+  "looked stuck". Opt-in now (DL_SHOT=1); hero-shots takes the frames.
+- **The meter's box stood vertical through a horizontal patch** for the fivepoints base run, after I gave the fill
+  patch its own box off the local XY plane: right for the fill (lookAt orients it), wrong for the meter (its
+  geometry was turned into XZ). The meter read 876.9 lux with its sun at 0.53 of the closed form and its sky at
+  0.54 of the dome — one common factor, a box's signature rather than a light's. Corridor's base run predates the
+  edit. Fixed off the patch's own vertices (checked offline: old corners at y 1.62-1.98 round a patch at 1.80).
+- **The first weather read could not move.** Four frames after snapping to heavyRain it read clear and heavy
+  identical to the hundredth, because a snap refreshes the sky asynchronously, leaves the scene's sun alone, and the
+  cell is decided in apply(). Re-reads re-apply the hour now.
+- **Three waiters on one log, twice** — CLAUDE.md's "arm ONE waiter per subject". Harmless only because they
+  grepped a file rather than `pgrep`-ed a name. And a two-hour chain of four probes armed at the start would have
+  been killed during its last run; replaced by one job per run before it started any.
+- **A process slip**: boot-check's and globe-round's restatements landed one commit after the change they restate
+  (a58c97a after 1eee792), both pushed before any run, not in the same commit as CLAUDE.md asks.
+- **This entry said the parked cars' tail reflectors "go dark at dusk with the lamps — a visible change the
+  captures carry".** It read the wire (`_lit` -> `retroEmissive`) without its scale, which has been 0 for two
+  months. The captures were what said so: not one differing pixel on a tail lens. One `grep` for the function's
+  constant would have said it first.
+- **The first BEFORE pass lost all four frames** to hero-shots' 180 s screenshot bound — four cores at load 13
+  with three headless browsers alive, while the page rendered about thirty frames through each wait. The arm
+  printed "2 FRAME(S) NOT CAPTURED" and exited 0, and the AFTER waiter chained behind it would have started on
+  that exit; it was stopped and the bound made an environment variable (8fa80c9), 1,200 s for both arms.
+
+**Not measured.** A photographed unlit globe against open sky, to set the dusk globe a target the way
+`glass-census` set the glazing's: none in `reference/sarasota` resolves one (Worth's Block's globes all stand
+against facades; Five Points' are a few pixels). ANSI C136.10's own text, which is not public: the 1.5 fc figure is
+a utility's specification and a listed product's sheet, both citing it. Which pool light makes the corridor's lobe.
+The emitter behind the "pavement" components at corridor (the raycast lands on the sidewalk). The receive-shadow
+change and a neutral base colour, each priced above and neither made. The fivepoints base meter (void, see above).
+Noon and golden hour, which the change cannot reach (the cell and `lampsOn` both off there, before and after —
+the gate's noon and golden rows), so they were not captured. The seven offline rows under `--browser`, so whether
+boot-check's arm also catches them is unmeasured. The frame time the ten-light loop cost (see the price above). Why
+the first-boot cell reads 1.3% under a re-applied one. The blind set's verdict: it is built and not yet reviewed.
+
+**Filed from this round, measured and not fixed** (inside #142 rather than as new numbers: another branch has
+already filed a #145):
+
+- **The lamp heads cast shadows and do not receive them** (`StreetFurniture._instanced` sets castShadow only). A
+  globe in building shade takes the 3-degree dusk sun's whole beam: 16-19% of every unlit globe at fivepoints, and
+  the warmest part of it. It also lights the globes at golden hour. Receiving shadows is one flag and moves every
+  hour's globe, so it wants its own pair.
+- **The globe's base colour is warm**: 0xd8d2c4 is (R-B)/luma 0.21 where opal glass is close to neutral, and it
+  adds to the sunset's warmth on an unlit globe. With the emissive gone at dusk, the base colour is the whole
+  globe at that hour.
+- **Weather does not reach the light on surfaces until the hour is re-applied.** A weather snap refreshes the sky
+  asynchronously without rebuilding the PMREM, and no weather state dims the scene's DirectionalLight: under
+  heavyRain the sun keeps its 27.5 lux on the horizontal at dusk while the sky model's own sun falls by
+  (1 - 0.93 x overcast). Found by this round's weather read, which had to re-apply the hour to see the sky move
+  at all. Not measured on any frame.
 
 #### #142 (as filed)
 ### #142 OPEN — dusk lamp globes read as painted balls darker than the sky behind them, and nothing says whether a lamp is lit at dusk
