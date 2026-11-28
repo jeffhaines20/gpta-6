@@ -4234,6 +4234,12 @@ green there), so "weight the pass by the share" would have put out the thing a v
 lamp. I first wrote it down as the lamp's globe, lit by its own light; the globes are `headMat`,
 emissive 2.4 at night, and a crop of the map put it on the wall instead.
 
+**Seen again by #142 round 2's blind reviewer (2026-11-28), in both arms, and it is the case the paragraph above
+kept on purpose.** Two of the brightest night blooms in the hero frames have no lamp at their centre: fivepoints
+(1140,272), a window panel, and corridor (1060,435), an arcade pillar - a lamp's light on a wall blooming the way
+a globe does. Whether that reads as the lamp's own glare, as above, or as a second lamp is the reviewer's
+question, and a lamp that glares like a lamp (#123) is what would answer it.
+
 #### THE ORIGINAL RECORD
 ### #118 OPEN — at dusk and night a lamp-lit plate BLOOMS: the night bright-pass catches diffuse surfaces
 From the plate's blind reviewer, in both arms: "Unclipped plates bloom at dusk and night. The halo is
@@ -4256,11 +4262,6 @@ not depend on separating them is #114's own tag: every lit material already writ
 radiance that is EMITTED into the scene target's alpha, and weighting the bright pass by it at night
 blooms what emits and not what is lit. Measure first: the radiance of lit windows, lamp heads and car
 lamps against lamp-lit plates, pavement and paint at the night hero cameras.
-
-**Seen again by #142 round 2's blind reviewer (2026-11-28), in both arms.** Two of the brightest night blooms in
-the hero frames have no lamp at their centre: fivepoints (1140,272), a window panel, and corridor (1060,435), an
-arcade pillar - the spots where the lit build shows its dusk glows, i.e. a lamp's light on a wall blooming the
-way a globe does.
 
 
 ### #119 FIXED — the lens halos removed: a blind reviewer preferred no halos in both pairs that showed them
