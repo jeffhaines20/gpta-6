@@ -15,7 +15,7 @@ import { StreamingWorld } from '../src/streaming.js';
 import { TrafficStub } from '../src/traffic.js';
 import { Pedestrians } from '../src/pedestrians.js';
 import { PursuitUnits, arrestSeconds } from '../src/pursuit.js';
-import { StreetFurniture, LAMP_POOL, LAMP_CANDELA, LAMP_LIGHT_COLOR, LAMP_REACH } from '../src/streetfurniture.js';
+import { StreetFurniture, LAMP_POOL, LAMP_CANDELA, LAMP_LIGHT_COLOR, LAMP_REACH, LEAF_TRANSMIT } from '../src/streetfurniture.js';
 import { LightPool } from '../src/lightpool.js';
 import { Player } from '../src/player.js';
 import { Character } from '../src/character.js';
@@ -335,6 +335,10 @@ const lightPool = new LightPool(scene, { size: 10, maxDistance: 130 });
     // #145: `?foliage=test` draws the stencil's cut zones with the alpha test, as before #145, so a
     // capture of one build can carry both arms (src/streetfurniture.js COVERAGE_MODES).
     ...(_q.has('foliage') ? { foliageCoverage: _q.get('foliage') } : {}),
+    // #144: `?leaf=on` lets a back-lit leaf send out the light a street lamp puts through it, at the derived
+    // LEAF_TRANSMIT; `?leaf=<k>` at another tau / rho. Off unless asked (src/streetfurniture.js
+    // FOLIAGE_TRANSMIT_DEFAULT), so a capture of one build can carry both arms.
+    ...(_q.has('leaf') ? { leafTransmit: _q.get('leaf') === 'on' ? LEAF_TRANSMIT : Number(_q.get('leaf')) } : {}),
     ...(_q.has('shadowreach') ? { shadowReach: Number(_q.get('shadowreach')) } : {}),
   });
   furnitureProps = furniture.placed ?? null;
@@ -3055,6 +3059,10 @@ window.__district = {
   // every facade material, so an A/B or a sweep is one page load. `setFacadeGlass({ room: 0,
   // mirror: 1 })` is the build before it, bit for bit; the call returns what the uniforms hold.
   setFacadeGlass: (opts) => setGlassRoom(opts),
+  // #144: a back-lit leaf's transmitted lamp light, as tau / rho (0 is the build before). Read back off the
+  // material, so an arm that did not land cannot report that it did.
+  setLeafTransmit: (k) => { furniture.setLeafTransmit(k === 'on' ? LEAF_TRANSMIT : k); return furniture.leafTransmit(); },
+  leafTransmit: () => furniture.leafTransmit(),
   facadeGlass: () => glassRoomState(),
   // THE NUMBER PLATE'S FACE (src/carbody.js PLATE): one uniform on every car material. 0 is the blank
   // plate the face replaced, on the plate's new 12 x 6 in geometry — the shape is not switchable.

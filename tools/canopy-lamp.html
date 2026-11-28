@@ -1,0 +1,427 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>canopy-lamp</title>
+<!--
+  BACKLOG #144: A STREET LAMP IN A TREE CANOPY LEFT THE LEAVES ROUND IT DARKER THAN THE CANOPY FURTHER OUT.
+
+  The corridor's subject, rebuilt from the district's own numbers and nothing else: lamp 284 (its post,
+  its yaw, both globes, its light through the real LightPool) and the two palms either side of its inner
+  globe (the sabal and the queen, by their own keys and frames through the module's own builders and
+  weldBucket), through the REAL PostStack at the night preset. Lit by that one lamp alone — no sky, no
+  moon, no fog — so a leaf's value is what the lamp's light makes of it, and a leaf the lamp does not
+  reach reads 0.
+
+  ARMS, one page load:
+      off        the lamp's light at intensity 0 (kept visible, so nothing recompiles): the control
+      before     the build before #144 (setLeafTransmit 0): no injection at all
+      fix        LEAF_TRANSMIT, the derived tau / rho
+      thick      the derivation's thick-leaf end (?thick=, from tools/leaf-optics.mjs SENSITIVITY)
+      fixNoAO    fix with the AO off: what the AO does to the same leaves
+      before2    0 again, after the fix: the switch puts the old program back
+      sunBefore  the pool's lights INVISIBLE (no point loop, as at noon) and a directional light on
+      sunFix     the same with the fix: the term is in the point loop only, so the two must agree
+
+  Per camera (the corridor hero's own, and one 12 m from the lamp for resolution): an ID pass draws the
+  props through a zone material against the lamp's own depth — the zone of each pixel (leaf, bark, other
+  prop), its world position and its shading normal — and the leaf pixels whose four neighbours are leaf
+  too are read off the scene target (linear, before the AO), the AO buffer and the displayed frame.
+-->
+<style>html,body{margin:0;background:#000}canvas{display:block}</style>
+<script type="module">
+import * as THREE from '../vendor/three.module.min.js';
+import { PostStack } from '../src/post.js';
+import { PRESETS } from '../src/daynight.js';
+import { LightPool } from '../src/lightpool.js';
+import { StreetFurniture, LAMP_CANDELA, LAMP_LIGHT_COLOR, LAMP_REACH, LAMP_GLOBES, LEAF_TRANSMIT, __kit as K } from '../src/streetfurniture.js';
+
+const qs = new URLSearchParams(location.search);
+const W = 1600, H = 900;
+const THICK = Number(qs.get('thick') ?? 0.244);
+// The district's own subject (tools/.g144-subject.mjs read these off the furniture the page builds):
+// lamp 284 on Main Street east, and the two palms its inner globe stands between.
+const SUBJECT = {
+  lamp: { x: 155.93215942382812, z: -169.5459442138672, yaw: -1.5754402564047274 },
+  trees: [
+    { key: 3943230085, f: { x: 160.05071351501104, z: -170.37027811178024, ax: -0.9999782417062572, az: -0.006596674469928263,
+      ox: 0.006596674469928263, oz: -0.9999782417062572 } },
+    { key: 4072454156, f: { x: 150.1304795879832, z: -170.44044326674066, ax: -0.9999892169789446, az: -0.004643912772348216,
+      ox: 0.004643912772348216, oz: -0.9999892169789446 } },
+  ],
+};
+try {
+  const renderer = new THREE.WebGLRenderer({ antialias: false, preserveDrawingBuffer: true });
+  renderer.setPixelRatio(1);
+  renderer.setSize(W, H);
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  document.body.appendChild(renderer.domElement);
+
+  const district = await (await fetch('../data/district.json')).json();
+  K.setOakRoute(district.meta.route);
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(0, 0, 0);
+
+  // ---- the trees, through the module's builders and its own welder.
+  const buf = K.newBuf();
+  const species = [];
+  for (const t of SUBJECT.trees) {
+    const f = K.frame(t.f.x, t.f.z, t.f.ax, t.f.az, t.f.ox, t.f.oz);
+    K.props.tree(buf, f, t.key);
+    K.props.treeDetail(buf, f, t.key);
+    const p = K.treeParams(t.key, t.f.x, t.f.z);
+    species.push(p.oak ? 'oak' : p.sabal ? 'sabal' : 'queen');
+  }
+  const mat = K.propMaterial();
+  // AS THE DISTRICT BUILDS IT: no transmission passed, so the module's own default is what is read here.
+  const fol = K.foliageMaterial(mat);
+  const shippedTransmit = fol.userData.transmit;
+  const { mesh } = K.weldBucket(buf, mat, fol);
+  scene.add(mesh);
+
+  // ---- A BARK CARD ON THE COVERAGE MATERIAL, for the slot test. The weld draws the stencil's bark zone
+  // (the oak limbs' fringe) with the coverage material, so the term's foliage-column test is the only thing
+  // that keeps a limb turned from a lamp from glowing like a leaf — and these two palms carry no fringe at
+  // all. So the page builds one: a quad on a stencil column that is solid down the whole bark zone (read
+  // off the module's own texture, not typed in), facing each camera with the lamp behind it.
+  const stencil = K.alphaTexture().image;
+  let barkCol = -1;
+  for (let x = K.S.bark * K.MASK_K; x < (K.S.bark + 1) * K.MASK_K && barkCol < 0; x++) {
+    let solid = true;
+    for (let y = K.BARK_V0; y < K.BARK_V0 + K.BARK_H && solid; y++) solid = stencil.data[(y * stencil.width + x) * 4 + 1] >= K.ALPHA_TEST * 255;
+    if (solid) barkCol = x;
+  }
+  if (barkCol < 0) throw new Error('no column of the bark zone is solid from end to end');
+  const cardGeo = new THREE.BufferGeometry();
+  const cardU = (barkCol + 0.5) / K.AW, cardV0 = K.maskV(K.BARK_V0 + 24), cardV1 = K.maskV(K.BARK_V0 + 40);
+  if (!K.inCutZone(cardV0) || !K.inCutZone(cardV1)) throw new Error('the bark card is not in a cut zone');
+  cardGeo.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(12), 3));
+  cardGeo.setAttribute('normal', new THREE.Float32BufferAttribute(new Float32Array(12), 3));
+  cardGeo.setAttribute('color', new THREE.Float32BufferAttribute([0.32, 0.27, 0.22, 0.32, 0.27, 0.22, 0.32, 0.27, 0.22, 0.32, 0.27, 0.22], 3));
+  cardGeo.setAttribute('uv', new THREE.Float32BufferAttribute([cardU, cardV0, cardU, cardV0, cardU, cardV1, cardU, cardV1], 2));
+  cardGeo.setIndex([0, 1, 2, 0, 2, 3]);
+  const card = new THREE.Mesh(cardGeo, fol);
+  scene.add(card);
+  // halfway from the camera to the lamp and 1.5 m below that line, a little under a metre across
+  const placeCard = (camPos) => {
+    const q = camPos.clone().lerp(light, 0.5);
+    q.y -= 1.5;
+    const f = q.clone().sub(camPos).normalize();
+    const r = new THREE.Vector3().crossVectors(f, new THREE.Vector3(0, 1, 0)).normalize();
+    const u = new THREE.Vector3().crossVectors(r, f);
+    const hw = 0.4 * Math.max(1, camPos.distanceTo(q) / 12);
+    const P = cardGeo.attributes.position, N = cardGeo.attributes.normal;
+    [[-1, -1], [1, -1], [1, 1], [-1, 1]].forEach(([a, b], k) => {
+      const v = q.clone().addScaledVector(r, a * hw).addScaledVector(u, b * hw);
+      P.setXYZ(k, v.x, v.y, v.z);
+      N.setXYZ(k, -f.x, -f.y, -f.z);
+    });
+    P.needsUpdate = true; N.needsUpdate = true;
+    cardGeo.computeBoundingSphere();
+    return { at: q.toArray(), halfWidth: hw, lampBehind: light.clone().sub(q).dot(f) > 0 };
+  };
+
+  // ---- the lamp: the module's own fixture and its light through the real pool.
+  const fur = new StreetFurniture(scene, { max: 4 });
+  const head = fur.addLamp(SUBJECT.lamp.x, SUBJECT.lamp.z, SUBJECT.lamp.yaw);
+  fur.commit();
+  fur.setLit(true);
+  const pool = new LightPool(scene, { size: 2, maxDistance: 400 });
+  pool.addEmitter(head.x, head.y, head.z, LAMP_CANDELA, LAMP_LIGHT_COLOR, LAMP_REACH);
+  const m4 = new THREE.Matrix4();
+  fur.heads.getMatrixAt(0, m4);
+  const globes = LAMP_GLOBES.map((g) => new THREE.Vector3(g.x, g.y, g.z).applyMatrix4(m4));
+  const light = new THREE.Vector3(head.x, head.y, head.z);
+
+  // ---- a directional light for the two noon-like arms only.
+  const sun = new THREE.DirectionalLight(0xffffff, 3.0);
+  sun.position.set(light.x - 20, 40, light.z + 30);
+  sun.target.position.copy(light);
+  sun.visible = false;
+  scene.add(sun, sun.target);
+
+  const camera = new THREE.PerspectiveCamera(55, W / H, 0.2, 1400);
+  const post = new PostStack(renderer, scene, camera);
+  post.setSize(W, H);
+  const q = post.params;
+  const pr = PRESETS.night.post;
+  q.exposure = PRESETS.night.exposure;
+  q.bloomThreshold = pr.bloomThreshold;
+  q.bloomThresholdLit = pr.bloomThresholdLit ?? 0;
+  q.bloomStrength = pr.bloomStrength;
+  q.fogDensity = 0;          // the lamp alone: fog is a term of the composite, not of the leaf
+
+  const CAMS = [
+    // the corridor hero camera (tools/hero-cams.mjs): waypoint 3 + 55 m east, 2.4 m up, at a point 260 m on
+    { name: 'corridor', pos: [112.45, 2.4, -163.8254], at: [317.45, 16, -163.8454], fov: 55 },
+    { name: 'near12', pos: [146.0, 2.4, -162.5], at: [157.0, 7.0, -169.0], fov: 55 },
+  ];
+
+  const half = new Float32Array(65536);
+  for (let v = 0; v < 65536; v++) {
+    const s = (v & 0x8000) ? -1 : 1, e = (v >> 10) & 0x1f, f = v & 0x3ff;
+    half[v] = e === 0 ? s * 2 ** -14 * (f / 1024) : e === 31 ? (f ? NaN : s * Infinity) : s * 2 ** (e - 15) * (1 + f / 1024);
+  }
+  const readHalf = (rt) => {
+    const raw = new Uint16Array(rt.width * rt.height * 4);
+    renderer.readRenderTargetPixels(rt, 0, 0, rt.width, rt.height, raw);
+    return raw;
+  };
+  const gl = renderer.getContext();
+  const srgbLin = new Float64Array(256);
+  for (let i = 0; i < 256; i++) { const c = i / 255; srgbLin[i] = c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; }
+
+  // ---- THE ID PASS: zone, world position, shading normal, per pixel, against the lamp's own depth.
+  const idRT = new THREE.WebGLRenderTarget(W, H, { type: THREE.HalfFloatType, depthBuffer: true,
+    minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
+  const zoneUniforms = { alphaMap: { value: mat.alphaMap }, alphaTest: { value: K.ALPHA_TEST }, origin: { value: light.clone() }, mode: { value: 0 } };
+  const zoneMat = new THREE.ShaderMaterial({
+    uniforms: { ...zoneUniforms, group: { value: 0 } },
+    vertexShader: `varying vec3 vW; varying vec3 vN; varying vec2 vU;
+      void main(){ vec4 w = modelMatrix * vec4(position,1.0); vW = w.xyz; vN = normalize(mat3(modelMatrix) * normal); vU = uv;
+        gl_Position = projectionMatrix * viewMatrix * w; }`,
+    fragmentShader: `uniform sampler2D alphaMap; uniform float alphaTest; uniform vec3 origin; uniform float mode; uniform float group;
+      varying vec3 vW; varying vec3 vN; varying vec2 vU;
+      void main(){
+        if (texture2D(alphaMap, vU).g < alphaTest) discard;
+        float col = floor(vU.x * ${K.PAL_W}.0);
+        // the palette class, plus 4 for a triangle the weld gave the COVERAGE material (the cut group)
+        float zone = (col == ${K.S.foliage}.0 ? 1.0 : col == ${K.S.bark}.0 ? 2.0 : 3.0) + group;
+        vec3 n = normalize(vN) * (gl_FrontFacing ? 1.0 : -1.0);
+        gl_FragColor = mode < 0.5 ? vec4(vW - origin, zone) : vec4(n, zone);
+      }`,
+  });
+  const zoneMatCut = zoneMat.clone();
+  zoneMatCut.uniforms = { ...zoneUniforms, group: { value: 4 } };
+  const lampMeshes = [fur.poles, fur.arms, fur.heads];
+  const idPass = () => {
+    const out = [];
+    // A Color background makes three FORCE a clear on every render (WebGLBackground: forceClear for a
+    // colour), which would wipe the lamp's depth between the two draws and paint alpha 1 — a zone of 1 —
+    // over every empty pixel. The first version did exactly that and read 1.4 million "leaf" pixels.
+    const bg = scene.background;
+    scene.background = null;
+    for (const mode of [0, 1]) {
+      renderer.setRenderTarget(idRT);
+      renderer.setClearColor(0x000000, 0);
+      renderer.clear(true, true, true);
+      const ac = renderer.autoClear;
+      renderer.autoClear = false;
+      // the lamp first, depth only, so a leaf behind the globe or the bracket is not counted
+      mesh.visible = false;
+      card.visible = false;
+      const saved = lampMeshes.map((m) => m.material.colorWrite);
+      lampMeshes.forEach((m) => { m.material.colorWrite = false; });
+      renderer.render(scene, camera);
+      lampMeshes.forEach((m, i) => { m.material.colorWrite = saved[i]; });
+      mesh.visible = true;
+      card.visible = true;
+      lampMeshes.forEach((m) => { m.visible = false; });
+      const mm = mesh.material;
+      // the weld's own groups: the opaque material's triangles and the coverage material's
+      mesh.material = Array.isArray(mm) ? [zoneMat, zoneMatCut] : mm === fol ? zoneMatCut : zoneMat;
+      card.material = zoneMatCut;
+      zoneMat.uniforms.mode.value = mode;
+      renderer.render(scene, camera);
+      mesh.material = mm;
+      card.material = fol;
+      lampMeshes.forEach((m) => { m.visible = true; });
+      renderer.autoClear = ac;
+      renderer.setRenderTarget(null);
+      out.push(readHalf(idRT));
+    }
+    scene.background = bg;
+    return out;
+  };
+
+  const ARMS = (qs.get('arms') ?? 'off,before,fix,thick,fixNoAO,before2,sunBefore,sunFix').split(',');
+  const setArm = (arm) => {
+    q.aoEnabled = arm !== 'fixNoAO';
+    const k = arm === 'fix' || arm === 'fixNoAO' || arm === 'sunFix' ? LEAF_TRANSMIT : arm === 'thick' ? THICK : 0;
+    K.setLeafTransmit(fol, k);
+    const sunArm = arm === 'sunBefore' || arm === 'sunFix';
+    sun.visible = sunArm;
+    // the pool: invisible in the sun arms (three then compiles no point loop, as at noon), intensity 0 in 'off'
+    pool.update(camera.position, sunArm ? 0 : 1, camera);
+    if (arm === 'off') for (const l of pool.lights) if (l.visible) l.intensity = 0;
+    return { arm, k: fol.userData.transmit, uniform: fol.userData.leafTransmitU.value, define: 'FOLIAGE_TRANSMIT' in fol.defines,
+      ao: q.aoEnabled, sun: sun.visible, pointLights: pool.lights.filter((l) => l.visible).length,
+      intensity: pool.lights.reduce((a, l) => a + (l.visible ? l.intensity : 0), 0) };
+  };
+
+  const project = (v) => { const p = v.clone().project(camera); return [(p.x * 0.5 + 0.5) * W, (1 - (p.y * 0.5 + 0.5)) * H]; };
+  const report = { species, shippedTransmit, k: { fix: LEAF_TRANSMIT, thick: THICK }, light: light.toArray(), globes: globes.map((g) => g.toArray()),
+    exposure: q.exposure, cams: {} };
+  for (const cam of CAMS) {
+    camera.fov = cam.fov;
+    camera.position.set(...cam.pos);
+    camera.lookAt(...cam.at);
+    camera.updateProjectionMatrix();
+    camera.updateMatrixWorld(true);
+    const cardSet = placeCard(camera.position);
+    setArm('before');
+    const [idA, idB] = idPass();
+    // top-down pixel arrays
+    const zone = new Uint8Array(W * H), cutG = new Uint8Array(W * H), d3 = new Float32Array(W * H), ndl = new Float32Array(W * H),
+      dg = new Float32Array(W * H), nds = new Float32Array(W * H);
+    const sunDir = sun.position.clone().sub(sun.target.position).normalize();
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const s = ((H - 1 - y) * W + x) * 4, i = y * W + x;
+      const zc = Math.round(half[idA[s + 3]]);
+      if (!zc) continue;
+      cutG[i] = zc > 4 ? 1 : 0;
+      zone[i] = zc - (cutG[i] ? 4 : 0);
+      const rx = half[idA[s]], ry = half[idA[s + 1]], rz = half[idA[s + 2]];
+      const d = Math.hypot(rx, ry, rz);
+      d3[i] = d;
+      ndl[i] = d > 1e-6 ? -(half[idB[s]] * rx + half[idB[s + 1]] * ry + half[idB[s + 2]] * rz) / d : 0;
+      nds[i] = half[idB[s]] * sunDir.x + half[idB[s + 1]] * sunDir.y + half[idB[s + 2]] * sunDir.z;
+      const g = globes[1];
+      dg[i] = Math.hypot(rx + light.x - g.x, ry + light.y - g.y, rz + light.z - g.z);
+    }
+    // The globes' discs on screen, with two pixels to spare: a leaf pixel there is the glow, not the leaf.
+    const discs = globes.map((g, k) => {
+      const [gx, gy] = project(g);
+      const d = camera.position.distanceTo(g), r = LAMP_GLOBES[k].r;
+      return [gx, gy, (r / Math.sqrt(Math.max(1e-9, d * d - r * r))) * (H / 2) / Math.tan((camera.fov * Math.PI) / 360) + 2];
+    });
+    const inDisc = (x, y) => discs.some(([gx, gy, r]) => Math.hypot(x + 0.5 - gx, y + 0.5 - gy) <= r);
+    // INTERIOR leaf pixels: the pixel and its eight neighbours are leaf, and on the same SIDE of the light
+    // (lit, back or the terminator band), so neither a coverage edge nor a triangle that turns the other way
+    // shares a sample with it.
+    const side = (i) => (ndl[i] > 0.2 ? 1 : ndl[i] < -0.2 ? -1 : 0);
+    const leaf = [];
+    for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) {
+      const i = y * W + x;
+      if (zone[i] !== 1 || inDisc(x, y)) continue;
+      let ok = true;
+      for (let dy = -1; dy <= 1 && ok; dy++) for (let dx = -1; dx <= 1 && ok; dx++) {
+        const j = i + dy * W + dx;
+        ok = zone[j] === 1 && side(j) === side(i);
+      }
+      if (ok) leaf.push(i);
+    }
+    // Every pixel the props cover, and which of them a back-lit leaf could reach: within one pixel of a leaf
+    // fragment whose shading normal faces away from the light. Only those may move between 'before' and 'fix'.
+    const nearBack = new Uint8Array(W * H);
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const i = y * W + x;
+      if (zone[i] !== 1 || !(ndl[i] < 0)) continue;
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        const yy = y + dy, xx = x + dx;
+        if (yy >= 0 && yy < H && xx >= 0 && xx < W) nearBack[yy * W + xx] = 1;
+      }
+    }
+    const other = [];
+    for (let i = 0; i < W * H; i++) if (zone[i] === 2 || zone[i] === 3) other.push(i);
+    // A pixel whose eight neighbours pass the same test: no sample of anything else can be in it.
+    const interior = (pred) => {
+      const out = [];
+      for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) {
+        const i = y * W + x;
+        if (inDisc(x, y)) continue;
+        let ok = true;
+        for (let dy = -1; dy <= 1 && ok; dy++) for (let dx = -1; dx <= 1 && ok; dx++) ok = pred(i + dy * W + dx);
+        if (ok) out.push(i);
+      }
+      return out;
+    };
+    // the OPAQUE material's pixels: the term is not in that program at all
+    const opaqueIn = interior((j) => zone[j] > 0 && !cutG[j]);
+    // the COVERAGE material's BARK (the palms' fringe), turned away from the lamp: the slot test is all
+    // that keeps the term off it
+    const barkCutBack = interior((j) => zone[j] === 2 && cutG[j] === 1 && ndl[j] < -0.2);
+    // leaves turned away from the SUN, for the two sun arms
+    const sunBackLeaf = interior((j) => zone[j] === 1 && nds[j] < -0.2);
+    const sunLitLeaf = interior((j) => zone[j] === 1 && nds[j] > 0.2);
+    const [lx, ly] = project(light), [ix, iy] = project(globes[1]);
+    const camRep = { leafPx: leaf.length, otherPx: other.length, lightPx: [lx, ly], innerPx: [ix, iy],
+      lightDist: camera.position.distanceTo(light), card: { ...cardSet, column: barkCol }, arms: {} };
+    const frames = {};
+    for (const arm of ARMS) {
+      const set = setArm(arm);
+      post.render();
+      const raw = readHalf(post.hdr);
+      const aoRaw = new Uint8Array(post.aoBlurRT.width * post.aoBlurRT.height * 4);
+      if (q.aoEnabled) renderer.readRenderTargetPixels(post.aoBlurRT, 0, 0, post.aoBlurRT.width, post.aoBlurRT.height, aoRaw);
+      const px = new Uint8Array(W * H * 4);
+      gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, px);
+      const S = new Float32Array(W * H), A = new Float32Array(W * H).fill(1), D = new Float32Array(W * H);
+      const raws = new Uint16Array(W * H * 3);
+      for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+        const s = ((H - 1 - y) * W + x) * 4, i = y * W + x;
+        S[i] = 0.2126 * half[raw[s]] + 0.7152 * half[raw[s + 1]] + 0.0722 * half[raw[s + 2]];
+        raws[i * 3] = raw[s]; raws[i * 3 + 1] = raw[s + 1]; raws[i * 3 + 2] = raw[s + 2];
+        if (q.aoEnabled) {
+          const a = aoRaw[s] / 255, ao = 1 + (a - 1) * q.aoStrength;
+          A[i] = (q.aoFloor ?? 0) + (1 - (q.aoFloor ?? 0)) * ao;
+        }
+        D[i] = 0.2126 * srgbLin[px[s]] + 0.7152 * srgbLin[px[s + 1]] + 0.0722 * srgbLin[px[s + 2]];
+      }
+      frames[arm] = { S, A, D, raws };
+      // bins: by 3D distance to the light, by the side the light is on, and the reviewer's screen annuli
+      const bins = {};
+      const add = (k, i) => { (bins[k] ??= []).push(i); };
+      for (const i of leaf) {
+        const d = d3[i], side = ndl[i] > 0.2 ? 'lit' : ndl[i] < -0.2 ? 'back' : 'edge';
+        const db = d < 1.5 ? 'd<1.5' : d < 3 ? 'd1.5-3' : d < 5 ? 'd3-5' : d < 8 ? 'd5-8' : null;
+        if (db) { add(db, i); add(`${db}|${side}`, i); }
+        const x = i % W, y = (i / W) | 0;
+        const rI = Math.hypot(x + 0.5 - ix, y + 0.5 - iy), rL = Math.hypot(x + 0.5 - lx, y + 0.5 - ly);
+        if (rI >= 3 && rI <= 20) add('inner3-20', i);
+        if (rI >= 40 && rI <= 90) add('inner40-90', i);
+        if (rL >= 3 && rL <= 20) add('light3-20', i);
+        if (rL >= 40 && rL <= 90) add('light40-90', i);
+        add(`all|${side}`, i);
+      }
+      const med = (js, f) => { if (!js || !js.length) return null; const v = js.map(f).sort((p, q2) => p - q2); return v[Math.floor(v.length / 2)]; };
+      const st = {};
+      for (const [k, js] of Object.entries(bins)) st[k] = { n: js.length, S: med(js, (i) => S[i]), SA: med(js, (i) => S[i] * A[i]), A: med(js, (i) => A[i]), D: med(js, (i) => D[i]) };
+      camRep.arms[arm] = { set, bins: st };
+    }
+    // per-pixel comparisons between arms, in the scene target's own half-float bits
+    const same = (a, b, idx) => { let n = 0; for (const i of idx) if (a.raws[i * 3] !== b.raws[i * 3] || a.raws[i * 3 + 1] !== b.raws[i * 3 + 1] || a.raws[i * 3 + 2] !== b.raws[i * 3 + 2]) n++; return n; };
+    const all = []; for (let i = 0; i < W * H; i++) all.push(i);
+    const litLeaf = leaf.filter((i) => ndl[i] > 0.2), backLeaf = leaf.filter((i) => ndl[i] < -0.2 && d3[i] < 5);
+    const cmp = {};
+    if (frames.before && frames.fix) {
+      cmp.litLeafMoved = same(frames.before, frames.fix, litLeaf);
+      cmp.otherMoved = same(frames.before, frames.fix, other);
+      // every pixel of the frame that moved, and how many of them no back-lit leaf fragment could reach
+      const moved = all.filter((i) => frames.before.raws[i * 3] !== frames.fix.raws[i * 3] || frames.before.raws[i * 3 + 1] !== frames.fix.raws[i * 3 + 1]
+        || frames.before.raws[i * 3 + 2] !== frames.fix.raws[i * 3 + 2]);
+      cmp.moved = moved.length;
+      cmp.movedAwayFromBack = moved.filter((i) => !nearBack[i]).length;
+      cmp.opaque = opaqueIn.length;
+      cmp.opaqueMoved = same(frames.before, frames.fix, opaqueIn);
+      cmp.barkCutBack = barkCutBack.length;
+      cmp.barkCutBackMoved = same(frames.before, frames.fix, barkCutBack);
+      cmp.backLeaf = backLeaf.length;
+      cmp.backLeafBeforeZero = backLeaf.filter((i) => frames.before.S[i] === 0).length;
+      cmp.backLeafFixLit = backLeaf.filter((i) => frames.fix.S[i] > 0).length;
+      cmp.litLeaf = litLeaf.length;
+    }
+    if (frames.fix && frames.thick) {
+      // the term is linear in k: on a back-lit leaf the fix over the thick leaf is k_fix / k_thick
+      const r = backLeaf.filter((i) => frames.thick.S[i] > 1e-6).map((i) => frames.fix.S[i] / frames.thick.S[i]).sort((a, b) => a - b);
+      cmp.linear = r.length ? { n: r.length, p10: r[Math.floor(r.length * 0.1)], p50: r[Math.floor(r.length / 2)], p90: r[Math.floor(r.length * 0.9)], want: LEAF_TRANSMIT / THICK } : null;
+    }
+    if (frames.before && frames.before2) cmp.before2Moved = same(frames.before, frames.before2, all);
+    if (frames.sunBefore && frames.sunFix) {
+      cmp.sunMoved = same(frames.sunBefore, frames.sunFix, all);
+      cmp.sunBackLeaf = sunBackLeaf.length;
+      cmp.sunBackMoved = same(frames.sunBefore, frames.sunFix, sunBackLeaf);
+      const v = sunLitLeaf.map((i) => frames.sunBefore.S[i]).sort((a, b) => a - b);
+      cmp.sunLitLeaf = v.length;
+      cmp.sunLitLeafS = v.length ? v[Math.floor(v.length / 2)] : null;
+    }
+    if (frames.off) cmp.offLeafMax = leaf.reduce((m, i) => Math.max(m, frames.off.S[i]), 0);
+    camRep.cmp = cmp;
+    report.cams[cam.name] = camRep;
+  }
+  setArm('before');
+  report.ok = true;
+  window.__canopyLamp = report;
+} catch (e) {
+  window.__canopyLamp = { error: String(e && e.stack || e) };
+}
+</script>
