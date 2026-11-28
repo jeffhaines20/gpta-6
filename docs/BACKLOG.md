@@ -4257,6 +4257,11 @@ radiance that is EMITTED into the scene target's alpha, and weighting the bright
 blooms what emits and not what is lit. Measure first: the radiance of lit windows, lamp heads and car
 lamps against lamp-lit plates, pavement and paint at the night hero cameras.
 
+**Seen again by #142 round 2's blind reviewer (2026-11-28), in both arms.** Two of the brightest night blooms in
+the hero frames have no lamp at their centre: fivepoints (1140,272), a window panel, and corridor (1060,435), an
+arcade pillar - the spots where the lit build shows its dusk glows, i.e. a lamp's light on a wall blooming the
+way a globe does.
+
 
 ### #119 FIXED — the lens halos removed: a blind reviewer preferred no halos in both pairs that showed them
 **The blind review (2026-10-17, r12b, halo0 against bloom1 = everything shipped; key
@@ -4522,6 +4527,12 @@ glare.
 night the top-left globe's glow stays at 0.94 six pixels outside its edge and 0.64 at 14 px, then drops to the
 sky's 0.013 by 24 px: a flat plateau with a fairly sharp rim, so a globe reads as a white disc about 1.9x its
 size rather than as glare that fades out.
+
+**And from #142 round 2's blind reviewer (2026-11-28), in both arms, with the radial profile.** The fivepoints
+globe at (147,197), radius 17 px in its golden-hour mask: at night it holds >= 90% of its clipped core out to
+r = 26 px, falls to 50% at r = 32 (x1.87 its radius) and 10% at r = 36 (x2.11), then stays under 1% from r = 40
+to r = 78 - a plateau and a cliff. The corridor globe at (973,296) reaches 50% at x2.67 and 10% at x3.34, the
+fivepoints globe at (1017,239) x2.15 and x2.48. Four reviewers, four rounds, one shape.
 
 ### #124 PARTS 1 AND 2 FIXED AND PREFERRED BLIND, 6 OF 6, THE CORNICE SHIMMER FIXED (MEASURED, 57 PX TO 0) — the star strokes were fwidth() across the star field's own cell faces, and the signal lens was a square plate; the cornice edge moved with a parked car's crawl; the foliage is #145's
 **The night-sky strokes.** At 8x the reviewer's two boxes in `r12b-bloom1-fivepoints-night`, (241-252,
@@ -6627,6 +6638,55 @@ play. And at night nothing darkens the road under a car once #138's guard stops 
 through the sill: the lamps cast no shadow, so a contact term for cars (an occlusion footprint) is the
 candidate there. Order: #141 first, then #138 re-reviewed with both arms carrying it.
 
+### #142 FIXED AND PREFERRED BLIND 4 OF 4 (merged aa36097) — at the dusk preset a street lamp is off, and an unlit globe is a frosted shell: it takes the sun's shadow, its colour is neutral, and it passes on the light it does not reflect
+
+**THE BLIND REVIEW OF ROUND 2 (2026-11-28), its six pairs decoded against the key afterwards.** One fenced
+reviewer, twelve frames and no repository, BEFORE `d142r2b` (8d0f36a: lamps lit at dusk) against AFTER
+`d142r2` (the photocell and the frosted shell). It found the change unaided - the lamp globes, plus a little
+lamp light at dusk - and, decoded:
+
+    pair                preferred   strength   the reviewer's measurement (display-linear, within one frame)
+    fivepoints golden   AFTER       clear      globe over its sky: BEFORE 0.44-0.53x, AFTER 0.78-0.89x; at
+                                               (147,197) the shadow third 0.34x / 0.76x and the sun third
+                                               0.90x / 1.06x - in BEFORE even the sunlit side is under the sky
+    corridor golden     AFTER       slight     the backlit near globe 0.33x / 0.63x the sky under its arm,
+                                               p90/p10 inside it 2.43 / 1.41
+    fivepoints dusk     AFTER       slight     BEFORE's lit globes redder (r 0.506-0.510) than a sunlit beige
+                                               wall (0.491); its lamp light on a window panel peaks at 0.891,
+                                               x1.56 the brightest pixel of any of its own globes, hard-edged
+                                               at the panel; AFTER's globes sit between the sky and that wall
+    corridor dusk       AFTER       slight     BEFORE's globes r 0.527-0.534 / b 0.154 against their sky's
+                                               0.467 / 0.213, and BEFORE minus AFTER on them is B -0.080
+                                               linear, which added light cannot do
+    both nights         none        -          identical within 1 LSB: the control held
+
+**So the round-2 build is preferred in every pair where the builds differ, and night does not move, which is
+the photocell's own claim.** The reviewer wrote "mixed, the better build depends on the hour", because it
+linked the hours by the direction of the globe brightening and said its confidence in that link was moderate:
+the brighter globes at golden and the orange lit ones at dusk read to it as one build. Decoded they are the two
+opposite builds, so its per-pair preferences point at one build after all - CLAUDE.md's "a reviewer's model
+contradicting itself across pairs is the scramble doing its job".
+
+**And round 1's refusal is answered on its own terms.** Round 1's reviewer preferred the LIT build at dusk
+because the unlit globe read as "orange, opaque balls"; round 2's, knowing nothing of round 1, prefers the
+unlit frosted globe at dusk on colour, and it is now the lit globe that is redder than the scene's own light
+can make a white one.
+
+**Measured in BOTH arms, and where each goes:**
+- every globe at night blooms into a flat white disc about twice its size with no glare tail - #123's, a
+  fourth sighting, recorded there;
+- two of the brightest night blooms have no lamp at their centre, a window panel and an arcade pillar - #118's;
+- the corridor canopy's sky pinholes - #147's;
+- at dusk the car lamps are on and the street lamps read off, in both arms: by design in AFTER (the street at
+  dusk carries x100 a photocell's turn-on), and in BEFORE because a lit globe still reads under the dusk sky
+  (0.65-0.89x). Not a defect of this change; written here so it is not filed as one.
+
+The reviewer's caveats: display-linear values only (the tone curve is unknown), no sunlit diffuse white in the
+golden frames to anchor how bright a sunlit white globe should read against that sky, distant globes of 3-17 px
+too small for shading statistics, and its night assignment resting on a one-signed 1 LSB halo tint. It
+disclosed that CLAUDE.md was loaded into its context and named nothing it could tie to this pair.
+
+#### #142 round 2, the record as it stood on wip/dusk-142 at 9672d00 before its blind review, kept verbatim
 ### #142 OPEN, ROUND 2 BUILT, NOT YET BLIND-REVIEWED: AN UNLIT GLOBE AS A FROSTED SHELL — it takes the sun's shadow, its colour is neutral, and it passes on the light it does not reflect; the photocell is unchanged
 
 **Built on wip/dusk-142 (f8b440a for the code, 46e520c for the captures), with the working branch merged in at 8d0f36a; not merged.** Round 1's
@@ -7761,6 +7821,9 @@ fivepoints at noon, golden and dusk. Coordinates are the 1600x900 hero frames; n
 - **Seen again by #36's blind reviewer (2026-11-18, frames at 54ae702, before #145):** the corridor's tree limbs
   as flat pale ribbons with torn ends, crossing the facades diagonally from about (1190,190) to (1520,530). Not
   measured; recorded as a further independent sighting.
+- **Canopy pinholes, from #142 round 2's blind reviewer (2026-11-28, frames at 9672d00, which contains #145):**
+  the corridor canopy shows 857 (golden) and 481 (dusk) isolated full-brightness single pixels - sky through a
+  gap with no partial coverage at its edge - identical in both arms.
 
 ### #148 FIXED — 23 street lamps had their pavement-side globe in a building; the fivepoints "lamp inside a building" that prompted the census is a specular glint
 
