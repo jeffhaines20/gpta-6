@@ -757,22 +757,25 @@ const LIT_TAG_GLSL = `${LIT_TAG_SEAM}
  * three's direct term is `saturate( dot( N, L ) ) * light * albedo / pi`, so a leaf whose visible face
  * points away from a lamp reads exactly black in that lamp's light. A real leaf is a thin scattering
  * lamina: what it does not absorb it sends out of BOTH faces, about as much forwards as back, so the
- * face turned away from the lamp sends tau E / pi where the lit face sends rho E / pi. LEAF_TRANSMIT is
+ * face turned away from the lamp sends tau E / pi where the lit face sends rho E / pi — and the term is
+ * exactly that, k x three's own Lambert at the irradiance the far face would have had (canopy-lamp's LEVEL
+ * check pairs a card lit from behind with its mirror image lit from the front: 0.9993-0.9999 of the
+ * expected over 1,157-1,579 pixel pairs, against three's own GGX for the front's specular). LEAF_TRANSMIT is
  * tau / rho, luminance-weighted, for PROSPECT-D's own demonstration leaf (Feret et al. 2017): 0.905, and
  * 0.912 / 0.907 under a 3000 K and a 5500 K light. tools/leaf-optics.mjs carries the spectra it comes
  * from, the published anchor that says they are that model's leaf, and the selftest that re-derives it;
  * its header says what it does not know (the species: thick evergreens read 0.24-0.45 in the same model,
  * and the gate runs the fix at that end too).
  *
- * THE STREET LAMPS ONLY, BY CONSTRUCTION, and that is the lighting model's own line rather than a choice
- * of scope. The pool's PointLights cast no shadows: a lamp's reflected light already reaches every leaf
- * of a crown through every other leaf, and the transmitted half is the missing half of that same
- * unoccluded interaction. The sun DOES cast, through the canopy's own depth material, and every leaf's
- * back face is in the shadow of its own front face — a pillow's nadir fan under its apex fan, a frond's
- * floor under its blades — so the sun's transmitted term would be multiplied by a shadow the leaf throws
- * on itself, which is not a statement about light through a leaf at all. So the term is in the POINT
- * loop of `lights_fragment_begin` and nowhere else: at noon and golden hour the lamps are off, the pool
- * holds no visible light, three compiles no point loop, and the frame cannot move.
+ * THE STREET LAMPS ONLY, BY CONSTRUCTION. The pool's PointLights cast no shadows, so a lamp's reflected
+ * light already reaches every leaf of a crown through every other leaf, and the transmitted half is the
+ * missing half of that same unoccluded interaction: the model is complete there. The sun reaches a leaf
+ * through a shadow map, which records the FIRST surface along its ray and nothing about the light that
+ * surface lets through to the leaves under it, so the transmitted half of the sun would be half a model
+ * — and the defect was never about the sun. So the term is in the POINT loop of `lights_fragment_begin`
+ * and nowhere else: at noon and golden hour the lamps are off, the pool holds no visible light, three
+ * compiles no point loop, and the frame cannot move (tools/canopy-lamp.mjs renders a sun with the term on
+ * and off and reads 0 pixels apart).
  *
  * Leaves only: the foliage palette column, which is how the bark rim above tells bark from leaf. And a
  * switch: `setLeafTransmit(m, 0)` (the shipped default, see FOLIAGE_TRANSMIT_DEFAULT) leaves the shader
@@ -781,9 +784,9 @@ const LIT_TAG_GLSL = `${LIT_TAG_SEAM}
  */
 export const LEAF_TRANSMIT = 0.905;
 /**
- * OFF until a blind review prefers it: the brief's "a runtime switch whose default-off arm is the build
- * before it bit for bit". district/main.js passes `?leaf=on` (or a number) through; boot-check reads the
- * page's state back.
+ * OFF until a blind review prefers it. The off arm is the build before #144 bit for bit (canopy-lamp reads
+ * the frame AND the compiled program's source), so a pair shot off one page load compares exactly one
+ * term. district/main.js passes `?leaf=on` (or a number) through; boot-check reads the page's state back.
  */
 export const FOLIAGE_TRANSMIT_DEFAULT = 0;
 const TRANSMIT_PARS_SEAM = '#include <lights_physical_pars_fragment>';
