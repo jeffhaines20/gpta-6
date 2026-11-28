@@ -40,6 +40,8 @@ export const CAMS = ['corridor', 'near12'];
 const MIN_SUBJECT = 50;          // interior pixels: below this a check is about noise, not about the subject
 const LINEAR_TOL = 0.005;        // fix/thick against k_fix/k_thick: measured 0.03% at p10 and p90
 const LIT_SIDE_SHARE = 0.05;     // lit-side interior pixels a back-lit SAMPLE can reach: measured 0.14-1.0%
+const LEVEL_P50 = 0.01;          // the paired level against three's own BRDF: half-float S and the pairing's pixel
+const LEVEL_SPREAD = 0.04;       //   quantisation, which at the hero camera is a 5 cm footprint 4.2 m from the lamp
 
 /**
  * THE VERDICT, one list of the same length for every report: a check that is skipped when its subject is
@@ -75,13 +77,22 @@ export function verdict(rep) {
       n(m.opaque) >= MIN_SUBJECT && m.opaqueMoved === 0, `${m.opaqueMoved} of ${m.opaque} interior opaque pixels moved`);
     check(`${name}: the coverage material's bark, turned from the lamp, does not move — the leaf slot alone takes it`,
       n(m.barkCutBack) >= MIN_SUBJECT && m.barkCutBackMoved === 0, `${m.barkCutBackMoved} of ${m.barkCutBack} moved`);
-    check(`${name}: switching it off puts the old program back, bit for bit`,
-      m.before2Moved === 0 && arm('before').define === false && arm('before2').define === false && arm('fix').define === true,
-      `${m.before2Moved} pixels moved; define before ${arm('before').define} fix ${arm('fix').define} before2 ${arm('before2').define}`);
+    check(`${name}: switching it off puts the old program back, bit for bit (the frame, the define and the GL shader's source)`,
+      m.before2Moved === 0 && arm('before').define === false && arm('before2').define === false && arm('fix').define === true
+        && arm('before').injected === false && arm('before2').injected === false && arm('fix').injected === true,
+      `${m.before2Moved} pixels moved; define before ${arm('before').define} fix ${arm('fix').define} before2 ${arm('before2').define};`
+        + ` injected before ${arm('before').injected} fix ${arm('fix').injected} before2 ${arm('before2').injected}`);
     check(`${name}: it is in the POINT loop only — under a sun, with no lamp in the program, not one pixel moves`,
       n(m.sunBackLeaf) >= MIN_SUBJECT && m.sunMoved === 0 && arm('sunFix').pointLights === 0 && arm('sunFix').sun === true
         && m.sunLitLeafS > 0,
       `${m.sunMoved} moved over ${m.sunBackLeaf} leaf pixels turned from the sun; point lights ${arm('sunFix').pointLights}, sun-lit leaf S ${m.sunLitLeafS}`);
+    const C = m.cards || {};
+    check(`${name}: the LEVEL — lit from behind, a leaf sends k x the DIFFUSE the same leaf sends lit from the front at the same irradiance`
+      + ' (two cards paired by point reflection through the lamp, against three\'s own GGX for the front\'s specular)',
+      n(C.pairs) >= MIN_SUBJECT && Math.abs(C.p50 - 1) < LEVEL_P50 && Math.abs(C.p10 - 1) < LEVEL_SPREAD && Math.abs(C.p90 - 1) < LEVEL_SPREAD
+        && C.cosA > 0.5 && C.cosB < -0.5,
+      `${C.pairs} pairs, measured / expected p10 ${C.p10?.toFixed(4)} p50 ${C.p50?.toFixed(4)} p90 ${C.p90?.toFixed(4)}`
+        + ` (expected B/A ${C.expected50?.toFixed(4)}, measured ${C.measured50?.toFixed(4)}); N.L ${C.cosA?.toFixed(3)} / ${C.cosB?.toFixed(3)}`);
     check(`${name}: the page is lit by the lamp alone — with its light at 0 every leaf reads 0`,
       m.offLeafMax === 0 && arm('off').pointLights >= 1 && arm('off').intensity === 0,
       `max ${m.offLeafMax}; point lights ${arm('off').pointLights} at ${arm('off').intensity}`);
@@ -91,7 +102,7 @@ export function verdict(rep) {
 
 /** A report shaped like the page's, with the shipped build's numbers (2026-11-28, both cameras). */
 export function goodReport() {
-  const set = (k, define, o = {}) => ({ k, uniform: k, define, ao: true, sun: false, pointLights: 1, intensity: 900, ...o });
+  const set = (k, define, o = {}) => ({ k, uniform: k, define, injected: define, ao: true, sun: false, pointLights: 1, intensity: 900, ...o });
   const arms = {
     off: { set: set(0, false, { intensity: 0 }) }, before: { set: set(0, false) }, fix: { set: set(0.905, true) },
     thick: { set: set(0.244, true) }, fixNoAO: { set: set(0.905, true, { ao: false }) }, before2: { set: set(0, false) },
@@ -101,7 +112,8 @@ export function goodReport() {
   const cmp = (o) => ({ litLeafMoved: 3, otherMoved: 45, moved: 2788, movedAwayFromBack: 38, opaque: 900, opaqueMoved: 0,
     barkCutBack: 120, barkCutBackMoved: 0, backLeaf: 111, backLeafBeforeZero: 111, backLeafFixLit: 111, litLeaf: 308,
     linear: { n: 111, p10: 3.70786, p50: 3.70882, p90: 3.71015, want: 0.905 / 0.244 }, before2Moved: 0, sunMoved: 0,
-    sunBackLeaf: 400, sunBackMoved: 0, sunLitLeaf: 500, sunLitLeafS: 0.8, offLeafMax: 0, ...o });
+    sunBackLeaf: 400, sunBackMoved: 0, sunLitLeaf: 500, sunLitLeafS: 0.8, offLeafMax: 0,
+    cards: { a: 700, b: 900, pairs: 650, p10: 0.995, p50: 1.0, p90: 1.005, expected50: 0.85, measured50: 0.85, cosA: 0.707, cosB: -0.707 }, ...o });
   return { shippedTransmit: 0, k: { fix: 0.905, thick: 0.244 },
     cams: { corridor: { arms, cmp: cmp({}) }, near12: { arms, cmp: cmp({ litLeafMoved: 28, litLeaf: 20333, backLeaf: 2566,
       backLeafBeforeZero: 2566, backLeafFixLit: 2566, linear: { n: 2566, p10: 3.70786, p50: 3.70900, p90: 3.71015, want: 0.905 / 0.244 } }) } } };
@@ -113,7 +125,7 @@ if (SELFTEST) {
   const clone = (o) => JSON.parse(JSON.stringify(o));
   const good = goodReport();
   const vg = verdict(good);
-  const N = 1 + CAMS.length * 10;
+  const N = 1 + CAMS.length * 11;
   t('the shipped build\'s numbers pass every check', vg.every((c) => c.ok), vg.filter((c) => !c.ok).map((c) => c.name).join(' | '));
   t(`the verdict has ${N} checks on a good report`, vg.length === N, `${vg.length}`);
   t('and the same count on an EMPTY report, every one failing rather than vanishing', verdict({}).length === N && verdict({}).every((c) => !c.ok)
@@ -141,9 +153,16 @@ if (SELFTEST) {
   bad('no fringe in frame to test the slot with', both((m) => { m.barkCutBack = 0; m.barkCutBackMoved = 0; }), ['bark']);
   bad('k = 0 leaves the injection compiled in', both((m, a) => { a.before2 = { set: { ...a.before2.set, define: true } }; }), ['bit for bit']);
   bad('switching off does not restore the frame', both((m) => { m.before2Moved = 12; }), ['bit for bit']);
+  bad('the injection is compiled in at k = 0 (the frame identical, the program not)',
+    both((m, a) => { a.before = { set: { ...a.before.set, injected: true } }; }), ['bit for bit']);
   bad('the term is in the sun\'s loop as well', both((m) => { m.sunMoved = 5000; m.sunBackMoved = 400; }), ['POINT loop only']);
   bad('the sun arms compiled a point light after all', both((m, a) => { a.sunFix = { set: { ...a.sunFix.set, pointLights: 1 } }; }), ['POINT loop only']);
   bad('another light reaches the page', both((m) => { m.offLeafMax = 0.004; }), ['lamp alone']);
+  bad('the term without BRDF_Lambert\'s 1/pi (pi times too bright)', both((m) => { m.cards = { ...m.cards, p10: 3.1, p50: 3.14, p90: 3.18 }; }), ['the LEVEL']);
+  bad('k applied twice (0.905 of the level)', both((m) => { m.cards = { ...m.cards, p10: 0.9, p50: 0.905, p90: 0.91 }; }), ['the LEVEL']);
+  bad('the cosine dropped (x1.41 at the cards\' 45 degrees)', both((m) => { m.cards = { ...m.cards, p10: 1.40, p50: 1.414, p90: 1.42 }; }), ['the LEVEL']);
+  bad('no card pixel pairs with its twin', both((m) => { m.cards = { ...m.cards, pairs: 0 }; }), ['the LEVEL']);
+  bad('card B is not lit from behind', both((m) => { m.cards = { ...m.cards, cosB: 0.707 }; }), ['the LEVEL']);
   bad('the off arm never turned the lamp down', both((m, a) => { a.off = { set: { ...a.off.set, intensity: 900 } }; }), ['lamp alone']);
   bad('a non-finite reading in a count (NaN fails every comparison silently)', both((m) => { m.opaqueMoved = NaN; }), ['opaque material']);
   // and a check that fails must fail ONLY where it is planted: one camera's defect names that camera

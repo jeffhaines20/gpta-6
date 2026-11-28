@@ -276,6 +276,13 @@ const OFFLINE = [
   'glass-sweep --selftest',
   'glaz-probe --selftest',
   'pane-tint --selftest',
+  // #144's page, under a minute on a loaded box: the corridor's lamp 284 and its two palms through the
+  // module's own builders and weld, lit by that lamp alone through the real LightPool and PostStack. The
+  // only gate on this list that lights a leaf with a street lamp, so every leaf-transmit row is invisible
+  // to the rest of it. leaf-optics is the derivation of its one constant from PROSPECT-D's spectra.
+  'canopy-lamp',
+  'canopy-lamp --selftest',
+  'leaf-optics --selftest',
 ];
 
 /**
@@ -3880,6 +3887,70 @@ const MUTATIONS = [
     find: '    ceiling: Math.min(head + 0.12, fm - 0.02),',
     to: '    ceiling: Math.min(head - 0.6, fm - 0.02),',
     why: 'the ceiling hung 0.6 m below the window head: a slab across the top of every pane',
+  },
+  // ---- #144: a back-lit leaf's transmitted lamp light (src/streetfurniture.js LEAF_TRANSMIT,
+  // RE_Transmit_Leaf, transmitLoopChunk, setLeafTransmit). canopy-lamp is the only gate on this list that
+  // lights a leaf with a street lamp, so every row here that changes what the term DRAWS is invisible to the
+  // rest of it; leaf-optics is the only one that re-derives the constant.
+  {
+    id: 'leaf-transmit-default-on', file: 'src/streetfurniture.js',
+    find: 'export const FOLIAGE_TRANSMIT_DEFAULT = 0;',
+    to: 'export const FOLIAGE_TRANSMIT_DEFAULT = 0.905;',
+    why: "the candidate switched on for the whole district before its blind review: every check that sets k itself still passes, so only canopy-lamp's \"the district builds the term OFF\" (and boot-check's arm) see it",
+  },
+  {
+    id: 'leaf-transmit-bark', file: 'src/streetfurniture.js',
+    find: '\tif ( floor( vAlphaMapUv.x * ${PAL_W}.0 ) != ${S.foliage}.0 ) return;\n',
+    to: '',
+    why: "the foliage-column test dropped: the weld draws the oak limbs' bark fringe with the coverage material, so every limb turned from a lamp glows like a leaf. The corridor's palms carry no fringe, so canopy-lamp builds a bark card on the coverage material to see it",
+  },
+  {
+    id: 'leaf-transmit-both-faces', file: 'src/streetfurniture.js',
+    find: '\tfloat dotNL = saturate( - dot( geometryNormal, directLight.direction ) );',
+    to: '\tfloat dotNL = abs( dot( geometryNormal, directLight.direction ) );',
+    why: 'the term on BOTH faces: every leaf turned TO a lamp brightened by k on top of its own reflection, the lit side of every crown at night x1.9',
+  },
+  {
+    id: 'leaf-transmit-every-loop', file: 'src/streetfurniture.js',
+    find: '  return `${c.slice(0, at)}\\n\\t\\t${TRANSMIT_CALL}${c.slice(at)}`;',
+    to: '  return c.split(call).join(`${call}\\n\\t\\t${TRANSMIT_CALL}`);',
+    why: "the term after every RE_Direct, the sun's and the spot loop's as well as the lamps': daylight frames move, by an amount the sun's shadow map multiplies, and the noon pair is no longer byte-identical",
+  },
+  {
+    id: 'leaf-transmit-no-lambert', file: 'src/streetfurniture.js',
+    find: '\treflectedLight.directDiffuse += dotNL * directLight.color * BRDF_Lambert( material.diffuseColor ) * leafTransmit;',
+    to: '\treflectedLight.directDiffuse += dotNL * directLight.color * material.diffuseColor * leafTransmit;',
+    why: "the 1/pi dropped: every back-lit leaf pi times what it lets through. Lit, linear in k and confined exactly as before, so only canopy-lamp's paired LEVEL check sees it",
+  },
+  {
+    id: 'leaf-transmit-uniform-copy', file: 'src/streetfurniture.js',
+    find: '      shader.uniforms.leafTransmit = m.userData.leafTransmitU;',
+    to: '      shader.uniforms.leafTransmit = { value: m.userData.leafTransmitU.value };',
+    why: 'the uniform copied at compile rather than shared: the first non-zero k is the only one any program sees, so an arm at another k is the same frame and a sweep of k measures nothing',
+  },
+  {
+    id: 'leaf-transmit-k0-injects', file: 'src/streetfurniture.js',
+    find: '    if (m.userData.transmit > 0) {',
+    to: '    if (m.userData.transmit >= 0) {',
+    why: "the injection compiled in at k = 0: the frame is identical (it adds k x ... = 0) and the program is not the build before, which is the brief's bit for bit; canopy-lamp reads the GL shader's own source",
+  },
+  {
+    id: 'leaf-transmit-no-recompile', file: 'src/streetfurniture.js',
+    find: "  if (was !== (k > 0)) setCoverageMode(m, m.userData.coverage ?? 'centred', m.userData.rim, m.userData.litTag);",
+    to: '',
+    why: 'the switch writes k and never recompiles: whatever program the material first compiled is the one it keeps, so turning the term on from the shipped default does nothing at all',
+  },
+  {
+    id: 'leaf-transmit-tuned', file: 'src/streetfurniture.js',
+    find: 'export const LEAF_TRANSMIT = 0.905;',
+    to: 'export const LEAF_TRANSMIT = 0.5;',
+    why: "k picked rather than derived: the page's checks are all ratios against the module's own constant and pass at any k, so only leaf-optics' re-derivation from PROSPECT-D's spectra sees it",
+  },
+  {
+    id: 'leaf-host-switch', file: 'district/main.js', browser: true,
+    find: "  setLeafTransmit: (k) => { furniture.setLeafTransmit(k === 'on' ? LEAF_TRANSMIT : k); return furniture.leafTransmit(); },",
+    to: '  setLeafTransmit: (k) => furniture.leafTransmit(),',
+    why: "the host's switch reaches nothing and reports the material's state as if it had: every hero-shots arm leaf1 is leaf0, and proveArmsDiffer refuses the pair; boot-check's arm sets it and reads the material back",
   },
 ];
 

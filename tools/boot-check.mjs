@@ -323,6 +323,36 @@ if (state.global && state.frames > 2) {
 }
 
 /**
+ * AND THE PAGE SHIPS #144's LEAF TRANSMISSION OFF, AND ITS SWITCH REACHES THE MATERIAL. tools/canopy-lamp.mjs
+ * proves the term on a page the module builds itself; what it cannot see is the HOST: district/main.js
+ * decides whether a k is passed through (`?leaf=`) and whether __district.setLeafTransmit lands on the
+ * material the district draws its leaves with. So, off the live page: as booted that material carries k 0,
+ * a 0 uniform and no define; 'on' lands the derived constant and the define on THAT material and reads them
+ * back; 0 takes both off again, which is also how the arm leaves the page.
+ */
+{
+  const lt = await page.evaluate(() => {
+    const D = window.__district, f = D.furniture;
+    if (!f || !f.foliageMat || !D.setLeafTransmit || !D.leafTransmit) return null;
+    const read = () => ({ k: f.foliageMat.userData.transmit, u: f.foliageMat.userData.leafTransmitU.value,
+      define: 'FOLIAGE_TRANSMIT' in (f.foliageMat.defines ?? {}) });
+    const boot = read(), report = D.leafTransmit();
+    D.setLeafTransmit('on');
+    const on = read();
+    D.setLeafTransmit(0);
+    return { boot, report, on, off: read() };
+  });
+  console.log(`  leaf transmission: ${JSON.stringify(lt)}`);
+  check('the page ships #144\'s leaf transmission OFF: k 0, a 0 uniform and no define on the material it draws leaves with',
+    lt && lt.boot.k === 0 && lt.boot.u === 0 && lt.boot.define === false && lt.report.value === 0 && lt.report.defaultValue === 0,
+    lt ? `k ${lt.boot.k}, uniform ${lt.boot.u}, define ${lt.boot.define}; the module's default ${lt.report.defaultValue}` : 'no switch on the page');
+  check('and __district.setLeafTransmit("on") lands the derived k and the define on that material, and 0 takes both off',
+    lt && lt.report.derived > 0 && lt.on.k === lt.report.derived && lt.on.u === lt.report.derived && lt.on.define === true
+      && lt.off.k === 0 && lt.off.u === 0 && lt.off.define === false,
+    lt ? `on: k ${lt.on.k} uniform ${lt.on.u} define ${lt.on.define} (derived ${lt.report.derived}); off: k ${lt.off.k} define ${lt.off.define}` : 'absent');
+}
+
+/**
  * AND EACH LAMP'S LIGHT AND ITS GLOBE ARE ONE DEFINITION (#136). The globe's luminance is derived
  * from the light the LightPool places — src/streetfurniture.js LAMP_CANDELA — and the light is placed
  * by district/main.js, which is imported by no offline gate. So the wire is asserted here, off the
