@@ -3797,8 +3797,9 @@ const MUTATIONS = [
   },
   {
     id: 'bark-rim-off', file: 'src/streetfurniture.js',
-    find: "function foliageMaterial(base, mode = 'centred', rim = true) {",
-    to: "function foliageMaterial(base, mode = 'centred', rim = false) {",
+    // #144 gave foliageMaterial a fourth parameter (the leaf transmission's k); repointed by intent, the rim's default.
+    find: "function foliageMaterial(base, mode = 'centred', rim = true, transmit = FOLIAGE_TRANSMIT_DEFAULT) {",
+    to: "function foliageMaterial(base, mode = 'centred', rim = false, transmit = FOLIAGE_TRANSMIT_DEFAULT) {",
     why: 'the rim off by default: every trunk and limb a lattice with the background showing through, as before #145',
   },
   {
