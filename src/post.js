@@ -11,6 +11,7 @@
 // pass has nothing above 1.0 left to find.
 
 import * as THREE from '../vendor/three.module.min.js';
+import { BINOMIAL9, GLARE_LEVELS, GlareFitCache, pixelDegrees } from './glare.js';
 
 // --------------------------------------------------------- THE EMISSION TAG (BACKLOG #114)
 //
@@ -262,6 +263,52 @@ void main() {
   vec2 o2 = direction * 3.2307692308;
   sum += (texture2D(tDiffuse, vUv + o1).rgb + texture2D(tDiffuse, vUv - o1).rgb) * 0.3162162162;
   sum += (texture2D(tDiffuse, vUv + o2).rgb + texture2D(tDiffuse, vUv - o2).rgb) * 0.0702702703;
+  gl_FragColor = vec4(sum, 1.0);
+}`;
+
+// ------------------------------------------------------------------ THE GLARE PYRAMID (BACKLOG #123)
+//
+// src/glare.js has the derivation: the bloom's point spread is the CIE 135/1999 glare spread function's
+// SHAPE over the CIE's own 0.1-30 degree domain, drawn as a sum of blurs whose second moments are exact
+// arithmetic on the passes below, with weights fitted to the function at the camera's own angular pixel
+// size. BLUR_FRAG above is untouched and still draws the off arm, bit for bit.
+//
+// ONE DECIMATING PASS PER AXIS PER OCTAVE. A 2x2 box down to half size followed by BINOMIAL9 at one
+// texel of the new size is, along each axis, nine bilinear fetches at 2m + 0.5 input texels: each fetch
+// lands between two input texels and averages them, which IS the box, and the nine weights are the blur.
+// So level k costs two passes rather than three, and the identity is exact wherever the input size is
+// even (at an odd one the fetches drift by a fraction of a texel across the frame, in uv rather than in
+// position, so nothing is misregistered). `direction` is ONE INPUT texel along the pass's axis.
+const GLARE_DOWN_FRAG = `
+uniform sampler2D tDiffuse;
+uniform vec2 direction;
+varying vec2 vUv;
+void main() {
+  vec3 sum = texture2D(tDiffuse, vUv).rgb * ${BINOMIAL9[0].toFixed(10)};
+${[1, 2, 3, 4].map((m) => `  sum += (texture2D(tDiffuse, vUv + direction * ${(2 * m).toFixed(1)}).rgb + ` +
+    `texture2D(tDiffuse, vUv - direction * ${(2 * m).toFixed(1)}).rgb) * ${BINOMIAL9[m].toFixed(10)};`).join('\n')}
+  gl_FragColor = vec4(sum, 1.0);
+}`;
+
+// THE SUM. `small` is [1 2 1] x [1 2 1] on the bright target, four bilinear fetches at +-0.5 of its texel,
+// so the finest basis costs no pass of its own; the levels are read bilinearly at this target's own
+// texels. The weights sum to 1 and the composite still multiplies by bloomStrength, so the glare carries
+// the same share of the bright pass the old blur did: only its SHAPE moved. Written into blurB, so every
+// reader of the bloom target (globe-level, globe-order, nan-probe, sky-once) reads the bloom the composite
+// adds in either arm.
+const GLARE_COMBINE_FRAG = `
+uniform sampler2D tBright;
+uniform vec2 brightTexel;
+${Array.from({ length: GLARE_LEVELS }, (_, k) => `uniform sampler2D tP${k};`).join('\n')}
+uniform float weight[${GLARE_LEVELS + 1}];
+varying vec2 vUv;
+void main() {
+  vec3 small = 0.25 * (texture2D(tBright, vUv + brightTexel * vec2( 0.5,  0.5)).rgb +
+                       texture2D(tBright, vUv + brightTexel * vec2(-0.5,  0.5)).rgb +
+                       texture2D(tBright, vUv + brightTexel * vec2( 0.5, -0.5)).rgb +
+                       texture2D(tBright, vUv + brightTexel * vec2(-0.5, -0.5)).rgb);
+  vec3 sum = small * weight[0];
+${Array.from({ length: GLARE_LEVELS }, (_, k) => `  sum += texture2D(tP${k}, vUv).rgb * weight[${k + 1}];`).join('\n')}
   gl_FragColor = vec4(sum, 1.0);
 }`;
 
@@ -1059,6 +1106,20 @@ export class PostStack {
       // bloomThreshold; 0 is the single-threshold pass, bit for bit. Set per hour by daynight.js.
       bloomThresholdLit: 0,
       bloomStrength: 0.55,
+      // #123. 1 draws the bloom with the glare pyramid: src/glare.js, the CIE 135/1999 glare spread
+      // function over its own 0.1-30 degree domain, its shape AND its amount. 0 is the old two-pass blur
+      // at bloomStrength, bit for bit. Set per hour by daynight.js.
+      //
+      // IN GLARE MODE bloomStrength ONLY SWITCHES: 0 is no bloom, as every tool that zeroes it to take
+      // the bloom out of a read expects, and any other value gets the function's own amount (0.32-0.40
+      // of the bright pass, by the camera's pixel size; stats.bloomGain says which). A tool that wants
+      // the bloom the composite adds reads blurB times stats.bloomGain, which is bloomStrength in the old
+      // path and the function's amount in this one.
+      bloomGlare: 0,
+      // A MEASUREMENT ARM, not a look: null is the derivation; a number replaces the function's amount
+      // with that one, which is how tools/glare-shape.html isolates the kernel's shape from its amount.
+      // Nothing ships with one.
+      bloomGlareAmount: null,
       exposure: 1 / 330,
       fogColor: new THREE.Color(0x8fa4c4),
       fogInscatter: new THREE.Color(0xffb478),
@@ -1715,6 +1776,26 @@ export class PostStack {
       uniforms: { tDiffuse: { value: null }, direction: { value: new THREE.Vector2() } },
       depthTest: false, depthWrite: false,
     });
+    // #123's pyramid. Its targets are allocated on first use (_glareTargets), so a build that never turns
+    // the glare on pays nothing for it, and the off arm's targets and passes are the ones above.
+    this.glareDownMat = new THREE.RawShaderMaterial({
+      vertexShader: `precision highp float; attribute vec3 position; attribute vec2 uv; ${FULLSCREEN_VERT}`,
+      fragmentShader: `precision highp float; ${GLARE_DOWN_FRAG}`,
+      uniforms: { tDiffuse: { value: null }, direction: { value: new THREE.Vector2() } },
+      depthTest: false, depthWrite: false,
+    });
+    const combineUniforms = { tBright: { value: null }, brightTexel: { value: new THREE.Vector2() },
+      weight: { value: new Array(GLARE_LEVELS + 1).fill(0) } };
+    for (let k = 0; k < GLARE_LEVELS; k++) combineUniforms[`tP${k}`] = { value: null };
+    this.glareCombineMat = new THREE.RawShaderMaterial({
+      vertexShader: `precision highp float; attribute vec3 position; attribute vec2 uv; ${FULLSCREEN_VERT}`,
+      fragmentShader: `precision highp float; ${GLARE_COMBINE_FRAG}`,
+      uniforms: combineUniforms,
+      depthTest: false, depthWrite: false,
+    });
+    this.glareFits = new GlareFitCache();
+    this.glare = null;          // { levels: [{ h, p }], fit } once the pyramid has drawn
+    this._glareRT = null;
     this.aoMat = this._makeAoMat();
     this.aoBlurMat = new THREE.RawShaderMaterial({
       vertexShader: `precision highp float; attribute vec3 position; attribute vec2 uv; ${FULLSCREEN_VERT}`,
@@ -1791,7 +1872,7 @@ export class PostStack {
     // `passes` rather than smuggled into the geometry number.
     this.renderer.info.autoReset = false;
     this.stats = { passes: 0, drawCalls: 0, shadowMapEnabled: false,
-                   sceneTriangles: 0, totalCalls: 0 };
+                   sceneTriangles: 0, totalCalls: 0, bloomGain: this.params.bloomStrength };
   }
 
   /**
@@ -1915,6 +1996,7 @@ export class PostStack {
     this.brightRT.setSize(bw, bh);
     this.blurA.setSize(bw, bh);
     this.blurB.setSize(bw, bh);
+    if (this._glareRT) this._sizeGlare(bw, bh);
     // AO buffer scale. See params.aoScale.
     const s = this.params.aoScale;
     const aw = Math.max(1, Math.floor(w * s));
@@ -1929,6 +2011,95 @@ export class PostStack {
     this.renderer.setRenderTarget(target);
     this.renderer.render(this.quadScene, this.quadCamera);
     this.stats.passes++;
+  }
+
+  // #123: the pyramid's targets, allocated on first use. Level 0 is the bright target's size and its
+  // horizontal pass borrows blurA; every level after it halves both axes, with its own horizontal target.
+  _glareTargets() {
+    if (this._glareRT) return this._glareRT;
+    const rtOpts = { type: THREE.HalfFloatType, format: THREE.RGBAFormat, depthBuffer: false, stencilBuffer: false };
+    this._glareRT = Array.from({ length: GLARE_LEVELS }, (_, k) => ({
+      h: k ? new THREE.WebGLRenderTarget(1, 1, rtOpts) : null,
+      p: new THREE.WebGLRenderTarget(1, 1, rtOpts),
+    }));
+    this._sizeGlare(this.brightRT.width, this.brightRT.height);
+    return this._glareRT;
+  }
+
+  _sizeGlare(bw, bh) {
+    let w = bw, h = bh;
+    for (const [k, L] of this._glareRT.entries()) {
+      if (k === 0) { L.p.setSize(w, h); continue; }
+      const w2 = Math.max(1, Math.floor(w / 2)), h2 = Math.max(1, Math.floor(h / 2));
+      L.h.setSize(w2, h);
+      L.p.setSize(w2, h2);
+      w = w2; h = h2;
+    }
+  }
+
+  /**
+   * #123: the bloom as the glare pyramid, into blurB. 2 passes for level 0, 2 for each octave after it, and
+   * one sum: 2 x GLARE_LEVELS + 1 = 15 in place of the old blur's 4, so the frame costs 11 more post passes
+   * wherever the hour turns it on (renderStats().calls counts them, and the budget gate reads that).
+   *
+   * Throws rather than guesses in two cases, both of which would draw a kernel the fit did not describe:
+   * a bloom scale other than the half resolution src/glare.js's variances are derived at, and a camera
+   * with no field of view to take the angular pixel size from.
+   */
+  _renderGlare() {
+    if (this.bloomScale !== 0.5) {
+      throw new Error(`the glare pyramid's variances are derived at bloomScale 0.5 (src/glare.js); this stack runs ${this.bloomScale}`);
+    }
+    const cam = this.camera;
+    if (!(cam && cam.isPerspectiveCamera && cam.fov > 0)) {
+      throw new Error('the glare pyramid takes its angular pixel size from a perspective camera\'s fov');
+    }
+    const fit = this.glareFits.get(pixelDegrees(cam.fov, this.hdr.height));
+    const L = this._glareTargets();
+    const bw = this.brightRT.width, bh = this.brightRT.height;
+    const bm = this.blurMat, dm = this.glareDownMat;
+    bm.uniforms.tDiffuse.value = this.brightRT.texture;
+    bm.uniforms.direction.value.set(1 / bw, 0);
+    this._blit(bm, this.blurA);
+    bm.uniforms.tDiffuse.value = this.blurA.texture;
+    bm.uniforms.direction.value.set(0, 1 / bh);
+    this._blit(bm, L[0].p);
+    for (let k = 1; k < GLARE_LEVELS; k++) {
+      const src = L[k - 1].p;
+      dm.uniforms.tDiffuse.value = src.texture;
+      dm.uniforms.direction.value.set(1 / src.width, 0);
+      this._blit(dm, L[k].h);
+      dm.uniforms.tDiffuse.value = L[k].h.texture;
+      dm.uniforms.direction.value.set(0, 1 / L[k].h.height);
+      this._blit(dm, L[k].p);
+    }
+    const cu = this.glareCombineMat.uniforms;
+    cu.tBright.value = this.brightRT.texture;
+    cu.brightTexel.value.set(1 / bw, 1 / bh);
+    for (let k = 0; k < GLARE_LEVELS; k++) cu[`tP${k}`].value = L[k].p.texture;
+    for (let i = 0; i <= GLARE_LEVELS; i++) cu.weight.value[i] = fit.weights[i];
+    this._blit(this.glareCombineMat, this.blurB);
+    this.glare = { fit, levels: L.map((x) => [x.p.width, x.p.height]) };
+  }
+
+  /**
+   * What the LAST FRAME's bloom was, for gates and probes: `drawn` is false on a frame the old blur drew,
+   * because the field is cleared there rather than left holding the last pyramid's fit (CLAUDE.md, "a
+   * field only ever ASSIGNED inside a branch holds the last value that branch produced").
+   */
+  glareReport() {
+    const g = this.glare;
+    return {
+      on: this.params.bloomGlare > 0, drawn: !!g, fits: this.glareFits.fits,
+      gain: this.stats.bloomGain ?? null,
+      pxDeg: g ? g.fit.pxDeg : null,
+      weights: g ? g.fit.weights.slice() : null,
+      sigmas: g ? g.fit.basis.map((b) => b.sigma) : null,
+      bands: g ? g.fit.bands.map((b) => ({ ...b })) : null,
+      absoluteEnergy: g ? g.fit.absoluteEnergy : null,
+      targetEnergy: g ? g.fit.targetEnergy : null,
+      levels: g ? g.levels.map((s) => s.slice()) : null,
+    };
   }
 
   render() {
@@ -1965,21 +2136,27 @@ export class PostStack {
     this.brightMat.uniforms.srcSize.value.set(this.hdr.width, this.hdr.height);
     this._blit(this.brightMat, this.brightRT);
 
-    // Two separable blur iterations. More than this on a half-res target buys
-    // nothing visible and costs two more full-screen passes.
-    const bw = this.brightRT.width, bh = this.brightRT.height;
-    this.blurMat.uniforms.tDiffuse.value = this.brightRT.texture;
-    this.blurMat.uniforms.direction.value.set(1 / bw, 0);
-    this._blit(this.blurMat, this.blurA);
-    this.blurMat.uniforms.tDiffuse.value = this.blurA.texture;
-    this.blurMat.uniforms.direction.value.set(0, 1 / bh);
-    this._blit(this.blurMat, this.blurB);
-    this.blurMat.uniforms.tDiffuse.value = this.blurB.texture;
-    this.blurMat.uniforms.direction.value.set(2 / bw, 0);
-    this._blit(this.blurMat, this.blurA);
-    this.blurMat.uniforms.tDiffuse.value = this.blurA.texture;
-    this.blurMat.uniforms.direction.value.set(0, 2 / bh);
-    this._blit(this.blurMat, this.blurB);
+    if (this.params.bloomGlare > 0) {
+      // #123: the glare pyramid, into blurB (see _renderGlare).
+      this._renderGlare();
+    } else {
+      this.glare = null;
+      // Two separable blur iterations. More than this on a half-res target buys
+      // nothing visible and costs two more full-screen passes.
+      const bw = this.brightRT.width, bh = this.brightRT.height;
+      this.blurMat.uniforms.tDiffuse.value = this.brightRT.texture;
+      this.blurMat.uniforms.direction.value.set(1 / bw, 0);
+      this._blit(this.blurMat, this.blurA);
+      this.blurMat.uniforms.tDiffuse.value = this.blurA.texture;
+      this.blurMat.uniforms.direction.value.set(0, 1 / bh);
+      this._blit(this.blurMat, this.blurB);
+      this.blurMat.uniforms.tDiffuse.value = this.blurB.texture;
+      this.blurMat.uniforms.direction.value.set(2 / bw, 0);
+      this._blit(this.blurMat, this.blurA);
+      this.blurMat.uniforms.tDiffuse.value = this.blurA.texture;
+      this.blurMat.uniforms.direction.value.set(0, 2 / bh);
+      this._blit(this.blurMat, this.blurB);
+    }
 
     // --- AO into its own target, then a depth-aware blur. The target is frame
     // sized (params.aoScale 1.0); it was half sized until props stopped
@@ -2024,7 +2201,13 @@ export class PostStack {
     u.aoStrength.value = p.aoEnabled ? p.aoStrength : 0;
     u.aoFloor.value = p.aoEnabled ? (p.aoFloor ?? 0) : 0;
     u.aoEmitExempt.value = p.aoEmitExempt ?? 1;
-    u.bloomStrength.value = p.bloomStrength;
+    // #123: in glare mode the amount is the function's own (see params.bloomGlare), and 0 still switches
+    // the bloom off. Published, because it is what blurB is multiplied by.
+    const gain = this.glare
+      ? (p.bloomStrength > 0 ? (p.bloomGlareAmount ?? this.glare.fit.absoluteEnergy) : 0)
+      : p.bloomStrength;
+    this.stats.bloomGain = gain;
+    u.bloomStrength.value = gain;
     u.exposure.value = p.exposure;
     u.fogColor.value.set(p.fogColor.r, p.fogColor.g, p.fogColor.b);
     u.fogInscatter.value.set(p.fogInscatter.r, p.fogInscatter.g, p.fogInscatter.b);
@@ -2069,8 +2252,10 @@ export class PostStack {
   dispose() {
     for (const t of [this.hdr, this.brightRT, this.blurA, this.blurB,
                      this.aoRT, this.aoBlurRT, this.ldrRT]) { if (t) t.dispose(); }
+    for (const L of this._glareRT ?? []) { if (L.h) L.h.dispose(); L.p.dispose(); }
     for (const m of [this.brightMat, this.blurMat, this.compositeMat,
-                     this.aoMat, this.aoBlurMat, this.fxaaMat]) m.dispose();
+                     this.aoMat, this.aoBlurMat, this.fxaaMat,
+                     this.glareDownMat, this.glareCombineMat]) m.dispose();
     this.whiteTex.dispose();
   }
 }

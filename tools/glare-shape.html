@@ -1,0 +1,196 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>glare-shape</title>
+<!--
+  BACKLOG #123: A STREET LAMP AT NIGHT IS A FLAT DISC WITH NO GLARE.
+
+  Four blind reviewers measured the same profile round every lit globe: white out to about 1.5 of its
+  radius, half at 1.9, a tenth at 2.1, nothing past 2.5, "a plateau and a cliff", the same for an 11 px
+  and a 17 px globe. src/glare.js has the mechanism (a Gaussian blur at 0.85 of a source 207 times the
+  bright pass's bar) and the fix (the CIE 135/1999 glare spread function's shape, drawn by a pyramid).
+  Nothing offline can see either: the offline gates never compile a shader, and the district is minutes
+  a frame. So this page is the smallest scene that has the defect in it, through the REAL PostStack at
+  the shipped NIGHT bars, at the fivepoints hero lens (fov 48 at 1600 x 900, 0.0567 deg a pixel):
+
+      GLOBE    a disc 17 px in radius at the night globe's exposed luminance, read off the module
+               (LAMP_GLOBE_LEVEL of the luminance that radiates its light's flux, at night's stop)
+      SMALL    the same luminance, 3 px in radius - a far lamp
+      POINT    the same luminance, 1 px in radius - the point spread function itself
+      WINDOW   a 12 x 20 px panel at 1.5 exposed - a lit window, for the price
+
+  Each source is drawn ALONE, because the glare's tail reaches 30 degrees and two sources on one frame
+  would read each other's. Every material is an unlit emitter (MeshStandardMaterial, black albedo, no
+  light in the scene), so the #114 tag says emitted, share 1, and the bright pass tests it against the
+  hour's threshold, as it does a globe.
+
+  Two arms off ONE page, ONE camera, ONE scene, differing in one parameter:
+      off       bloomGlare 0       the old two-pass blur, bit for bit
+      glare     bloomGlare 1       the pyramid
+
+  What is read, per source and arm: the bright target (what the pass hands the blur, and its energy), the
+  bloom target the composite adds (blurB, in either arm), and the frame itself off the canvas. The page
+  publishes profiles; tools/glare-shape.mjs judges them.
+-->
+<style>html,body{margin:0;background:#000}canvas{display:block}</style>
+<script type="module">
+import * as THREE from '../vendor/three.module.min.js';
+import { PostStack } from '../src/post.js';
+import { PRESETS } from '../src/daynight.js';
+import { LAMP_GLOBE_LEVEL, physicalGlobeLuminance } from '../src/streetfurniture.js';
+import { fitGlareWeights, pixelDegrees, glareKernelAt } from '../src/glare.js';
+import { halfToFloat } from './bloom-math.mjs';
+
+const W = 1600, H = 900, FOV = 48;
+try {
+  const renderer = new THREE.WebGLRenderer({ antialias: false, preserveDrawingBuffer: true });
+  renderer.setPixelRatio(1);
+  renderer.setSize(W, H);
+  document.body.appendChild(renderer.domElement);
+  const gl = renderer.getContext();
+
+  const night = PRESETS.night;
+  // The globe: the luminance that radiates its light's flux over a sphere's mean projected area, at the
+  // shipped level, at night's stop - what a lit globe IS in exposed units, from the module's own numbers.
+  const globeNits = LAMP_GLOBE_LEVEL * physicalGlobeLuminance(Math.PI * 0.25 * 0.25);
+  const L = globeNits * night.exposure;
+
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(FOV, W / H, 0.5, 400);
+  camera.position.set(0, 0, 0);
+  camera.lookAt(0, 0, -1);
+  camera.updateMatrixWorld(true);
+  const D = 50;                                          // every source 50 m out, square to the lens
+  const pxToM = 2 * D * Math.tan((FOV * Math.PI / 180) / 2) / H;
+  const emit = (v) => new THREE.MeshStandardMaterial({ color: 0x000000, roughness: 1, metalness: 0,
+    emissive: new THREE.Color().setRGB(1, 1, 1, THREE.LinearSRGBColorSpace), emissiveIntensity: v });
+  const SOURCES = [
+    { name: 'globe', rpx: 17, geo: () => new THREE.CircleGeometry(17 * pxToM, 96), L },
+    { name: 'small', rpx: 3, geo: () => new THREE.CircleGeometry(3 * pxToM, 48), L },
+    { name: 'point', rpx: 1, geo: () => new THREE.CircleGeometry(1 * pxToM, 24), L },
+    { name: 'window', rpx: 10, geo: () => new THREE.PlaneGeometry(12 * pxToM, 20 * pxToM), L: 1.5 },
+  ];
+  // At the frame's centre: the nearest edge is 450 px off and the profiles stop at 420, so neither arm's
+  // edge clamp reaches a ring that is read.
+  for (const s of SOURCES) {
+    s.mesh = new THREE.Mesh(s.geo(), emit(s.L));
+    s.mesh.position.set(0, 0, -D);
+    s.mesh.visible = false;
+    scene.add(s.mesh);
+    const v = s.mesh.position.clone().project(camera);
+    s.cx = (v.x * 0.5 + 0.5) * W; s.cy = (1 - (v.y * 0.5 + 0.5)) * H;
+  }
+
+  const post = new PostStack(renderer, scene, camera);
+  post.setSize(W, H);
+  const q = post.params;
+  q.exposure = 1;                                        // exposed units ARE radiance here
+  q.bloomThreshold = night.post.bloomThreshold;
+  q.bloomThresholdLit = night.post.bloomThresholdLit ?? 0;
+  q.bloomStrength = night.post.bloomStrength;
+  q.aoEnabled = false;
+  q.fogDensity = 0;
+
+  const R16 = (rt) => {
+    const w = rt.width, h = rt.height, raw = new Uint16Array(w * h * 4);
+    renderer.readRenderTargetPixels(rt, 0, 0, w, h, raw);
+    const f = new Float32Array(w * h);
+    for (let i = 0; i < w * h; i++) {
+      f[i] = 0.2126 * halfToFloat(raw[i * 4]) + 0.7152 * halfToFloat(raw[i * 4 + 1]) + 0.0722 * halfToFloat(raw[i * 4 + 2]);
+    }
+    return { w, h, f };                                  // luminance, rows BOTTOM-UP
+  };
+  const canvasLinear = () => {
+    const px = new Uint8Array(W * H * 4);
+    renderer.setRenderTarget(null);
+    gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, px);
+    const dec = (c) => { const v = c / 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
+    const lut = Float32Array.from({ length: 256 }, (_, i) => dec(i));
+    const f = new Float32Array(W * H);
+    for (let i = 0; i < W * H; i++) f[i] = 0.2126 * lut[px[i * 4]] + 0.7152 * lut[px[i * 4 + 1]] + 0.0722 * lut[px[i * 4 + 2]];
+    return f;                                            // display-linear luminance, rows BOTTOM-UP
+  };
+  // A half-resolution plane read at a FULL-resolution pixel centre, bilinearly, as the composite reads it.
+  const halfAt = (P, x, yTop) => {
+    const yb = H - 1 - yTop;                             // bottom-up full-res row
+    const u = (x + 0.5) / 2 - 0.5, v = (yb + 0.5) / 2 - 0.5;
+    const x0 = Math.max(0, Math.min(P.w - 1, Math.floor(u))), y0 = Math.max(0, Math.min(P.h - 1, Math.floor(v)));
+    const x1 = Math.min(P.w - 1, x0 + 1), y1 = Math.min(P.h - 1, y0 + 1);
+    const fx = Math.min(1, Math.max(0, u - x0)), fy = Math.min(1, Math.max(0, v - y0));
+    const a = P.f[y0 * P.w + x0], b = P.f[y0 * P.w + x1], c = P.f[y1 * P.w + x0], d = P.f[y1 * P.w + x1];
+    return (a * (1 - fx) + b * fx) * (1 - fy) + (c * (1 - fx) + d * fx) * fy;
+  };
+  // Radial profile about the screen point (cx, cy): the mean over each one-pixel ring, out to rMax.
+  const profile = (get, cx, cy, rMax) => {
+    const sum = new Float64Array(rMax + 1), cnt = new Float64Array(rMax + 1);
+    for (let y = Math.max(0, Math.floor(cy - rMax)); y <= Math.min(H - 1, Math.ceil(cy + rMax)); y++) {
+      for (let x = Math.max(0, Math.floor(cx - rMax)); x <= Math.min(W - 1, Math.ceil(cx + rMax)); x++) {
+        const r = Math.round(Math.hypot(x + 0.5 - cx, y + 0.5 - cy));
+        if (r > rMax) continue;
+        sum[r] += get(x, y); cnt[r]++;
+      }
+    }
+    return Array.from(sum, (s, i) => (cnt[i] ? s / cnt[i] : null));
+  };
+  const RMAX = 420;
+  const pxDeg = pixelDegrees(FOV, H);
+  const fit = fitGlareWeights(pxDeg);
+  // THE TWO TERMS, ONE AT A TIME: the kernel's SHAPE (the old blur, or the pyramid) and its AMOUNT (the
+  // hour's authored bloomStrength, or the function's own share of a point's light over its domain).
+  //     off         the old blur at the authored 0.85          the build before, bit for bit
+  //     glare       the pyramid at the function's own amount   the fix
+  //     shapeOnly   the pyramid at the authored 0.85           the shape alone
+  //     amountOnly  the old blur at the function's amount      the amount alone
+  const authored = night.post.bloomStrength;
+  const ARMS = {
+    off: { glare: 0, strength: authored, amount: null },
+    glare: { glare: 1, strength: authored, amount: null },
+    shapeOnly: { glare: 1, strength: authored, amount: authored },
+    amountOnly: { glare: 0, strength: fit.absoluteEnergy, amount: null },
+  };
+  const run = (src, arm) => {
+    for (const s of SOURCES) s.mesh.visible = s === src;
+    const A = ARMS[arm];
+    q.bloomGlare = A.glare;
+    q.bloomStrength = A.strength;
+    q.bloomGlareAmount = A.amount;
+    post.render();
+    const bright = R16(post.brightRT), bloom = R16(post.blurB);
+    const disp = canvasLinear();
+    let E = 0;
+    for (let i = 0; i < bright.f.length; i++) E += bright.f[i];
+    E *= 4;                                              // one half-resolution texel is 4 px^2
+    let Eb = 0;
+    for (let i = 0; i < bloom.f.length; i++) Eb += bloom.f[i];
+    Eb *= 4;
+    const bloomProf = profile((x, y) => halfAt(bloom, x, y), src.cx, src.cy, RMAX);
+    const dispProf = profile((x, y) => disp[(H - 1 - y) * W + x], src.cx, src.cy, RMAX);
+    return { arm, gain: post.stats.bloomGain, brightEnergy: E, bloomEnergy: Eb, bloom: bloomProf,
+      display: dispProf, passes: post.stats.passes, report: post.glareReport() };
+  };
+  const out = {};
+  for (const s of SOURCES) {
+    out[s.name] = { rpx: s.rpx, L: s.L, cx: s.cx, cy: s.cy };
+    for (const a of Object.keys(ARMS)) out[s.name][a] = run(s, a);
+  }
+  q.bloomStrength = authored;
+  q.bloomGlareAmount = null;
+  // The background: nothing drawn, glare on. Its display profile is the floor every source sits on.
+  for (const s of SOURCES) s.mesh.visible = false;
+  q.bloomGlare = 1; post.render();
+  const bg = canvasLinear();
+  let bgMean = 0; for (let i = 0; i < bg.length; i++) bgMean += bg[i];
+  // The model the page's numbers are judged against, at the same radii.
+  const model = { pxDeg, weights: fit.weights, sigmas: fit.basis.map((b) => b.sigma), bands: fit.bands,
+    kernel: Array.from({ length: RMAX + 1 }, (_, r) => glareKernelAt(r, fit)),
+    absoluteEnergy: fit.absoluteEnergy, targetEnergy: fit.targetEnergy };
+  window.__glareShape = {
+    size: { w: W, h: H, fov: FOV }, pxDeg, globeNits, L, exposureNight: night.exposure,
+    bars: { threshold: q.bloomThreshold, thresholdLit: q.bloomThresholdLit, strength: q.bloomStrength,
+      softKnee: q.bloomSoftKnee },
+    presetGlare: Object.fromEntries(Object.entries(PRESETS).map(([k, pr]) => [k, pr.post.bloomGlare ?? 0])),
+    background: bgMean / bg.length, sources: out, model,
+  };
+} catch (e) {
+  window.__glareShape = { error: String(e && e.stack || e) };
+}
+</script>

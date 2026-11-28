@@ -690,6 +690,10 @@ export const PRESETS = {
 // ARE lit-surface bars.
 for (const k of ['dusk', 'night']) PRESETS[k].post.bloomThresholdLit = PRESETS.noon.post.bloomThreshold;
 
+// #123: THE GLARE PYRAMID, by hour. PROVISIONAL, pending the district measurement in BACKLOG #123.
+export const GLARE_HOURS = Object.freeze(['dusk', 'night']);
+for (const k of GLARE_HOURS) PRESETS[k].post.bloomGlare = 1;
+
 // Plausibility envelope, asserted by the sweep. These are the ranges a real
 // photometric reference would put each quantity in.
 //
@@ -1587,6 +1591,8 @@ export class TimeOfDay {
     // #118: LIT light's own bar. A preset that does not name one keeps the single-threshold pass.
     q.bloomThresholdLit = pp.bloomThresholdLit ?? 0;
     q.bloomStrength = pp.bloomStrength;
+    // #123: the glare pyramid. A preset that does not name it keeps the old blur, bit for bit.
+    q.bloomGlare = pp.bloomGlare ?? 0;
     q.wetness = this.weather.wetness;
     // From the preset, not from the light's position: after follow() that position is the viewer's
     // plus 400 m toward the sun, and normalising it pointed from the WORLD ORIGIN, which a harness
@@ -1982,6 +1988,7 @@ export class TimeOfDay {
         bloomThreshold: this.post.params.bloomThreshold,
         bloomThresholdLit: this.post.params.bloomThresholdLit ?? 0,
         bloomStrength: this.post.params.bloomStrength,
+        bloomGlare: this.post.params.bloomGlare ?? 0,
         fogDensity: +this.post.params.fogDensity.toFixed(5),
         fogHeightFalloff: this.post.params.fogHeightFalloff,
         wetness: this.post.params.wetness,
