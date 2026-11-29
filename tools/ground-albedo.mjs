@@ -558,6 +558,16 @@ export const ARM_STATE = {
   // rather than the number, so the arm reads the module's constant and cannot drift from it.
   leaf0: { albedo: null, skyProxy: false, nightGlowLux: 0, leafTransmit: 0 },
   leaf1: { albedo: null, skyProxy: false, nightGlowLux: 0, leafTransmit: 'on' },
+
+  // #150, HOW THE MULTISAMPLED SCENE IS RESOLVED FOR THE DISPLAY (src/msresolve.js, src/post.js setMsResolve) and
+  // the anti-aliasing it sits on (setAA). res0 is the shipped build - four samples, three's linear blit - and is
+  // the build before #150 bit for bit (tools/aa-resolve.mjs: off, on and off again, the frame byte for byte and no
+  // define left on any material); res1 is the display resolve a blind pair compares. aaOff and aaFxaa are the
+  // isolation's other two terms, so all four come off one page load: no samples, and the shipped samples + FXAA.
+  res0: { albedo: null, skyProxy: false, nightGlowLux: 0, aa: 'msaa', msResolve: 'linear' },
+  res1: { albedo: null, skyProxy: false, nightGlowLux: 0, aa: 'msaa', msResolve: 'display' },
+  aaOff: { albedo: null, skyProxy: false, nightGlowLux: 0, aa: 'off', msResolve: 'linear' },
+  aaFxaa: { albedo: null, skyProxy: false, nightGlowLux: 0, aa: 'msaa+fxaa', msResolve: 'linear' },
 };
 
 /**
@@ -820,6 +830,17 @@ export async function setArm(page, name) {
       if (window.__armSavedLeaf === undefined) window.__armSavedLeaf = D.leafTransmit().value;
       leafTransmit = D.setLeafTransmit(s.leafTransmit ?? window.__armSavedLeaf);
     }
+    // #150's resolve and the AA mode, saved and restored off the APP like every term above: an arm that does not
+    // name them gets the build's own (msaa, linear), not the previous arm's.
+    let aa = null;
+    if (D && D.setAA && D.aaState) {
+      if (window.__armSavedAA === undefined) {
+        const a0 = D.aaState();
+        window.__armSavedAA = { mode: a0.mode, resolve: a0.resolve ?? 'linear' };
+      }
+      if (D.setMsResolve) D.setMsResolve(s.msResolve ?? window.__armSavedAA.resolve);
+      aa = D.setAA(s.aa ?? window.__armSavedAA.mode);
+    }
     let carFinish = null;
     if (D && D.setCarLensFinish) {
       const fin = s.carFinish ?? [sv.finish.roughness, sv.finish.metalness];
@@ -913,6 +934,11 @@ export async function setArm(page, name) {
       // IN THE KEY: leaf0 and leaf1 differ in nothing else. Fifteenth time. Read back off the foliage
       // material: the k it carries, its uniform, and whether the define (the injection) is there.
       leafTransmit: leafTransmit ? [leafTransmit.value, leafTransmit.uniform, leafTransmit.define] : null,
+      // IN THE KEY: res0 and res1 differ in nothing else, nor do aaOff and aaFxaa. Sixteenth time. Read back off the
+      // post stack's own state: the mode, the samples the target was built with, whether FXAA runs, the resolve
+      // asked for and the attachments the target carries for it. NOT msLive, which is the last frame's census and
+      // drifts with when it is read (the two-measurements-in-a-key trap above).
+      aa: aa ? [aa.mode, aa.samples, aa.fxaaPass, aa.resolve ?? 'linear', aa.attachments ?? 1] : null,
       carTone: carTone ? [carTone.traffic ? +carTone.traffic.span.toFixed(3) : null,
         carTone.parked ? +carTone.parked.span.toFixed(3) : null] : null,
       carShells: (window.__district && window.__district.carShells)
@@ -955,7 +981,7 @@ export async function proveArmsDiffer(page, arms) {
   const EXACT = ['albedo', 'skyIlluminance', 'msWhitenAnti', 'ao', 'carLens', 'carProfile', 'carGlass',
     'carFront', 'carTyre', 'carFinish', 'carHub', 'carAlbedo', 'carGlassAlbedo', 'carGlassEnv', 'carShells',
     'carPaintTint', 'aoKernel', 'aoEmit', 'carCabin', 'carPlate', 'carLamp', 'bloomLit', 'bloomGlare', 'facadeGlass',
-    'leafTransmit'];
+    'leafTransmit', 'aa'];
   const toneClass = (t) => (Array.isArray(t) ? t.map((v) => (v === null ? null : v > 5 ? 'census' : 'legacy')) : t);
   const near = (a, b) => (Number.isFinite(a) && Number.isFinite(b)
     ? Math.abs(a - b) <= 0.05 * Math.max(Math.abs(a), Math.abs(b), 1e-9) : a === b);

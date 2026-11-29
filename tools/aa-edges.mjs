@@ -99,7 +99,10 @@ function scanLine(get, n, out, opts, tag) {
         const v = get(k);
         if (v > lo + band && v < hi - band) width++;
       }
-      out.push({ width, contrast, axis: tag });
+      // a and b are the two plateau ends' positions along the line, so a caller holding a second
+      // plane of the same frame (tools/aa-district.mjs: the linear HDR behind it) can read what each
+      // side of the edge IS. Nothing below this function reads them.
+      out.push({ width, contrast, axis: tag, a, b, lo, hi });
     }
     i = b;
   }
@@ -119,12 +122,17 @@ export function edgeStats(img, o = {}) {
   if (axes.includes('x')) {
     for (let y = y0; y < y1; y++) {
       const row = y * w;
+      const n0 = found.length;
       scanLine((i) => L[row + x0 + i], x1 - x0, found, opts, 'x');
+      // Pixel indices of the two ends, so `collect` can hand the edges back located.
+      for (let k = n0; k < found.length; k++) { found[k].pa = row + x0 + found[k].a; found[k].pb = row + x0 + found[k].b; }
     }
   }
   if (axes.includes('y')) {
     for (let x = x0; x < x1; x++) {
+      const n0 = found.length;
       scanLine((i) => L[(y0 + i) * w + x], y1 - y0, found, opts, 'y');
+      for (let k = n0; k < found.length; k++) { found[k].pa = (y0 + found[k].a) * w + x; found[k].pb = (y0 + found[k].b) * w + x; }
     }
   }
   const n = found.length;
@@ -140,6 +148,10 @@ export function edgeStats(img, o = {}) {
     p90: pct(0.9),
     meanContrast: n ? found.reduce((s, e) => s + e.contrast, 0) / n : NaN,
     hist,                    // widths 0,1,2,3,4+ (4 is a ">=4" bucket)
+    // o.collect hands back every qualifying edge with its ends' pixel indices (pa, pb) and its width,
+    // for a caller that classifies edges by something the PNG does not carry. Off by default, so every
+    // existing reading of this function is the same object it was.
+    ...(o.collect ? { found } : {}),
   };
 }
 

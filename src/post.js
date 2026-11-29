@@ -12,6 +12,9 @@
 
 import * as THREE from '../vendor/three.module.min.js';
 import { BINOMIAL9, GLARE_LEVELS, GlareFitCache, pixelDegrees } from './glare.js';
+// #150: the display-space resolve. Importing it patches two three chunks, inert unless a material carries
+// the define the module's MsResolveMaterials sets; see src/msresolve.js for the whole argument.
+import { MS_COMPOSITE_GLSL, MS_LUMA, MsResolveMaterials } from './msresolve.js';
 
 // --------------------------------------------------------- THE EMISSION TAG (BACKLOG #114)
 //
@@ -834,6 +837,13 @@ vec3 highlightRolloff(vec3 x) {
 // are still returned bit-for-bit, and NaN still lands on the ceiling rather than
 // on black, which is what the paragraph above this one is about.
 uniform float debugSanitize;
+#ifdef MS_RESOLVE
+// #150, THE DISPLAY-SPACE RESOLVE (src/msresolve.js). Compiled in only while it is in effect, so the composite
+// with it off is the text it was. tMsLuma is the HDR target's second attachment, resolved: (mean H, mean linear
+// luma) of the opaque surfaces under the pixel's samples.
+uniform sampler2D tMsLuma;
+${MS_COMPOSITE_GLSL}
+#endif
 vec3 sanitize(vec3 c) {
   const float CEIL = 60000.0;
   bvec3 ok = lessThanEqual(c, vec3(CEIL));
@@ -847,6 +857,19 @@ vec3 sanitize(vec3 c) {
 void main() {
   vec4 sceneTex = texture2D(tScene, vUv);
   vec3 scene = sanitize(sceneTex.rgb);
+#ifdef MS_RESOLVE
+  // A pixel whose samples disagree is scaled to the luma whose DISPLAYED value is the mean of its samples'
+  // displayed values; one whose samples agree reads a ratio of exactly 1 and is not touched at all. The scale
+  // moves only the opaque surfaces' share of the pixel (msM.y), so a glow drawn over it keeps its own light.
+  {
+    vec2 msM = texture2D(tMsLuma, vUv).rg;
+    float msR = msRatio(msM, exposure);
+    if (msR < 1.0) {
+      float msL = dot(scene, vec3(${MS_LUMA.join(', ')}));
+      scene *= max(0.0, 1.0 - (1.0 - msR) * msM.y / max(msL, 1e-12));
+    }
+  }
+#endif
   vec3 bloom = sanitize(texture2D(tBloom, vUv).rgb);
   float depth = texture2D(tDepth, vUv).r;
 
@@ -1082,6 +1105,13 @@ export class PostStack {
     // shows those numbers MOVE when the geometry moves, so they are live.
     this.aaMode = opts.aa ?? 'msaa';
     this.msaaSamples = opts.msaaSamples ?? 4;
+    // #150: how the multisampled target is resolved for the display. 'linear' is three's blit and the build
+    // before #150, bit for bit; 'display' adds src/msresolve.js's second attachment and the composite's
+    // correction. Set before _makeHdr below, which reads it. setMsResolve() switches it at runtime.
+    this.msResolve = opts.msResolve ?? 'linear';
+    this._msMaterials = new MsResolveMaterials();
+    this._msApplied = false;      // the resolve asked for AND a census that refused nothing; the target follows it
+    this._compositeMs = false;
 
     // Tone mapping is ours now; the renderer must hand us linear HDR.
     //
@@ -1835,6 +1865,8 @@ export class PostStack {
         highlightCeil: { value: this.params.highlightCeil },
         debugSanitize: { value: 0 },
         debugEmitShare: { value: 0 },
+        // #150. Declared in the program only under MS_RESOLVE; three uploads nothing a program lacks.
+        tMsLuma: { value: null },
       },
       depthTest: false, depthWrite: false,
     });
@@ -1931,16 +1963,82 @@ export class PostStack {
 
   _wantFxaa() { return this.aaMode === 'fxaa' || this.aaMode === 'msaa+fxaa'; }
 
+  // #150: the display resolve needs samples to resolve; with none there is nothing to correct.
+  _wantMsLuma() { return this.msResolve === 'display' && this._wantMsaa(); }
+
   _makeHdr(samples) {
+    // #150: a second attachment only while the display resolve is in effect, so the linear build's target is the
+    // one it was.
+    const count = samples > 0 && this._msApplied ? 2 : 1;
     const rt = new THREE.WebGLRenderTarget(1, 1, {
       type: THREE.HalfFloatType, format: THREE.RGBAFormat,
       minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter,
       depthBuffer: true, stencilBuffer: false,
-      samples,
+      samples, ...(count > 1 ? { count } : {}),
     });
+    if (count > 1) {
+      // (mean H, mean linear luma) per pixel: two half-float channels, resolved by the same blit as the HDR.
+      rt.textures[1].format = THREE.RGFormat;
+      rt.textures[1].type = THREE.HalfFloatType;
+      rt.textures[1].name = 'msLuma';
+      // NEAREST, and the reason is this file's bright-pass tolerance arriving through another channel. The
+      // composite's fetch is at a texel centre through a LINEAR filter, and a fetch that picks up 1e-5 of the
+      // neighbouring texel is invisible in a colour - but this attachment is read as a RATIO, and beside a lamp at
+      // 40 exposed a uniform backdrop texel at 0.002 takes 5% on its mean luma from that weight and almost nothing
+      // on its mean H, so it reads as an edge and is darkened. tools/aa-resolve.html measured exactly that: 32
+      // backdrop pixels one row above its lamp disc, each a display level darker. A ratio is read per texel.
+      rt.textures[1].minFilter = THREE.NearestFilter;
+      rt.textures[1].magFilter = THREE.NearestFilter;
+    }
     rt.depthTexture = new THREE.DepthTexture(1, 1);
     rt.depthTexture.type = THREE.UnsignedIntType;
     return rt;
+  }
+
+  // Rebuild the scene target when its sample count or its attachments no longer match the modes asked for.
+  // The shape is fixed when three allocates the framebuffer, so it is rebuilt rather than mutated. Cheap: only
+  // harnesses switch.
+  _syncHdrShape() {
+    const wantS = this._wantMsaa() ? this.msaaSamples : 0;
+    const wantC = wantS > 0 && this._msApplied ? 2 : 1;
+    if (this.hdr.samples === wantS && this.hdr.textures.length === wantC) return;
+    const old = this.hdr;
+    this.hdr = this._makeHdr(wantS);
+    old.dispose();
+    if (this._size) this.setSize(this._size[0], this._size[1]);
+  }
+
+  /**
+   * #150: resolve the multisampled scene for the display ('display') or as three's blit ('linear', the build
+   * before, bit for bit). Returns aaState(), so an arm can assert what it reached: the resolve asked for, the
+   * attachments the target carries, and whether the composite is applying it (a refused material census turns
+   * it off for the frame).
+   */
+  setMsResolve(mode) {
+    const valid = ['linear', 'display'];
+    if (!valid.includes(mode)) throw new Error(`unknown resolve ${mode}`);
+    this.msResolve = mode;
+    this._updateMs();
+    return this.aaState();
+  }
+
+  /**
+   * #150: bring the materials, the target's shape and the applied flag to the modes asked for. The census runs
+   * FIRST, because what a refusal costs decides the target: a GLSL ES 1.00 RawShaderMaterial does not merely leave
+   * the second attachment undefined, it is not drawn at all into a target with two (WebGL 2 refuses the draw, and
+   * tools/aa-resolve.html's raw quad vanished from the frame before this ordering). So a refused census takes the
+   * define off every material AND the second attachment off the target, and that frame is the linear build, bit
+   * for bit. With the resolve off and nothing touched this is three comparisons and no traversal.
+   */
+  _updateMs() {
+    const want = this._wantMsLuma();
+    if (want || this._msMaterials.touched.size) {
+      const c = this._msMaterials.sync(this.scene, want);
+      this._msApplied = want && c.applied;
+    } else {
+      this._msApplied = false;
+    }
+    this._syncHdrShape();
   }
 
   /**
@@ -1952,17 +2050,10 @@ export class PostStack {
   setAA(mode) {
     const valid = ['off', 'msaa', 'fxaa', 'msaa+fxaa'];
     if (!valid.includes(mode)) throw new Error(`unknown AA mode ${mode}`);
-    const before = this.hdr.samples;
     this.aaMode = mode;
-    const want = this._wantMsaa() ? this.msaaSamples : 0;
-    if (want !== before) {
-      // The sample count is fixed when three allocates the framebuffer, so the
-      // target is rebuilt rather than mutated. Cheap: only harnesses switch.
-      const old = this.hdr;
-      this.hdr = this._makeHdr(want);
-      old.dispose();
-      if (this._size) this.setSize(this._size[0], this._size[1]);
-    }
+    // The sample count is fixed when three allocates the framebuffer, so the
+    // target is rebuilt rather than mutated (and #150's second attachment with it).
+    this._updateMs();
     if (this._wantFxaa() && !this.ldrRT) {
       this.ldrRT = new THREE.WebGLRenderTarget(1, 1, this.ldrOpts);
       if (this._size) this.setSize(this._size[0], this._size[1]);
@@ -1979,6 +2070,12 @@ export class PostStack {
       fxaaPass: this._wantFxaa(),
       rendererAntialias: this.renderer.getContext().getContextAttributes().antialias,
       width: this.hdr.width, height: this.hdr.height,
+      // #150, read back off the target and the last frame, not off the request.
+      resolve: this.msResolve,
+      attachments: this.hdr.textures.length,
+      msApplied: this._msApplied,
+      msMaterials: this._msMaterials.census.materials,
+      msRefused: this._msMaterials.census.refused.length,
     };
   }
 
@@ -2119,6 +2216,13 @@ export class PostStack {
     }
     this.stats.passes = 0;
 
+    // #150: every material in the scene carries the second output while the display resolve is on, and none
+    // does once it is off (the sync takes the define back off the materials it put it on, then has nothing to
+    // do); H reads the frame's exposure through three's own toneMappingExposure, which every program that
+    // declares it is handed on its first draw in a render call, and which nothing else in this build reads.
+    this._updateMs();
+    const msOn = this._msApplied && this.hdr.textures.length > 1;
+    if (msOn) r.toneMappingExposure = this.params.exposure;
     r.setRenderTarget(this.hdr);
     r.clear();
     r.render(this.scene, this.camera);
@@ -2195,6 +2299,14 @@ export class PostStack {
     const u = this.compositeMat.uniforms;
     const p = this.params;
     u.tScene.value = this.hdr.texture;
+    // #150: the composite's correction, compiled in only while the resolve is on.
+    if (msOn !== this._compositeMs) {
+      const d = this.compositeMat.defines ?? (this.compositeMat.defines = {});
+      if (msOn) d.MS_RESOLVE = ''; else delete d.MS_RESOLVE;
+      this.compositeMat.needsUpdate = true;
+      this._compositeMs = msOn;
+    }
+    u.tMsLuma.value = msOn ? this.hdr.textures[1] : null;
     u.tBloom.value = this.blurB.texture;
     u.tDepth.value = this.hdr.depthTexture;
     u.tAO.value = p.aoEnabled ? this.aoBlurRT.texture : this.whiteTex;

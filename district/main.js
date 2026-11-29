@@ -3224,6 +3224,11 @@ window.__district = {
   // harness can assert the arm it thinks it is measuring.
   setAA: (mode) => post.setAA(mode),
   aaState: () => post.aaState(),
+  // #150: the multisampled scene resolved for the display ('display') or as three's blit ('linear', the
+  // shipped build). Returns aaState(), so an arm asserts what it reached; msResolve() reads it back, with the
+  // material census of the last frame (src/msresolve.js MsResolveMaterials).
+  setMsResolve: (mode) => post.setMsResolve(mode),
+  msResolve: () => ({ ...post.aaState(), census: post._msMaterials.census }),
   freeCam(pos, target, fov) {
     autopilot = () => {};
     camera.position.set(...pos);
