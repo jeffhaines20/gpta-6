@@ -7495,7 +7495,7 @@ point, 1.20 about the projected globe; at HEAD 1.20 and 0.98, and 1.63 over leaf
 globe's own disc and bloom fill it — `canopy-lamp`'s page, with the lamp's light at 0, reads 0.457 there from
 the glow alone. So at the corridor the dark ring is in the LINEAR scene radiance, not in the displayed ring.
 
-**Isolated one term at a time** (corridor night, one page load, `tools/.g144-arms.mjs`: leaf pixels by a
+**Isolated one term at a time** (corridor night, one page load, `tools/canopy-arms.mjs`: leaf pixels by a
 geometry ID pass against the district's own depth; S = the scene target before the AO, linear; medians per
 ring about the projected globe; a control arm at the end is equal to the first on all 11,677 sampled pixels):
 
