@@ -235,6 +235,8 @@ try {
     q.bloomThreshold = night.post.bloomThreshold;
     q.bloomThresholdLit = night.post.bloomThresholdLit ?? 0;
     q.bloomStrength = night.post.bloomStrength;
+    // #123: night's bloom as the game draws it, the glare pyramid where the preset names it.
+    q.bloomGlare = night.post.bloomGlare ?? 0;
     post.render();
     const scenePlane = hdrPlane(), shown = canvasPlane();
     return gs.map((g) => {

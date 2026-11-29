@@ -140,12 +140,14 @@ try {
   //     glare       the pyramid at the function's own amount   the fix
   //     shapeOnly   the pyramid at the authored 0.85           the shape alone
   //     amountOnly  the old blur at the function's amount      the amount alone
+  //     zero        the pyramid at bloomStrength 0              no bloom: the switch six tools rely on
   const authored = night.post.bloomStrength;
   const ARMS = {
     off: { glare: 0, strength: authored, amount: null },
     glare: { glare: 1, strength: authored, amount: null },
     shapeOnly: { glare: 1, strength: authored, amount: authored },
     amountOnly: { glare: 0, strength: fit.absoluteEnergy, amount: null },
+    zero: { glare: 1, strength: 0, amount: null },
   };
   const run = (src, arm) => {
     for (const s of SOURCES) s.mesh.visible = s === src;

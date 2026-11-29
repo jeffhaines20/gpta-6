@@ -531,6 +531,13 @@ export const ARM_STATE = {
   bloom0: { albedo: null, skyProxy: false, nightGlowLux: 0, bloomLit: 0 },
   bloom1: { albedo: null, skyProxy: false, nightGlowLux: 0, bloomLit: 1 },
 
+  // #123, THE GLARE (src/post.js bloomGlare, src/glare.js): `bloomGlare` 0 is the old two-pass blur at the hour's
+  // authored strength, bit for bit; 1 is the hour's own preset, the CIE glare pyramid where daynight.js names it
+  // and the old blur where it does not - so an hour that names no glare is the same build twice and the pair's
+  // own control, as #118's noon was.
+  glare0: { albedo: null, skyProxy: false, nightGlowLux: 0, bloomGlare: 0 },
+  glare1: { albedo: null, skyProxy: false, nightGlowLux: 0, bloomGlare: 1 },
+
   // #119's halo0 arm was here: it removed the lit lamps' lens halos, a blind reviewer preferred it in
   // both pairs where a lit car was in frame, and the halos went out of src/carbody.js with the switch.
 
@@ -636,6 +643,11 @@ export async function setArm(page, name) {
       // it applies an arm. An arm that does not name it gets the preset's, i.e. the build's own.
       const presetLit = (dn && dn.preset && dn.preset.post && dn.preset.post.bloomThresholdLit) || 0;
       q.bloomThresholdLit = s.bloomLit === 0 ? 0 : presetLit;
+      // #123's glare, from the PRESET of the hour being shot, for the same reason; an arm that does not name it
+      // gets the preset's, i.e. the build's own. The measurement override is never an arm's.
+      const presetGlare = (dn && dn.preset && dn.preset.post && dn.preset.post.bloomGlare) || 0;
+      q.bloomGlare = s.bloomGlare === 0 ? 0 : presetGlare;
+      q.bloomGlareAmount = null;
     }
     // THE CAR LENS ARM. Pushed through the app's own entry point rather than at
     // the material, so an arm cannot drift from what ?lens= does; setCarLens
@@ -877,6 +889,10 @@ export async function setArm(page, name) {
       // post stack's own params, which is what its render() pushes into the bright pass.
       bloomLit: (window.__district && window.__district.postParams)
         ? (window.__district.postParams().bloomThresholdLit ?? 0) : null,
+      // IN THE KEY: glare0 and glare1 differ in nothing else. Fifteenth time. Read back off the post stack's own
+      // params, which is what its render() branches on.
+      bloomGlare: (window.__district && window.__district.postParams)
+        ? [window.__district.postParams().bloomGlare ?? 0, window.__district.postParams().bloomGlareAmount ?? null] : null,
       // IN THE KEY: glass0 and glass1 differ in nothing else. Fourteenth time. Read back off the
       // shared uniforms the facade materials hold, which is what the shader reads.
       facadeGlass: facadeGlass ? [facadeGlass.room, facadeGlass.mirror, facadeGlass.rough, facadeGlass.k] : null,
@@ -921,7 +937,7 @@ export async function proveArmsDiffer(page, arms) {
   // a hash.
   const EXACT = ['albedo', 'skyIlluminance', 'msWhitenAnti', 'ao', 'carLens', 'carProfile', 'carGlass',
     'carFront', 'carTyre', 'carFinish', 'carHub', 'carAlbedo', 'carGlassAlbedo', 'carGlassEnv', 'carShells',
-    'carPaintTint', 'aoKernel', 'aoEmit', 'carCabin', 'carPlate', 'carLamp', 'bloomLit', 'facadeGlass'];
+    'carPaintTint', 'aoKernel', 'aoEmit', 'carCabin', 'carPlate', 'carLamp', 'bloomLit', 'bloomGlare', 'facadeGlass'];
   const toneClass = (t) => (Array.isArray(t) ? t.map((v) => (v === null ? null : v > 5 ? 'census' : 'legacy')) : t);
   const near = (a, b) => (Number.isFinite(a) && Number.isFinite(b)
     ? Math.abs(a - b) <= 0.05 * Math.max(Math.abs(a), Math.abs(b), 1e-9) : a === b);

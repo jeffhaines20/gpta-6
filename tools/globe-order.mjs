@@ -238,7 +238,8 @@ if (IS_MAIN && !SELFTEST) {
           const bloom = new Float32Array(W * H);
           for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
             const k = ((Math.min(bh - 1, y >> 1)) * bw + Math.min(bw - 1, x >> 1)) * 4;
-            bloom[y * W + x] = M.luma(h2f(bloomT.raw[k]), h2f(bloomT.raw[k + 1]), h2f(bloomT.raw[k + 2])) * pp.bloomStrength * pp.exposure;
+            // #123: times the gain the composite applied (bloomStrength, or the glare function's own amount).
+            bloom[y * W + x] = M.luma(h2f(bloomT.raw[k]), h2f(bloomT.raw[k + 1]), h2f(bloomT.raw[k + 2])) * p.stats.bloomGain * pp.exposure;
           }
           // The globes in frame: every emitter projected, its CORE (inside 0.6 of its projected radius)
           // read where the emitted part of the pixel is at least 0.9 of the material's own luminance —
@@ -348,7 +349,7 @@ if (IS_MAIN && !SELFTEST) {
           const restored = before;
           if (level !== null) head.emissiveIntensity = restored;
           return {
-            w: W, h: H, poolOn, exposure: pp.exposure, bloomStrength: pp.bloomStrength,
+            w: W, h: H, poolOn, exposure: pp.exposure, bloomStrength: pp.bloomStrength, bloomGain: p.stats.bloomGain,
             globe: { triangles: g.triangles, kind: g.kind, meanArea: g.meanArea, radius: g.radius, centre: g.centre },
             light: { candela: e0.candela, color: e0.color, lumColour: M.luma(lc.r, lc.g, lc.b), reach: e0.distance },
             Lphys, Lemit, level: Lemit / Lphys, emissiveIntensity: Lemit / lumE,

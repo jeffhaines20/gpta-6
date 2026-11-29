@@ -225,6 +225,14 @@ const OFFLINE = [
   // the bright pass's two arms off one load. Nothing else compiles BRIGHT_FRAG, so every bloom row
   // above is invisible to the rest of this list.
   'bloom-lit',
+  // #123's page, 9-15 s at load 19: four sources, five arms, through the real PostStack at the night bars and
+  // the fivepoints lens. bloom-lit reads what the bright pass HANDS the blur and nothing else here reads what
+  // the blur does with it, so every glare row below is invisible to the rest of this list but globe-level's
+  // halo. The selftest is the verdict on doctored summaries and the arithmetic the page takes on trust: the
+  // CIE function's transcription, the fit and the passes' variances.
+  'glare-shape',
+  'glare-shape --selftest',
+  'glare-profile --selftest',
   // About 1 s. #132's census: every lamp, mast, utility pole, sign post and pavement prop against the
   // kerb face the streamer draws, by a classifier of its own. Nothing else on this list asks where
   // anything STANDS relative to the kerb — geom-audit asks whether it floats.
@@ -3296,6 +3304,69 @@ const MUTATIONS = [
     find: "for (const k of ['dusk', 'night']) PRESETS[k].post.bloomThresholdLit = PRESETS.noon.post.bloomThreshold;",
     to: "for (const k of ['dusk', 'night']) PRESETS[k].post.bloomThresholdLit = 1.4;",
     why: 'a typed number where noon\'s derivation stands, and it drifts the first time noon\'s stop moves',
+  },
+  // ---- #123: the bloom's point spread is the CIE 135/1999 glare spread function (src/glare.js), drawn by a
+  // pyramid in src/post.js. Every one of these renders a night that looks like a night - a lamp with some glow
+  // round it - and only tools/glare-shape.html's point source, read against the function, tells them apart.
+  {
+    id: 'glare-blur', file: 'src/post.js',
+    find: '    if (this.params.bloomGlare > 0) {',
+    to: '    if (false && this.params.bloomGlare > 0) {',
+    why: 'the preset names the glare and the old blur draws anyway: every clipped globe is a plateau and a cliff again',
+  },
+  {
+    id: 'glare-authored-amount', file: 'src/post.js',
+    find: '      ? (p.bloomStrength > 0 ? (p.bloomGlareAmount ?? this.glare.fit.absoluteEnergy) : 0)',
+    to: '      ? (p.bloomStrength > 0 ? (p.bloomGlareAmount ?? p.bloomStrength) : 0)',
+    why: 'the function\'s shape at the hour\'s authored 0.85: x2.15 its own amount, and the globe a ball 1.24 R wide again',
+  },
+  {
+    id: 'glare-zero-switch', file: 'src/post.js',
+    find: '      ? (p.bloomStrength > 0 ? (p.bloomGlareAmount ?? this.glare.fit.absoluteEnergy) : 0)',
+    to: '      ? (p.bloomGlareAmount ?? this.glare.fit.absoluteEnergy)',
+    why: 'bloomStrength 0 stops switching the bloom off: six tools that zero it to take the bloom out of a read keep it',
+  },
+  {
+    id: 'glare-lens-fixed', file: 'src/post.js',
+    find: '    const fit = this.glareFits.get(pixelDegrees(cam.fov, this.hdr.height));',
+    to: '    const fit = this.glareFits.get(pixelDegrees(55, this.hdr.height));',
+    why: 'the kernel fitted at the corridor\'s 55 degrees whatever the camera: the spread in DEGREES is wrong at every other lens',
+  },
+  {
+    id: 'glare-last-weight', file: 'src/post.js',
+    find: '    for (let i = 0; i <= GLARE_LEVELS; i++) cu.weight.value[i] = fit.weights[i];',
+    to: '    for (let i = 0; i < GLARE_LEVELS; i++) cu.weight.value[i] = fit.weights[i];',
+    why: 'the coarsest level\'s weight never reaches the sum: the tail past ~250 px is gone and 4% of the light with it',
+  },
+  {
+    id: 'glare-down-step', file: 'src/post.js',
+    find: '${[1, 2, 3, 4].map((m) => `  sum += (texture2D(tDiffuse, vUv + direction * ${(2 * m).toFixed(1)}).rgb + ` +',
+    to: '${[1, 2, 3, 4].map((m) => `  sum += (texture2D(tDiffuse, vUv + direction * ${m.toFixed(1)}).rgb + ` +',
+    why: 'the decimating pass steps one input texel forward and two back: every octave is skewed and narrower than its fit',
+  },
+  {
+    id: 'glare-hours-all', file: 'src/daynight.js',
+    find: 'for (const k of GLARE_HOURS) PRESETS[k].post.bloomGlare = 1;',
+    to: 'for (const k of Object.keys(PRESETS)) PRESETS[k].post.bloomGlare = 1;',
+    why: 'the glare at noon and golden too, where no capture or review has been, behind a list that still says dusk and night',
+  },
+  {
+    id: 'glare-domain-core', file: 'src/glare.js',
+    find: 'export const GLARE_DOMAIN_DEG = Object.freeze([0.1, 30]);',
+    to: 'export const GLARE_DOMAIN_DEG = Object.freeze([0.01, 30]);',
+    why: 'the eye\'s own optical core fitted as glare: below 0.1 deg is a twelfth of a pixel, and the CIE\'s equations start at 0.1',
+  },
+  {
+    id: 'glare-cie-term', file: 'src/glare.js',
+    find: '9.2e6 / u1 ** 1.5 + 1.5e5 / u2 ** 1.5',
+    to: '9.2e6 / u1 ** 1.5 + 1.5e4 / u2 ** 1.5',
+    why: 'one constant of the CIE function mistyped: the curve the kernel is fitted to stops being the published one',
+  },
+  {
+    id: 'glare-variance-stage', file: 'src/glare.js',
+    find: '  const BRIGHT = 0.25, UP = 0.75;',
+    to: '  const BRIGHT = 0.25, UP = 0;',
+    why: 'the composite\'s upsample left out of every basis\' variance: the fit describes a kernel the GPU does not draw',
   },
   // ---- src/carbody.js: the number plate (PLATE). Each renders a plausible car; most render a plate.
   {
