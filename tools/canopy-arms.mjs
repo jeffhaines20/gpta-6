@@ -17,7 +17,7 @@
 // leafOn / splitLeafOn / forceSlotLeafOn (the same with src/streetfurniture.js's own switch 'on'); base2 is a
 // control and must equal base. What its readings were checked against, 2026-11-28: base2 equal to base on all
 // 11,677 sampled pixels; leafOn against the hand-written k 0.9 to the third decimal; and the base arm's frame
-// byte-identical to hero-shots' leaf0 frame of the same framing with the traffic off.
+// byte-identical to hero-shots' leaf0 frame at the corridor (at fivepoints, 0 pixels apart by more than 4/255).
 import { chromium } from 'playwright';
 import fs from 'node:fs';
 import { launchOptions } from './browser.mjs';
