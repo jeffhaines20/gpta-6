@@ -1,0 +1,434 @@
+// WHAT #144's BLIND REVIEWER MEASURED AGAINST THE TERM, AS AN INSTRUMENT (round 2).
+//
+// Round 1's back-lit leaf term was preferred slightly in the corridor and its reviewer measured two costs off
+// the frames alone: far from every lamp in frame, the canopy's edge stopped being a silhouette — "36.5% of the
+// near-edge leaf pixels are brighter than the sky beside them against 7.8% in the build" — and inside the
+// crown the near-black cards it had removed were the other side of the same lift. This is that measurement,
+// with a geometry ID pass instead of a reading of the picture, so a leaf is a leaf and the sky is the sky:
+//
+//   SILHOUETTE   leaf pixels with a sky pixel among their 8 neighbours (the canopy's outline against the sky),
+//                at least LAMP_FAR_PX from every lamp globe in frame; the fraction of them whose displayed linear
+//                luma is above the mean of the sky pixels within SKY_R of them (at least SKY_MIN of those).
+//   NEAR-BLACK   8 x 8 tiles of the frame's own grid that are crown (at least CROWN_MIN of the 64 pixels leaf);
+//                the count whose leaf pixels' mean max channel is under NEAR_BLACK (sRGB bytes), and the share
+//                of crown leaf pixels with every channel under it.
+//
+//   node tools/leaf-silhouette.mjs --selftest     the instrument and the verdict on synthetic frames, no browser
+//   node tools/leaf-silhouette.mjs [--json FILE]  the district at corridor and fivepoints night, ONE page load:
+//                                                 the build (k 0), round 1's k (demo) and round 2's (on), then the
+//                                                 build again as the control, every arm the same frame
+//
+// THESE ARE CHECKS, NOT TARGETS. The verdict asserts what the derivation already says — the term only adds
+// light and adds it in proportion to k, so the silhouette cost is ordered by k and the near-black count by its
+// inverse — plus that the subject is in frame and the control registers. The numbers themselves are printed
+// and recorded (docs/BACKLOG.md #144), and nothing here is a threshold k was tuned to clear.
+import { fileURLToPath } from 'node:url';
+import fs from 'node:fs';
+
+const IS_MAIN = process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1];
+const SELFTEST = IS_MAIN && process.argv.includes('--selftest');
+const arg = (k, d) => {
+  const i = process.argv.indexOf(`--${k}`);
+  return i >= 0 && process.argv[i + 1] && !process.argv[i + 1].startsWith('--') ? process.argv[i + 1] : d;
+};
+
+/** The reviewer's own distance ("450 px or more from any lamp in frame"), and the sky window round an edge. */
+export const LAMP_FAR_PX = 450;
+export const SKY_R = 3, SKY_MIN = 3;
+/** "every channel under 8" (the reviewer's blotch statistic), on the frame's own 8 x 8 grid. */
+export const TILE = 8, CROWN_MIN = 48, NEAR_BLACK = 8;
+/** Pixel classes in the ID mask. */
+export const SKY = 0, LEAF = 1, OTHER = 2;
+
+const DEC = new Float64Array(256);
+for (let i = 0; i < 256; i++) { const c = i / 255; DEC[i] = c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; }
+
+/**
+ * Measure one displayed frame against its ID mask.
+ * @param {{W:number, H:number, ch:number, px:Uint8Array|Buffer, cls:Uint8Array, lamps:number[][]}} f
+ *   px is the frame top-down at `ch` bytes a pixel (readPNG's `channels`: 3 for these screenshots), cls one
+ *   class a pixel, lamps the projected globes in frame.
+ */
+export function measure(f) {
+  const { W, H, ch, px, cls, lamps } = f;
+  if (!(Number.isInteger(W) && Number.isInteger(H) && W > 0 && H > 0)) throw new Error(`leaf-silhouette: bad frame size ${W} x ${H}`);
+  if (!(ch === 3 || ch === 4)) throw new Error(`leaf-silhouette: ${ch} channels`);
+  // A stride that does not divide the buffer is the 3-against-4 misread CLAUDE.md records: refuse it.
+  if (!px || px.length !== W * H * ch) throw new Error(`leaf-silhouette: ${px?.length} bytes is not ${W} x ${H} x ${ch}`);
+  if (!cls || cls.length !== W * H) throw new Error(`leaf-silhouette: the mask is ${cls?.length} pixels, not ${W * H}`);
+  if (!Array.isArray(lamps) || !lamps.every((p) => Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1]))) {
+    throw new Error('leaf-silhouette: the lamps are not a list of finite [x, y]');
+  }
+  const lum = (i) => 0.2126 * DEC[px[i * ch]] + 0.7152 * DEC[px[i * ch + 1]] + 0.0722 * DEC[px[i * ch + 2]];
+  const far2 = LAMP_FAR_PX * LAMP_FAR_PX;
+  const farFromLamps = (x, y) => lamps.every(([lx, ly]) => (x + 0.5 - lx) ** 2 + (y + 0.5 - ly) ** 2 >= far2);
+  let edge = 0, edgeFar = 0, brighter = 0, thin = 0, ratioSum = 0;
+  const ratios = [];
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const i = y * W + x;
+    if (cls[i] !== LEAF) continue;
+    let touches = false;
+    for (let dy = -1; dy <= 1 && !touches; dy++) for (let dx = -1; dx <= 1 && !touches; dx++) {
+      const xx = x + dx, yy = y + dy;
+      if ((dx || dy) && xx >= 0 && yy >= 0 && xx < W && yy < H && cls[yy * W + xx] === SKY) touches = true;
+    }
+    if (!touches) continue;
+    edge++;
+    if (!farFromLamps(x, y)) continue;
+    let s = 0, n = 0;
+    for (let dy = -SKY_R; dy <= SKY_R; dy++) for (let dx = -SKY_R; dx <= SKY_R; dx++) {
+      const xx = x + dx, yy = y + dy;
+      if (xx < 0 || yy < 0 || xx >= W || yy >= H) continue;
+      const j = yy * W + xx;
+      if (cls[j] === SKY) { s += lum(j); n++; }
+    }
+    if (n < SKY_MIN) { thin++; continue; }
+    edgeFar++;
+    const sky = s / n, L = lum(i);
+    if (!Number.isFinite(sky) || !Number.isFinite(L)) throw new Error(`leaf-silhouette: a non-finite luma at (${x}, ${y})`);
+    if (L > sky) brighter++;
+    if (sky > 0) { ratios.push(L / sky); ratioSum += L / sky; }
+  }
+  ratios.sort((a, b) => a - b);
+  const q = (p) => (ratios.length ? ratios[Math.min(ratios.length - 1, Math.floor(p * ratios.length))] : null);
+  // the crown tiles
+  let crown = 0, nearBlack = 0, crownLeaf = 0, under = 0;
+  for (let ty = 0; ty + TILE <= H; ty += TILE) for (let tx = 0; tx + TILE <= W; tx += TILE) {
+    let nLeaf = 0, sumMax = 0, nUnder = 0;
+    for (let y = ty; y < ty + TILE; y++) for (let x = tx; x < tx + TILE; x++) {
+      const i = y * W + x;
+      if (cls[i] !== LEAF) continue;
+      nLeaf++;
+      const m = Math.max(px[i * ch], px[i * ch + 1], px[i * ch + 2]);
+      sumMax += m;
+      if (m < NEAR_BLACK) nUnder++;
+    }
+    if (nLeaf < CROWN_MIN) continue;
+    crown++;
+    crownLeaf += nLeaf;
+    under += nUnder;
+    if (sumMax / nLeaf < NEAR_BLACK) nearBlack++;
+  }
+  return {
+    silhouette: { edge, far: edgeFar, thin, brighter, frac: edgeFar ? brighter / edgeFar : null,
+      ratio: { p10: q(0.1), p50: q(0.5), p90: q(0.9) } },
+    tiles: { crown, nearBlack, crownLeaf, under8: crownLeaf ? under / crownLeaf : null },
+  };
+}
+
+/** Pixels two frames differ on (any channel), and how many of those are a leaf pixel or within `r` px of one. */
+export function moved(a, b, W, H, ch, cls, r = 2) {
+  if (a.length !== b.length || a.length !== W * H * ch) throw new Error('leaf-silhouette: frames of different sizes');
+  let n = 0, nearLeaf = 0, maxD = 0;
+  for (let i = 0; i < W * H; i++) {
+    let d = 0;
+    for (let c = 0; c < 3; c++) d = Math.max(d, Math.abs(a[i * ch + c] - b[i * ch + c]));
+    if (!d) continue;
+    n++;
+    maxD = Math.max(maxD, d);
+    const x = i % W, y = (i / W) | 0;
+    let near = false;
+    for (let dy = -r; dy <= r && !near; dy++) for (let dx = -r; dx <= r && !near; dx++) {
+      const xx = x + dx, yy = y + dy;
+      if (xx >= 0 && yy >= 0 && xx < W && yy < H && cls[yy * W + xx] === LEAF) near = true;
+    }
+    if (near) nearLeaf++;
+  }
+  return { n, nearLeaf, maxD };
+}
+
+export const FRAMINGS = ['corridor', 'fivepoints'];
+/** The arms, in the order the page shoots them: the build, round 1's k, round 2's, and the build again. */
+export const ARMS = Object.freeze([
+  { name: 'build', k: 0 }, { name: 'round1', k: 'demo' }, { name: 'species', k: 'on' }, { name: 'control', k: 0 },
+]);
+export const MIN_EDGE = 200, MIN_TILES = 50;
+
+/** THE VERDICT: one list of the same length for every report, every check failing rather than vanishing. */
+export function verdict(rep) {
+  const out = [];
+  const check = (name, ok, detail) => out.push({ name, ok: !!ok, detail });
+  const r = rep && typeof rep === 'object' ? rep : {};
+  const boot = r.boot && r.boot.value;
+  check('the page boots with the term OFF on every species (the build is the arm the others are measured against)',
+    !!boot && ['oak', 'queen', 'sabal'].every((s) => boot[s] === 0), `${JSON.stringify(boot)}`);
+  const fin = (v) => Number.isFinite(v);
+  for (const name of FRAMINGS) {
+    const fr = (r.framings && r.framings[name]) || {};
+    const a = fr.arms || {};
+    const S = (k) => (a[k] && a[k].silhouette) || {}, T = (k) => (a[k] && a[k].tiles) || {};
+    const set = (k) => (a[k] && a[k].set) || {};
+    check(`${name}: the subject is in frame — at least ${MIN_EDGE} outline leaf pixels against the sky ${LAMP_FAR_PX} px from every lamp, ${MIN_TILES} crown tiles, a lamp`,
+      fin(S('build').far) && S('build').far >= MIN_EDGE && fin(T('build').crown) && T('build').crown >= MIN_TILES && fin(fr.lamps) && fr.lamps >= 1,
+      `${S('build').far} far outline pixels, ${T('build').crown} crown tiles, ${fr.lamps} lamp globes in frame`);
+    check(`${name}: one frame — the control (the build again, shot last) is byte-identical to the first build arm`,
+      fr.control && fr.control.n === 0, `${fr.control?.n} pixels differ, max ${fr.control?.maxD}`);
+    check(`${name}: every arm landed — round 1's k is 0.905 on all three species and round 2's one k per species, read back off the material`,
+      set('round1').value && ['oak', 'queen', 'sabal'].every((s) => set('round1').value[s] === 0.905)
+        && set('species').value && new Set(['oak', 'queen', 'sabal'].map((s) => set('species').value[s])).size === 3
+        && ['oak', 'queen', 'sabal'].every((s) => set('species').value[s] > 0 && set('build').value?.[s] === 0 && set('control').value?.[s] === 0),
+      `round1 ${JSON.stringify(set('round1').value)}, species ${JSON.stringify(set('species').value)}`);
+    const f0 = S('build').frac, f1 = S('round1').frac, f2 = S('species').frac;
+    check(`${name}: the silhouette cost is ordered by k — far from every lamp, no more outline leaves above the sky at round 2's k than at round 1's, and no fewer than in the build`,
+      fin(f0) && fin(f1) && fin(f2) && f0 <= f2 && f2 <= f1 && f1 > f0,
+      `brighter than the sky beside them: build ${fin(f0) ? (f0 * 100).toFixed(2) : '-'}%, round 2 ${fin(f2) ? (f2 * 100).toFixed(2) : '-'}%, round 1 ${fin(f1) ? (f1 * 100).toFixed(2) : '-'}%`
+        + ` (of ${S('build').far}); median leaf / sky ${S('build').ratio?.p50?.toFixed(3)} / ${S('species').ratio?.p50?.toFixed(3)} / ${S('round1').ratio?.p50?.toFixed(3)}`);
+    const n0 = T('build').nearBlack, n1 = T('round1').nearBlack, n2 = T('species').nearBlack;
+    check(`${name}: the near-black crown tiles are ordered the other way — the term only lifts, so no more of them at round 2's k than in the build, and no fewer than at round 1's`,
+      fin(n0) && fin(n1) && fin(n2) && n1 <= n2 && n2 <= n0 && T('build').crown === T('species').crown && T('build').crown === T('round1').crown,
+      `near-black of ${T('build').crown} crown tiles: build ${n0}, round 2 ${n2}, round 1 ${n1}; leaf pixels with every channel under 8:`
+        + ` ${[T('build'), T('species'), T('round1')].map((t) => (fin(t.under8) ? (t.under8 * 100).toFixed(1) + '%' : '-')).join(' / ')}`);
+  }
+  return out;
+}
+
+/** A report shaped like the page's, every check passing. */
+export function goodReport() {
+  const s = (frac, p50) => ({ edge: 9000, far: 3000, thin: 40, brighter: Math.round(frac * 3000), frac, ratio: { p10: p50 / 3, p50, p90: p50 * 2 } });
+  const t = (nb, u) => ({ crown: 239, nearBlack: nb, crownLeaf: 239 * 60, under8: u });
+  const V = (k) => ({ value: typeof k === 'number' ? { oak: k, queen: k, sabal: k } : k });
+  const fr = () => ({ lamps: 6, control: { n: 0, nearLeaf: 0, maxD: 0 }, arms: {
+    build: { set: V(0), silhouette: s(0.078, 0.38), tiles: t(11, 0.182) },
+    round1: { set: V(0.905), silhouette: s(0.365, 1.02), tiles: t(1, 0.127) },
+    species: { set: V({ oak: 0.45, queen: 0.637, sabal: 0.288 }), silhouette: s(0.2, 0.7), tiles: t(4, 0.15) },
+    control: { set: V(0), silhouette: s(0.078, 0.38), tiles: t(11, 0.182) } } });
+  return { boot: { value: { oak: 0, queen: 0, sabal: 0 } }, framings: { corridor: fr(), fivepoints: fr() } };
+}
+
+if (SELFTEST) {
+  const results = [];
+  const t = (name, ok, detail = '') => { results.push({ name, ok: !!ok }); console.log(`  ${ok ? 'ok  ' : 'FAIL'} ${name}${detail ? `  ${detail}` : ''}`); };
+  // ---- THE INSTRUMENT on synthetic frames whose answer is known by construction.
+  const W = 1200, H = 400, ch = 3;
+  const mk = () => ({ W, H, ch, px: new Uint8Array(W * H * ch), cls: new Uint8Array(W * H), lamps: [] });
+  const paint = (f, x0, y0, x1, y1, c, rgb) => {
+    for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) { const i = y * W + x; f.cls[i] = c; f.px.set(rgb, i * ch); }
+  };
+  // sky rows 0..99 at byte 20, a canopy below it at 10 on the left half and 40 on the right, a building under it
+  const f = mk();
+  paint(f, 0, 0, W, 100, SKY, [20, 20, 20]);
+  paint(f, 0, 100, W / 2, 300, LEAF, [10, 10, 10]);
+  paint(f, W / 2, 100, W, 300, LEAF, [40, 40, 40]);
+  paint(f, 0, 300, W, H, OTHER, [60, 60, 60]);
+  const m0 = measure(f);
+  // the outline: the canopy's first row touches the sky (row 100, all 1200 columns); its other edges touch the
+  // building, which is not sky and must not count
+  t('the outline is the leaf pixels with a sky neighbour, and a building neighbour is not one', m0.silhouette.edge === W && m0.silhouette.far === W,
+    `${m0.silhouette.edge} outline pixels, ${m0.silhouette.far} far (want ${W} and ${W}, no lamps)`);
+  t('half of them are brighter than the sky beside them, exactly', m0.silhouette.brighter === W / 2 && Math.abs(m0.silhouette.frac - 0.5) < 1e-12,
+    `${m0.silhouette.brighter} of ${m0.silhouette.far}`);
+  // a lamp at (300, 50): every outline pixel within 450 px of it is excluded, counted off the same geometry
+  const fl = { ...f, lamps: [[300, 50]] };
+  const m1 = measure(fl);
+  let wantFar = 0, wantBright = 0;
+  for (let x = 0; x < W; x++) if ((x + 0.5 - 300) ** 2 + (100.5 - 50) ** 2 >= 450 * 450) { wantFar++; if (x >= W / 2) wantBright++; }
+  t(`a lamp in frame removes every outline pixel within ${LAMP_FAR_PX} px of it, and only those`, m1.silhouette.far === wantFar && m1.silhouette.brighter === wantBright,
+    `${m1.silhouette.far} far (want ${wantFar}), ${m1.silhouette.brighter} brighter (want ${wantBright})`);
+  // the sky window: a lone leaf pixel in the sky has 48 sky neighbours; a leaf pixel whose window holds two sky pixels is thin
+  const g = mk();
+  paint(g, 0, 0, W, H, OTHER, [5, 5, 5]);
+  paint(g, 100, 100, 101, 101, LEAF, [30, 30, 30]);
+  paint(g, 99, 99, 100, 100, SKY, [10, 10, 10]); paint(g, 101, 101, 102, 102, SKY, [10, 10, 10]);
+  const mg = measure(g);
+  t(`an outline pixel with fewer than ${SKY_MIN} sky pixels in its window is set aside as thin, not judged`, mg.silhouette.edge === 1 && mg.silhouette.thin === 1 && mg.silhouette.far === 0 && mg.silhouette.frac === null,
+    JSON.stringify(mg.silhouette));
+  // the tiles: a 10 x 5 block of crown tiles, three of them near-black, one exactly at the bound (not near-black)
+  const h = mk();
+  paint(h, 0, 0, W, H, SKY, [30, 30, 30]);
+  paint(h, 80, 80, 160, 120, LEAF, [50, 60, 40]);
+  for (const [tx, ty, v] of [[80, 80, 5], [88, 96, 7], [152, 112, 0], [120, 104, NEAR_BLACK]]) paint(h, tx, ty, tx + 8, ty + 8, LEAF, [v, v, v]);
+  // a tile 47 leaf pixels of 64, under the crown bound, black: not a crown tile, so not counted at all
+  paint(h, 400, 200, 408, 208, SKY, [0, 0, 0]);
+  for (let k = 0; k < 47; k++) paint(h, 400 + (k % 8), 200 + ((k / 8) | 0), 401 + (k % 8), 201 + ((k / 8) | 0), LEAF, [0, 0, 0]);
+  const mh = measure(h);
+  t('the crown tiles are the 8 x 8 tiles at least 48 of 64 leaf, and three are near-black (the one AT the bound is not)', mh.tiles.crown === 50 && mh.tiles.nearBlack === 3,
+    `${mh.tiles.crown} crown tiles (want 50), ${mh.tiles.nearBlack} near-black (want 3)`);
+  t('the share of crown leaf pixels with every channel under 8 is three tiles of fifty', Math.abs(mh.tiles.under8 - (3 * 64) / (50 * 64)) < 1e-12, `${mh.tiles.under8}`);
+  // the frame read at the wrong stride, or a mask of the wrong size, throws rather than reading
+  let threw = 0;
+  try { measure({ ...f, ch: 4 }); } catch { threw++; }
+  try { measure({ ...f, cls: new Uint8Array(10) }); } catch { threw++; }
+  try { measure({ ...f, lamps: [[NaN, 3]] }); } catch { threw++; }
+  t('KNOWN-BAD: a 3-channel frame read at a 4-byte stride, a mask of the wrong size and a non-finite lamp all throw', threw === 3, `${threw} of 3 threw`);
+  // a frame where the term lifted the dim canopy over the sky reads that, and a darkening reads the other way
+  const lifted = { ...f, px: f.px.map((v, i) => (f.cls[(i / ch) | 0] === LEAF ? Math.min(255, v + 15) : v)) };
+  const ml = measure(lifted);
+  t('the instrument moves with the quantity: lifting every leaf by 15 levels puts the dim half over the sky too', ml.silhouette.brighter === W && m0.silhouette.brighter === W / 2,
+    `${m0.silhouette.brighter} -> ${ml.silhouette.brighter}`);
+  const mv = moved(f.px, lifted.px, W, H, ch, f.cls, 0);
+  t('and the frames differ on exactly the leaf pixels, all of them leaf', mv.n === W * 200 && mv.nearLeaf === mv.n && mv.maxD === 15, JSON.stringify(mv));
+  // ---- THE VERDICT on doctored reports
+  const good = goodReport();
+  const vg = verdict(good);
+  const N = 1 + FRAMINGS.length * 5;
+  t('the shipped build\'s numbers pass every check', vg.every((c) => c.ok), vg.filter((c) => !c.ok).map((c) => c.name).join(' | '));
+  t(`the verdict has ${N} checks on a good report, and the same on an EMPTY one, every one failing`,
+    vg.length === N && verdict({}).length === N && verdict({}).every((c) => !c.ok) && verdict(null).length === N, `${vg.length} / ${verdict({}).length}`);
+  const clone = (o) => JSON.parse(JSON.stringify(o));
+  const bad = (label, mut, expect) => {
+    const r = clone(good); mut(r);
+    const failed = verdict(r).filter((c) => !c.ok).map((c) => c.name);
+    t(`KNOWN-BAD ${label}`, expect.every((e) => failed.some((x) => x.includes(e))) && failed.every((x) => expect.some((e) => x.includes(e))), `failed: ${failed.join(' | ') || 'nothing'}`);
+  };
+  const both = (fn) => (r) => FRAMINGS.forEach((n) => fn(r.framings[n]));
+  bad('the page boots with the term on', (r) => { r.boot.value = { oak: 0.45, queen: 0.637, sabal: 0.288 }; }, ['boots with the term OFF']);
+  bad('no outline far from the lamps (an empty subject cannot pass the ordering)', both((fr) => { for (const a of Object.values(fr.arms)) { a.silhouette.far = 0; a.silhouette.frac = null; } }),
+    ['subject is in frame', 'silhouette cost']);
+  bad('the frame moved between the build and its control (traffic, a cloud, a streamed chunk)', both((fr) => { fr.control.n = 412; }), ['one frame']);
+  bad('round 2\'s arm landed one k on all three species', both((fr) => { fr.arms.species.set.value = { oak: 0.45, queen: 0.45, sabal: 0.45 }; }), ['every arm landed']);
+  bad('round 2 costs MORE silhouette than round 1 (a k above the demonstration leaf\'s)', both((fr) => { fr.arms.species.silhouette.frac = 0.5; }), ['silhouette cost']);
+  bad('the term darkened the outline (a sign flipped)', both((fr) => { fr.arms.species.silhouette.frac = 0.01; }), ['silhouette cost']);
+  bad('round 1 moved nothing (the instrument cannot see the quantity)', both((fr) => { fr.arms.round1.silhouette.frac = fr.arms.build.silhouette.frac; fr.arms.species.silhouette.frac = fr.arms.build.silhouette.frac; }), ['silhouette cost']);
+  bad('more near-black tiles with the term than without', both((fr) => { fr.arms.species.tiles.nearBlack = 14; }), ['near-black crown tiles']);
+  bad('the arms counted different crowns', both((fr) => { fr.arms.species.tiles.crown = 200; }), ['near-black crown tiles']);
+  bad('a non-finite fraction (NaN fails every comparison silently)', both((fr) => { fr.arms.round1.silhouette.frac = NaN; }), ['silhouette cost']);
+  const failedN = results.filter((x) => !x.ok).length;
+  console.log(`LEAF SILHOUETTE SELFTEST: ${failedN ? 'FAIL' : 'PASS'} — ${results.length} checks, ${failedN} failed`);
+  process.exit(failedN ? 1 : 0);
+}
+
+if (IS_MAIN && !SELFTEST) {
+  const { chromium } = await import('playwright');
+  const { launchOptions } = await import('./browser.mjs');
+  const { ensureServer } = await import('./serve.mjs');
+  const { HERO_FRAMINGS, FRAME_SETTLE, settleFrames, placeHeroCam } = await import('./hero-cams.mjs');
+  const { readPNG } = await import('./png.mjs');
+  const PORT = Number(process.env.SILHOUETTE_PORT ?? arg('port', 8307));
+  const OUT = arg('out', process.env.SILHOUETTE_OUT ?? 'docs/leaf-silhouette');
+  const SHOT_TIMEOUT = Number(process.env.SILHOUETTE_SHOT_TIMEOUT ?? 1800000);
+  fs.mkdirSync(OUT, { recursive: true });
+  const t0 = Date.now();
+  await ensureServer(PORT);
+  const browser = await chromium.launch(launchOptions());
+  const page = await browser.newPage({ viewport: { width: 1600, height: 900 } });
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  // as hero-shots and canopy-arms shoot it: no fleet, no crowd, the clouds frozen, the HUD hidden
+  await page.goto(`http://127.0.0.1:${PORT}/district/?traffic=0`, { waitUntil: 'networkidle' });
+  await page.waitForFunction(() => window.__district && window.__district.frames > 5, null, { timeout: 1800000 });
+  await page.addStyleTag({ content: '#attr{display:none!important} #hud,.pv-hud{display:none!important}' });
+  await page.evaluate(() => __district.freezeClouds && __district.freezeClouds(20));
+  await page.evaluate(() => __district.setPedestrians(0));
+  await settleFrames(page, FRAME_SETTLE, 'pedestrians 0');
+  const boot = await page.evaluate(() => __district.leafTransmit());
+  console.log(`booted in ${((Date.now() - t0) / 1000).toFixed(0)} s; the term at boot ${JSON.stringify(boot.value)}`);
+  // ---- the in-page ID pass: sky 0, leaf 1, everything else 2, against the district's own depth
+  await page.evaluate(async () => {
+    const THREE = await import('/vendor/three.module.min.js');
+    const SF = await import('/src/streetfurniture.js');
+    const K = SF.__kit, D = __district, F = D.furniture, R = D.renderer, scene = D.scene;
+    const propSet = new Set(F.propMeshes);
+    window.__sil = {
+      lamps() {
+        const cam = D.camera; cam.updateMatrixWorld();
+        const m = new THREE.Matrix4(), out = [];
+        for (let i = 0; i < F.heads.count; i++) {
+          F.heads.getMatrixAt(i, m);
+          for (const g of SF.LAMP_GLOBES) {
+            const v = new THREE.Vector3(g.x, g.y, g.z).applyMatrix4(m), p = v.clone().project(cam);
+            if (p.z < -1 || p.z > 1) continue;
+            const sx = (p.x * 0.5 + 0.5) * innerWidth, sy = (1 - (p.y * 0.5 + 0.5)) * innerHeight;
+            if (sx >= 0 && sx < innerWidth && sy >= 0 && sy < innerHeight) out.push([+sx.toFixed(1), +sy.toFixed(1), i]);
+          }
+        }
+        return out;
+      },
+      mask() {
+        const cam = D.camera; cam.updateMatrixWorld();
+        const W = innerWidth, H = innerHeight;
+        const rt = new THREE.WebGLRenderTarget(W, H, { type: THREE.HalfFloatType, depthBuffer: true, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
+        const otherMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0, 0, 1), toneMapped: false, side: THREE.DoubleSide });
+        const zoneMat = new THREE.ShaderMaterial({
+          uniforms: { alphaMap: { value: F.propMat.alphaMap }, alphaTest: { value: K.ALPHA_TEST } },
+          vertexShader: 'varying vec2 vU; void main(){ vU = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+          fragmentShader: `uniform sampler2D alphaMap; uniform float alphaTest; varying vec2 vU;
+            void main(){ if (texture2D(alphaMap, vU).g < alphaTest) discard;
+              gl_FragColor = floor(vU.x * ${K.PAL_W}.0) == ${K.S.foliage}.0 ? vec4(1.0, 0.0, 0.0, 1.0) : vec4(0.0, 0.0, 1.0, 1.0); }`,
+          side: THREE.DoubleSide,
+        });
+        const bg = scene.background, ac = R.autoClear, au = R.shadowMap.autoUpdate;
+        scene.background = null; R.autoClear = false; R.shadowMap.autoUpdate = false;
+        R.setRenderTarget(rt); R.setClearColor(0x000000, 0); R.clear(true, true, true);
+        // pass 1: everything but the props and the sky, flat, as OTHER; points, lines and sprites (the stars) are sky
+        const t1 = [];
+        scene.traverse((o) => {
+          if (propSet.has(o) || o.name === 'sky' || o.isPoints || o.isLine || o.isSprite) { if (o.visible) { t1.push([o, 'visible', true]); o.visible = false; } return; }
+          if (o.isMesh) { t1.push([o, 'material', o.material]); o.material = otherMat; }
+        });
+        R.render(scene, cam);
+        for (let i = t1.length - 1; i >= 0; i--) t1[i][0][t1[i][1]] = t1[i][2];
+        // pass 2: the props alone, through the stencil, against pass 1's depth
+        const t2 = [];
+        scene.traverse((o) => {
+          if (propSet.has(o)) { t2.push([o, 'material', o.material]); o.material = zoneMat; return; }
+          if ((o.isMesh || o.isPoints || o.isLine || o.isSprite) && o.visible) { t2.push([o, 'visible', true]); o.visible = false; }
+        });
+        R.render(scene, cam);
+        for (let i = t2.length - 1; i >= 0; i--) t2[i][0][t2[i][1]] = t2[i][2];
+        const buf = new Uint16Array(W * H * 4);
+        R.readRenderTargetPixels(rt, 0, 0, W, H, buf);
+        R.setRenderTarget(null);
+        scene.background = bg; R.autoClear = ac; R.shadowMap.autoUpdate = au;
+        rt.dispose(); otherMat.dispose(); zoneMat.dispose();
+        // half floats: 0x3c00 is 1.0; the class is the channel that holds it, top-down
+        const cls = new Uint8Array(W * H);
+        const counts = [0, 0, 0];
+        for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+          const s = ((H - 1 - y) * W + x) * 4, c = buf[s] === 0x3c00 ? 1 : buf[s + 2] === 0x3c00 ? 2 : 0;
+          cls[y * W + x] = c; counts[c]++;
+        }
+        let b64 = '';
+        for (let i = 0; i < cls.length; i += 32768) b64 += String.fromCharCode(...cls.subarray(i, i + 32768));
+        return { W, H, counts, cls: btoa(b64) };
+      },
+    };
+  });
+  const rep = { boot, framings: {}, armsOrder: ARMS.map((a) => a.name), tod: 'night' };
+  for (const name of FRAMINGS) {
+    const cfg = HERO_FRAMINGS.find((s) => s.name === name);
+    await placeHeroCam(page, cfg);
+    await settleFrames(page, FRAME_SETTLE, `camera ${name}`);
+    await page.evaluate(() => __district.setTimeOfDay('night'));
+    await settleFrames(page, FRAME_SETTLE, 'tod night');
+    const lamps = await page.evaluate(() => __sil.lamps());
+    const mk = await page.evaluate(() => __sil.mask());
+    const cls = Uint8Array.from(Buffer.from(mk.cls, 'base64'));
+    console.log(`${name}: mask sky ${mk.counts[0]}, leaf ${mk.counts[1]}, other ${mk.counts[2]}; ${lamps.length} lamp globes in frame`);
+    const fr = { lamps: lamps.length, lampPx: lamps, mask: mk.counts, arms: {} };
+    const frames = {};
+    for (const arm of ARMS) {
+      const set = await page.evaluate((k) => __district.setLeafTransmit(k), arm.k);
+      const f0 = await page.evaluate(() => __district.frames);
+      await page.waitForFunction((n) => __district.frames > n + 3, f0, { timeout: 1800000, polling: 250 });
+      const file = `${OUT}/sil-${name}-night-${arm.name}.png`;
+      await page.screenshot({ path: file, timeout: SHOT_TIMEOUT });
+      const img = readPNG(file);
+      if (img.width !== mk.W || img.height !== mk.H) throw new Error(`${file} is ${img.width} x ${img.height}, the mask ${mk.W} x ${mk.H}`);
+      frames[arm.name] = img;
+      const m = measure({ W: img.width, H: img.height, ch: img.channels, px: img.data, cls, lamps: lamps.map(([x, y]) => [x, y]) });
+      fr.arms[arm.name] = { set, file, ...m };
+      console.log(`  ${arm.name.padEnd(8)} k ${JSON.stringify(set.value)}: outline leaves above the sky ${m.silhouette.brighter} of ${m.silhouette.far}`
+        + ` (${m.silhouette.frac == null ? '-' : (m.silhouette.frac * 100).toFixed(2)}%), leaf/sky p50 ${m.silhouette.ratio.p50?.toFixed(3)};`
+        + ` near-black ${m.tiles.nearBlack} of ${m.tiles.crown} crown tiles, ${(m.tiles.under8 * 100).toFixed(1)}% of crown leaf under 8`);
+      fs.writeFileSync(`${OUT}/leaf-silhouette.json`, JSON.stringify(rep));
+    }
+    const W = frames.build.width, H = frames.build.height, ch = frames.build.channels;
+    fr.control = moved(frames.build.data, frames.control.data, W, H, ch, cls);
+    fr.movedRound1 = moved(frames.build.data, frames.round1.data, W, H, ch, cls);
+    fr.movedSpecies = moved(frames.build.data, frames.species.data, W, H, ch, cls);
+    console.log(`  moved against the build: round 1 ${JSON.stringify(fr.movedRound1)}, round 2 ${JSON.stringify(fr.movedSpecies)}; control ${JSON.stringify(fr.control)}`);
+    fs.writeFileSync(`${OUT}/mask-${name}-night.bin`, cls);
+    rep.framings[name] = fr;
+    fs.writeFileSync(`${OUT}/leaf-silhouette.json`, JSON.stringify(rep));
+  }
+  await page.evaluate(() => __district.setLeafTransmit(0));
+  await browser.close();
+  const json = arg('json', null);
+  if (json) fs.writeFileSync(json, JSON.stringify(rep, null, 1));
+  if (errors.length) console.log(`page errors: ${errors.join(' | ')}`);
+  const v = verdict(rep);
+  for (const c of v) console.log(`  ${c.ok ? 'ok  ' : 'FAIL'} ${c.name}  ${c.detail}`);
+  const failed = v.filter((c) => !c.ok).length;
+  console.log(`LEAF SILHOUETTE: ${failed ? 'FAIL' : 'PASS'} — ${v.length} checks, ${failed} failed, in ${((Date.now() - t0) / 1000).toFixed(0)} s`);
+  process.exit(failed || errors.length ? 1 : 0);
+}
