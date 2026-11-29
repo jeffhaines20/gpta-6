@@ -4094,6 +4094,23 @@ const MUTATIONS = [
     find: '\tif ( floor( vAlphaMapUv.x * ${PAL_W}.0 ) != ${S.foliage}.0 ) return;\n',
     to: '',
     why: "the foliage-column test dropped: the weld draws the oak limbs' bark fringe with the coverage material, so every limb turned from a lamp glows like a leaf. The corridor's palms carry no fringe, so canopy-lamp builds a bark card on the coverage material to see it",
+    inert: "MEASURED INERT AT 7b658d9 (#144 round 2): swept alone it came back MISSED, all 70 offline gates green, because "
+      + "round 2's per-species select below the test gives every stencil row outside the three species zones k = 0, and "
+      + "the bark fringe samples the bark rows 448-511 - so the term misses the bark with either guard, and each covers "
+      + "the other. The column test stays because it does not lean on the atlas layout: bark rows moved inside a species "
+      + "zone's span would be lit through the select alone. leaf-transmit-bark-both breaks both guards and is the row "
+      + "that still has to see the bark lit.",
+  },
+  {
+    id: 'leaf-transmit-bark-both', file: 'src/streetfurniture.js',
+    find: "\tif ( floor( vAlphaMapUv.x * ${PAL_W}.0 ) != ${S.foliage}.0 ) return;\n\tfloat leafRow = vAlphaMapUv.y * ${AH}.0;\n"
+      + "\tfloat k = ${LEAF_SPECIES_GLSL('leafRow', 'leafTransmit')};",
+    to: "\tfloat leafRow = vAlphaMapUv.y * ${AH}.0;\n"
+      + "\tfloat k = leafRow >= ${BARK_V0}.0 ? leafTransmit.x : ${LEAF_SPECIES_GLSL('leafRow', 'leafTransmit')};",
+    why: "BOTH of the bark's guards gone - the foliage-column test, and the species select's 0 off the species rows - so the "
+      + "bark fringe takes the oak's k while every leaf keeps its own: each oak limb turned from a lamp glows like a leaf. "
+      + "Either guard alone is enough since round 2 (leaf-transmit-bark is inert), so this is the row that keeps canopy-lamp's "
+      + "bark card honest",
   },
   {
     id: 'leaf-transmit-both-faces', file: 'src/streetfurniture.js',
