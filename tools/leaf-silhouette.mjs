@@ -17,6 +17,9 @@
 //   node tools/leaf-silhouette.mjs [--json FILE]  the district at corridor and fivepoints night, ONE page load:
 //                                                 the build (k 0), round 1's k (demo) and round 2's (on), then the
 //                                                 build again as the control, every arm the same frame
+//   node tools/leaf-silhouette.mjs --remeasure DIR  the same verdict off a run's saved frames, masks and lamps, with
+//                                                 this file's measure() — so a fix to the instrument re-reads the
+//                                                 frames it was wrong about without another page load
 //
 // THESE ARE CHECKS, NOT TARGETS. The verdict asserts what the derivation already says — the term only adds
 // light and adds it in proportion to k, so the silhouette cost is ordered by k and the near-black count by its
@@ -39,6 +42,14 @@ export const SKY_R = 3, SKY_MIN = 3;
 export const TILE = 8, CROWN_MIN = 48, NEAR_BLACK = 8;
 /** Pixel classes in the ID mask. */
 export const SKY = 0, LEAF = 1, OTHER = 2;
+/**
+ * A TIE IS NOT BRIGHTER. The sky's mean is a float sum divided by its count, and n identical lumas summed and
+ * divided can land an ulp under the value itself, so a leaf at exactly the sky's level read brighter (the
+ * selftest's staircase: 40 of 40, before this). At night in 8 bits a dark leaf and a dark sky share bytes all
+ * the time. The tolerance is far under any real difference: the smallest step between two distinct byte triples
+ * is one level of blue at black, 0.0722 x 3.04e-4 = 2.2e-5 of linear luma, 22,000 times this.
+ */
+export const TIE_EPS = 1e-9;
 
 const DEC = new Float64Array(256);
 for (let i = 0; i < 256; i++) { const c = i / 255; DEC[i] = c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; }
@@ -86,7 +97,7 @@ export function measure(f) {
     edgeFar++;
     const sky = s / n, L = lum(i);
     if (!Number.isFinite(sky) || !Number.isFinite(L)) throw new Error(`leaf-silhouette: a non-finite luma at (${x}, ${y})`);
-    if (L > sky) brighter++;
+    if (L > sky + TIE_EPS) brighter++;
     if (sky > 0) { ratios.push(L / sky); ratioSum += L / sky; }
   }
   ratios.sort((a, b) => a - b);
@@ -224,6 +235,27 @@ if (SELFTEST) {
   for (let x = 0; x < W; x++) if ((x + 0.5 - 300) ** 2 + (100.5 - 50) ** 2 >= 450 * 450) { wantFar++; if (x >= W / 2) wantBright++; }
   t(`a lamp in frame removes every outline pixel within ${LAMP_FAR_PX} px of it, and only those`, m1.silhouette.far === wantFar && m1.silhouette.brighter === wantBright,
     `${m1.silhouette.far} far (want ${wantFar}), ${m1.silhouette.brighter} brighter (want ${wantBright})`);
+  // the 8-neighbourhood and the strict comparison: a staircase of leaf touching the sky only at its corners is
+  // outline, and a leaf at exactly the sky's level is not brighter than it
+  const d = mk();
+  paint(d, 0, 0, W, H, SKY, [20, 20, 20]);
+  for (let k = 0; k < 40; k++) paint(d, 600 + k, 100 + k, 601 + k, 101 + k, LEAF, [20, 20, 20]);
+  for (let k = 0; k < 40; k++) paint(d, 601 + k, 100 + k, 602 + k, 101 + k, OTHER, [20, 20, 20]);
+  for (let k = 0; k < 40; k++) paint(d, 600 + k, 101 + k, 601 + k, 102 + k, OTHER, [20, 20, 20]);
+  // each leaf pixel's 4-neighbours are OTHER right and below and the previous step's OTHER left and above; its
+  // diagonals (up-right and down-left) are sky, except where the staircase's own pixels sit
+  const md = measure(d);
+  let diagOnly = 0;
+  for (let k = 0; k < 40; k++) {
+    const x = 600 + k, y = 100 + k;
+    const four = [[x + 1, y], [x - 1, y], [x, y + 1], [x, y - 1]].some(([a, b]) => d.cls[b * W + a] === SKY);
+    const eight = [[x + 1, y - 1], [x - 1, y + 1], [x + 1, y + 1], [x - 1, y - 1]].some(([a, b]) => d.cls[b * W + a] === SKY) || four;
+    if (eight && !four) diagOnly++;
+  }
+  t('a leaf that touches the sky only at a corner is outline too (the 8-neighbourhood, not the 4)', md.silhouette.edge === 40 && diagOnly >= 38,
+    `${md.silhouette.edge} outline pixels of 40, ${diagOnly} of them by a corner alone`);
+  t('and a leaf at exactly the sky\'s own level is not brighter than it (the comparison is strict)', md.silhouette.far === 40 && md.silhouette.brighter === 0,
+    `${md.silhouette.brighter} of ${md.silhouette.far} read brighter`);
   // the sky window: a lone leaf pixel in the sky has 48 sky neighbours; a leaf pixel whose window holds two sky pixels is thin
   const g = mk();
   paint(g, 0, 0, W, H, OTHER, [5, 5, 5]);
@@ -285,6 +317,36 @@ if (SELFTEST) {
   const failedN = results.filter((x) => !x.ok).length;
   console.log(`LEAF SILHOUETTE SELFTEST: ${failedN ? 'FAIL' : 'PASS'} — ${results.length} checks, ${failedN} failed`);
   process.exit(failedN ? 1 : 0);
+}
+
+const REMEASURE = IS_MAIN && !SELFTEST ? arg('remeasure', null) : null;
+if (REMEASURE) {
+  const { readPNG } = await import('./png.mjs');
+  const rep = JSON.parse(fs.readFileSync(`${REMEASURE}/leaf-silhouette.json`, 'utf8'));
+  for (const name of FRAMINGS) {
+    const fr = rep.framings[name];
+    if (!fr) continue;
+    const cls = new Uint8Array(fs.readFileSync(`${REMEASURE}/mask-${name}-night.bin`));
+    const frames = {};
+    for (const arm of ARMS) {
+      const a = fr.arms[arm.name];
+      const img = readPNG(`${REMEASURE}/${a.file.split('/').pop()}`);
+      frames[arm.name] = img;
+      Object.assign(a, measure({ W: img.width, H: img.height, ch: img.channels, px: img.data, cls, lamps: fr.lampPx.map(([x, y]) => [x, y]) }));
+      console.log(`  ${name} ${arm.name.padEnd(8)}: outline leaves above the sky ${a.silhouette.brighter} of ${a.silhouette.far}`
+        + ` (${a.silhouette.frac == null ? '-' : (a.silhouette.frac * 100).toFixed(2)}%), leaf/sky p50 ${a.silhouette.ratio.p50?.toFixed(3)};`
+        + ` near-black ${a.tiles.nearBlack} of ${a.tiles.crown} crown tiles, ${(a.tiles.under8 * 100).toFixed(1)}% of crown leaf under 8`);
+    }
+    const W = frames.build.width, H = frames.build.height, ch = frames.build.channels;
+    fr.control = moved(frames.build.data, frames.control.data, W, H, ch, cls);
+  }
+  const v = verdict(rep);
+  for (const c of v) console.log(`  ${c.ok ? 'ok  ' : 'FAIL'} ${c.name}  ${c.detail}`);
+  const failed = v.filter((c) => !c.ok).length;
+  console.log(`LEAF SILHOUETTE (re-measured off ${REMEASURE}): ${failed ? 'FAIL' : 'PASS'} — ${v.length} checks, ${failed} failed`);
+  const json = arg('json', null);
+  if (json) fs.writeFileSync(json, JSON.stringify(rep, null, 1));
+  process.exit(failed ? 1 : 0);
 }
 
 if (IS_MAIN && !SELFTEST) {

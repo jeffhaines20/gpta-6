@@ -303,6 +303,10 @@ const OFFLINE = [
   'canopy-lamp',
   'canopy-lamp --selftest',
   'leaf-optics --selftest',
+  // Under a second: #144 round 2's instrument for the blind reviewer's two costs (the outline far from the lamps
+  // brighter than the sky, the near-black crown tiles), on synthetic frames. Its district mode loads the page and
+  // is run like boot-check, not from this list.
+  'leaf-silhouette --selftest',
 ];
 
 /**
@@ -4183,6 +4187,43 @@ const MUTATIONS = [
     find: 'export const LEAF_TRANSMIT_DEMO = 0.905;',
     to: 'export const LEAF_TRANSMIT_DEMO = 0.5;',
     why: "round 1's constant, which the 'demo' arm and #144's first blind pair (g144b) stand on, drifted from the leaf it names: every page check reads it off the module, so only leaf-optics' re-derivation off PROSPECT-D's demonstration leaf sees it",
+  },
+  // ---- #144 round 2's instrument (tools/leaf-silhouette.mjs): the outline, the comparison, the tiles, the verdict.
+  {
+    id: 'silhouette-4-neighbours', file: 'tools/leaf-silhouette.mjs',
+    find: '      if ((dx || dy) && xx >= 0 && yy >= 0 && xx < W && yy < H && cls[yy * W + xx] === SKY) touches = true;',
+    to: '      if ((dx || dy) && !(dx && dy) && xx >= 0 && yy >= 0 && xx < W && yy < H && cls[yy * W + xx] === SKY) touches = true;',
+    why: "the outline taken over the 4-neighbourhood: a canopy's edge that meets the sky at a corner (every diagonal of a leaf's cut) drops out of the count, and a straight test edge cannot see it; the selftest's staircase can",
+  },
+  {
+    id: 'silhouette-ties-brighter', file: 'tools/leaf-silhouette.mjs',
+    find: '    if (L > sky + TIE_EPS) brighter++;',
+    to: '    if (L >= sky) brighter++;',
+    why: 'a leaf at the sky\'s own level counted as brighter than it: at night in 8 bits a dark leaf and a dark sky share bytes all the time, so every arm reads a silhouette cost it does not have; the selftest\'s staircase at the sky\'s level',
+  },
+  {
+    id: 'silhouette-near-black-inclusive', file: 'tools/leaf-silhouette.mjs',
+    find: '    if (sumMax / nLeaf < NEAR_BLACK) nearBlack++;',
+    to: '    if (sumMax / nLeaf <= NEAR_BLACK) nearBlack++;',
+    why: 'the near-black bound taken inclusive: "every channel under 8" becomes 8 and under, which the reviewer did not count; the selftest has a tile exactly at the bound',
+  },
+  {
+    id: 'silhouette-lamp-radius', file: 'tools/leaf-silhouette.mjs',
+    find: 'export const LAMP_FAR_PX = 450;',
+    to: 'export const LAMP_FAR_PX = 45;',
+    why: "the reviewer's 450 px from every lamp shrunk to 45: the outline next to the lamps, which the term is FOR, is counted as the far canopy whose silhouette it costs",
+  },
+  {
+    id: 'silhouette-stride-4', file: 'tools/leaf-silhouette.mjs',
+    find: '  const lum = (i) => 0.2126 * DEC[px[i * ch]] + 0.7152 * DEC[px[i * ch + 1]] + 0.0722 * DEC[px[i * ch + 2]];',
+    to: '  const lum = (i) => 0.2126 * DEC[px[i * 4]] + 0.7152 * DEC[px[i * 4 + 1]] + 0.0722 * DEC[px[i * 4 + 2]];',
+    why: "readPNG's 3-channel screenshots read at a hardcoded 4-byte stride (CLAUDE.md, readPNG): every sample misaligned and the bottom quarter off the end of the buffer, where the luma goes non-finite and the instrument throws rather than comparing NaN",
+  },
+  {
+    id: 'silhouette-control-free', file: 'tools/leaf-silhouette.mjs',
+    find: '      fr.control && fr.control.n === 0, `${fr.control?.n} pixels differ, max ${fr.control?.maxD}`);',
+    to: '      true, `${fr.control?.n} pixels differ, max ${fr.control?.maxD}`);',
+    why: 'the control arm read and never compared: a frame that moved between the build and its control (a streamed chunk, a car, a cloud) puts a difference into every arm that the term did not make, and the ordering checks would read it as the term',
   },
 ];
 
