@@ -3215,8 +3215,8 @@ page through the real noon light; 22-33 s on a loaded box, the selftest 0.3 s).
 `glass-room` and `glass-room --selftest` (#36: a purpose-built page, about 7 s on a loaded box; the selftest 0.5 s),
 and the selftests of #36's instruments: `glass-sweep --selftest`, `glaz-probe --selftest` (offline, under a second
 each) and `pane-tint --selftest` (7 s).
-`canopy-lamp` and `canopy-lamp --selftest` (#144: a purpose-built page, about 47 s at load 10; the selftest under a
-second), and `leaf-optics --selftest` (offline, under a second).
+`canopy-lamp` and `canopy-lamp --selftest` (#144: a purpose-built page, 47 s at load 10 and 67 s at load 20; the
+selftest under a second), and `leaf-optics --selftest` (offline, under a second).
 **Fifty-six entries in 241 s** on 2026-10-19, run alone; fifty-nine in 607 s on 2026-10-22 at load 12. **Add a new gate to BOTH lists** — this one
 and `mutation-sweep`'s offline list: `car-shapes` sat on this one and not the sweep's, so nothing it
 asserted had ever been swept, and a row written for a new car-shapes check came back MISSED against
