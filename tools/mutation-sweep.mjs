@@ -254,6 +254,18 @@ const OFFLINE = [
   // list renders a car under the district's own sky, and `arch-bevel-on` passes every buffer check.
   'car-arch',
   'car-arch --selftest',
+  // #142, a fifth of a second: the real TimeOfDay through every preset with a real StreetFurniture and
+  // LightPool in its scene — the street lamps' photocell, every switch that follows it, the cars' switch in
+  // UN R48's band and the audit's flag. Nothing else on this list asks WHICH hours light a street lamp:
+  // globe-level and globe-round light their own lamp whatever the hour, and boot-check sees the page's side.
+  'photocell',
+  'photocell --selftest',
+  // #142 round 2's page, a few seconds: the module's own lamp beside a white ball under the dusk preset's light,
+  // thirteen arms off one load, each term of the unlit globe's finish against its own known-bad. Nothing else on
+  // this list reads an UNLIT globe: globe-level lights it, and globe-round compares its geometry in the plain
+  // material's finish on purpose. The selftest is the instrument and the verdict on doctored reports.
+  'globe-glass',
+  'globe-glass --selftest',
   // #145's page, a few seconds: one live oak and a bench welded into one bucket by the module's own
   // weldBucket, through the real PostStack at 4 samples, arm by arm. Nothing else on this list renders a
   // leaf: leaf-mask reads the stencil and the split off the buffers, and every row below that changes
@@ -3693,8 +3705,10 @@ const MUTATIONS = [
   //      depth, its shading and its shadow; globe-level its luminance off the same buffer.
   {
     id: 'globe-unpatched', file: 'src/streetfurniture.js',
-    find: '    this.headMat = patchGlobeImpostor(new THREE.MeshStandardMaterial({',
-    to: '    this.headMat = (new THREE.MeshStandardMaterial({',
+    // repointed by #142 round 2, which builds the material first and patches it on its own line (the finish's
+    // uniform has to be on the material before the patch adopts it): the intent is unchanged, the patch dropped
+    find: '    patchGlobeImpostor(this.headMat);\n',
+    to: '',
     why: 'the patch dropped: the head buffer\'s degenerate cards draw as nothing, and every globe in the district is gone',
   },
   {
@@ -3745,6 +3759,101 @@ const MUTATIONS = [
     to: '  for (const head of lamps.heads) lightPool.addEmitter(head.x, head.y, head.z, 1800, LAMP_LIGHT_COLOR, LAMP_REACH);',
     why: 'the page types its own candela again: a light twice what the globe in front of it was derived from',
     browser: true,
+  },
+  // ---- #142: the street lamps answer to a photocell (ANSI C136.10's 1.5 fc, off the sun and the sky the hour
+  // delivers), the cars' lamps to `lampsOn` (inside UN R48's band). Each of these lights a street lamp at dusk
+  // again, or leaves the rule standing on a quantity that no longer means it; tools/photocell.mjs is the
+  // offline gate and boot-check the page's side.
+  {
+    id: 'photocell-lampson', file: 'src/daynight.js',
+    find: '    this.streetLampsOn = this.photocell.lit;',
+    to: '    this.streetLampsOn = !!p.lampsOn;',
+    why: 'the old switch back: the street lamps lit by the cars\' lampsOn, so dusk\'s globes and pool light at x100 a photocell\'s turn-on (the page\'s 1,624 lux)',
+  },
+  {
+    id: 'photocell-level', file: 'src/daynight.js',
+    find: 'export const PHOTOCELL_ON_LUX = 1.5 * FOOTCANDLE_LUX;',
+    to: 'export const PHOTOCELL_ON_LUX = 1.5;',
+    why: 'a turn-on typed in lux where the standard says footcandles: x10.8 low, and every hour still decides the same way, so only the unit can see it',
+  },
+  {
+    id: 'photocell-sun-only', file: 'src/daynight.js',
+    find: '    const sky = this.skyDelivery().totalLux;\n    const lux = daylightLux(sunLux, this.preset.elevation, sky);',
+    to: '    const sky = 0;\n    const lux = daylightLux(sunLux, this.preset.elevation, sky);',
+    why: 'a cell blind to the sky: dusk reads the sun\'s 27.5 lux alone, x1.7 the turn-on, and every verdict still lands',
+  },
+  {
+    id: 'photocell-apply-globe', file: 'src/daynight.js',
+    find: '    if (this.furniture) this.furniture.setLit(this.streetLampsOn);',
+    to: '    if (this.furniture) this.furniture.setLit(p.lampsOn);',
+    why: 'the globes switched by the cars\' lampsOn while the pool follows the cell: lit globes at dusk, lighting nothing',
+  },
+  {
+    id: 'photocell-apply-pool', file: 'src/daynight.js',
+    find: '      this.streetLampsOn ? 1 : 0);',
+    to: '      p.lampsOn ? 1 : 0);',
+    why: 'apply() re-lights the pool by lampsOn at dusk: ten 900 cd lights over dark globes until the host\'s next frame',
+  },
+  {
+    id: 'photocell-audit-deaf', file: 'src/daynight.js',
+    find: '    if (!cell.lit && lights.some((l) => l.type === \'PointLight\' && l.intensity > 0)) {',
+    to: '    if (this.preset.lampsOn === false && lights.some((l) => l.type === \'PointLight\' && l.intensity > 0)) {',
+    why: 'the audit asks the cars\' switch again: a street lamp lit at dusk raises no flag, because the cars are on',
+  },
+  {
+    id: 'dusk-cars-dark', file: 'src/daynight.js',
+    find: '    exposure: 1 / 1947,\n    lampsOn: true,',
+    to: '    exposure: 1 / 1947,\n    lampsOn: false,',
+    why: 'one switch again, off at dusk: the cars drive dark at the light R48 leaves to the maker and Florida lights from sunset',
+  },
+  {
+    /** Behaviour-preserving offline (no gate loads district/main.js): only boot-check sees the page re-light the pool. */
+    id: 'photocell-frame-pool', file: 'district/main.js',
+    find: '  lightPool.update(camera.position, tod.streetLampsOn ? 1 : 0, camera);',
+    to: '  lightPool.update(camera.position, tod.preset.lampsOn ? 1 : 0, camera);',
+    why: 'the host re-lights the pool every frame by lampsOn: apply() holds dusk dark and the next frame undoes it',
+    browser: true,
+  },
+  {
+    id: 'contact-follows-photocell', file: 'district/main.js',
+    find: '  carContact.setLit(tod.preset.lampsOn);\n',
+    to: '  carContact.setLit(tod.streetLampsOn);\n',
+    why: 'the footprint switched with the street lamps: at dusk the road under every car is lit by the sky the floor pan blocks',
+    browser: true,
+  },
+  // ---- #142 round 2: an unlit globe is a frosted shell, not a matte ball. One row per term of GLOBE_FINISH, and the
+  // two ways the shader half of a term can go wrong while its constant still reads right. tools/globe-glass.mjs is
+  // the gate (the module's lamp beside a white ball under the dusk preset's light); nothing else on the list reads
+  // an unlit globe's colour, its underside or its shadow.
+  {
+    id: 'globe-shadow-off', file: 'src/streetfurniture.js',
+    find: 'export const GLOBE_FINISH = Object.freeze({ shadow: true, color: GLOBE_SHELL, transmit: globeShellGain(GLOBE_SHELL) });',
+    to: 'export const GLOBE_FINISH = Object.freeze({ shadow: false, color: GLOBE_SHELL, transmit: globeShellGain(GLOBE_SHELL) });',
+    why: 'the heads cast and do not receive again: a globe in a building\'s shade takes the whole low sun, 16-19% of an unlit globe at dusk',
+  },
+  {
+    id: 'globe-shadow-centre', file: 'src/streetfurniture.js',
+    find: "          .replace(GLOBE_SHADOW_SEAM, GLOBE_SHADOW_AT_HIT))",
+    to: "          )",
+    why: 'the shadow looked up where three looks it up, at the vertex: every card vertex is the globe\'s centre, behind the disc the globe casts, so it shades itself in full sun',
+  },
+  {
+    id: 'globe-warm', file: 'src/streetfurniture.js',
+    find: 'export const GLOBE_SHELL = 0xd2d2d2;',
+    to: 'export const GLOBE_SHELL = 0xd8d2c4;',
+    why: 'the warm shell back: 0.0715 more orange than white under any light, and the gain still derives cleanly off it',
+  },
+  {
+    id: 'globe-transmit-off', file: 'src/streetfurniture.js',
+    find: 'export const GLOBE_FINISH = Object.freeze({ shadow: true, color: GLOBE_SHELL, transmit: globeShellGain(GLOBE_SHELL) });',
+    to: 'export const GLOBE_FINISH = Object.freeze({ shadow: true, color: GLOBE_SHELL, transmit: 0 });',
+    why: 'no light through the shell: the matte ball the reviewer saw, dark underneath, with the shadow and the colour still right',
+  },
+  {
+    id: 'globe-transmit-mean', file: 'src/streetfurniture.js',
+    find: '\t\t\tglobeMean += getIBLIrradiance( globeAxes[ a ] ) / 6.0;',
+    to: '\t\t\tglobeMean += getIBLIrradiance( globeAxes[ a ] );',
+    why: 'the sky summed over six axes rather than averaged: x6 the environment\'s share of the glow, a shell handing back more light than it receives',
   },
   // ---- #145: the stencil's cut zones drawn with alpha to coverage, on their own material.
   {
