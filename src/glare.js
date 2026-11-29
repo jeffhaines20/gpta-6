@@ -58,7 +58,7 @@
 // so the AMOUNT and the SHAPE both make the plateau, and only the shape makes a tail. A clipped globe keeps its
 // own size only with both, and both come out of one cited function, so neither is a constant tuned to make a
 // number reach another. The authored strength is then a switch at the hours that draw this kernel: 0 is still
-// no bloom (six tools zero it to read a frame without one) and any other value gets the function's amount
+// no bloom (ten tools zero it to read a frame without one, six of them gates) and any other value gets the function's amount
 // (src/post.js params.bloomGlare). An eye scatters more than a good lens, so the eye's amount is if anything
 // generous for a camera; nothing measured here says how much.
 //
