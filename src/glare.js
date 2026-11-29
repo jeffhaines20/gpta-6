@@ -35,19 +35,32 @@
 // unit point over 0-100 deg, where 0.046 would put 37 units in the first term alone); and the code's age
 // coefficient 0.008 against a transcription's 0.08 moves nothing at age 25 ((25/70)^4 = 0.016).
 //
-// THE DOMAIN IS THE CIE'S OWN, 0.1 TO 30 DEGREES - the range of its small-angle and age-adjusted
-// Stiles-Holladay disability glare equations (CIE 146:2002; the same report says the general equation's
-// pigment term matters only past 30). Below 0.1 deg the function is the eye's own optical core (its
+// THE DOMAIN IS THE CIE'S OWN, 0.1 TO 30 DEGREES - the range of its Small Angle Disability Glare equation,
+// which extends the age-adjusted Stiles-Holladay form's 1-30 down to 0.1 (CIE 146:2002, "CIE equations for
+// disability glare", as the CIE's own summary of it describes them; its general equation runs to 100 deg, and
+// its pigment term matters past 30). Below 0.1 deg the function is the eye's own optical core (its
 // first term is 0.0046 deg wide, a twelfth of a hero frame's pixel): a renderer's pixel is already its
 // core, and the viewer's eye adds its own to the display. Beyond 30 deg it is the eye's diffuse
 // straylight through the iris and sclera, which a lens does not have.
 //
-// HOW MUCH OF IT, AND WHY THE AMOUNT IS NOT TAKEN FROM HERE. Integrated over that domain the function
-// carries 0.33 of a point's light at a hero frame's 0.057-0.066 deg a pixel; the composite adds
-// `bloomStrength` of the bright pass, 0.85 at night. Changing the amount is a second term - it moves
-// every lit window, sign and car lamp in the frame by itself - so the kernel below is the function's
-// SHAPE at unit energy and `bloomStrength` keeps its meaning, the share of the bright pass the glare
-// carries. One term, isolated; BACKLOG #123 records what the function's own amount would cost.
+// HOW MUCH OF IT: THE FUNCTION'S OWN AMOUNT, AND THE MEASUREMENT THAT CHOSE IT. Over its domain the function
+// carries 0.31 of a point's light; the fitted pyramid, which cannot help putting a little of its finest level
+// inside 0.1 deg, carries 0.32-0.40 (fitGlareWeights' `absoluteEnergy`, by the camera's pixel size). The old
+// blur added the hour's authored `bloomStrength`, 0.85 at night, 2.15 times the function's. The two terms were
+// isolated on tools/glare-shape.html, a 17 px globe at the night globe's luminance, display-linear:
+//
+//                                    90%    50%    10%     1%     at 2R   3R      5R
+//     the old blur at 0.85           1.53R  1.88R  2.12R  2.29R   0.204   0       0        what ships
+//     the old blur at 0.396          1.29R  1.76R  2.00R  2.18R   0.070   0       0        amount alone
+//     the function's shape at 0.85   1.24R  1.71R  2.65R  4.65R   0.295   0.056   0.0074   shape alone
+//     the function at 0.396          1.12R  1.47R  2.06R  3.41R   0.111   0.017   0.0025   both
+//
+// so the AMOUNT and the SHAPE both make the plateau, and only the shape makes a tail. A clipped globe keeps its
+// own size only with both, and both come out of one cited function, so neither is a constant tuned to make a
+// number reach another. The authored strength is then a switch at the hours that draw this kernel: 0 is still
+// no bloom (six tools zero it to read a frame without one) and any other value gets the function's amount
+// (src/post.js params.bloomGlare). An eye scatters more than a good lens, so the eye's amount is if anything
+// generous for a camera; nothing measured here says how much.
 //
 // HOW IT IS DRAWN: a pyramid of blurs whose second moments are exact arithmetic on the passes (below),
 // added with non-negative weights fitted to the function over its domain on a relative-error metric, at

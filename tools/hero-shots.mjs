@@ -21,6 +21,17 @@ const shotErrors = [];
 // UNIFORM states in one session instead of under two builds in two sessions.
 // See tools/ground-albedo.mjs for what an arm is and why it exists.
 const ARMS = (process.env.HERO_ARMS ?? '').split(',').map((a) => a.trim()).filter(Boolean);
+// HERO_ARM_TAGS=glare0=g123,glare1=g123b names each arm's frames by a tag of its own, `<tag>-<shot>-<tod>.png`,
+// so a before/after shot off ONE page load lands as two tag sets that tools/blind-compare.mjs pairs directly
+// (it matches `<tagA>-*` with `<tagB>-*`, and `g123-glare0-*` would sit inside the tag `g123` with its own
+// partner). Every mapped arm must be one of HERO_ARMS and the tags distinct, or the run refuses to start; the
+// audit records arm, tag and file for every capture.
+const ARM_TAGS = Object.fromEntries((process.env.HERO_ARM_TAGS ?? '').split(',').map((s) => s.trim()).filter(Boolean)
+  .map((s) => { const [a, t] = s.split('='); return [a.trim(), (t ?? '').trim()]; }));
+for (const [a, t] of Object.entries(ARM_TAGS)) {
+  if (!ARMS.includes(a) || !t) throw new Error(`HERO_ARM_TAGS maps "${a}" to "${t}": the arm must be one of HERO_ARMS and the tag non-empty`);
+}
+if (new Set(Object.values(ARM_TAGS)).size !== Object.keys(ARM_TAGS).length) throw new Error('HERO_ARM_TAGS gives two arms one tag');
 
 // HERO_PORT exists because ensureServer() REUSES a server already listening on
 // its port, and a worktree capture that does not override it silently
@@ -208,7 +219,8 @@ for (const s of chosen) {
         const f0 = await page.evaluate(() => __district.frames);
         await page.waitForFunction((f) => __district.frames > f + 4, f0, { timeout: 120000, polling: 100 });
       }
-      const file = `${OUT}/${TAG}${arm ? `-${arm}` : ''}-${s.name}-${tod}.png`;
+      const file = arm && ARM_TAGS[arm] ? `${OUT}/${ARM_TAGS[arm]}-${s.name}-${tod}.png`
+        : `${OUT}/${TAG}${arm ? `-${arm}` : ''}-${s.name}-${tod}.png`;
       // BOUNDED **AND** NON-FATAL. The 180 s bound has been here for a while;
       // the catch had not, and the catch is the half that matters in a loop.
       //
@@ -361,7 +373,7 @@ for (const s of chosen) {
           })(),
         };
       });
-      results.push({ shot: s.name, tod, arm, shotIndex, uniforms: applied, file, audit });
+      results.push({ shot: s.name, tod, arm, armTag: arm ? (ARM_TAGS[arm] ?? null) : null, shotIndex, uniforms: applied, file, audit });
       const pop = audit.population;
       console.log(`${s.name}/${tod}${arm ? `/${arm}` : ''}: draw ${audit.drawCalls}, tris ${audit.triangles}, ` +
         `lights ${audit.lightCount}, lit lamps ${audit.litPointLights}, ` +
