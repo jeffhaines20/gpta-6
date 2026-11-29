@@ -137,7 +137,7 @@ const gauss2 = (v, r) => Math.exp(-r * r / (2 * v)) / (2 * Math.PI * v);
  */
 export function glareTarget(r, pxDeg, observer = GLARE_OBSERVER) {
   const th = r * pxDeg;
-  if (!(th >= GLARE_DOMAIN_DEG[0] && th <= GLARE_DOMAIN_DEG[1])) return 0;
+  if (!inGlareDomain(th)) return 0;
   const omega = (pxDeg * Math.PI / 180) ** 2;
   return cieGlareSpread(th, observer.age, observer.pigment) * omega;
 }
@@ -208,12 +208,37 @@ export function nnls(A, b, maxIter = 200) {
   return x;
 }
 
-/** The radius grid the fit is taken on: the domain in pixels, 20 samples an e-fold. */
-function fitRadii(pxDeg) {
+/** Is an angle in degrees inside the CIE domain? The one test: the target's, and the selftest's census of the grid. */
+export function inGlareDomain(thetaDeg) {
+  return thetaDeg >= GLARE_DOMAIN_DEG[0] && thetaDeg <= GLARE_DOMAIN_DEG[1];
+}
+
+/** The radius grid the fit is taken on: the domain in pixels, 20 samples an e-fold. Its first sample is the
+ *  domain's edge, and `exp(log(r0))` times the pixel size is 0.1 deg only to within a rounding (fitTarget). */
+export function fitRadii(pxDeg) {
   const r0 = GLARE_DOMAIN_DEG[0] / pxDeg, r1 = GLARE_DOMAIN_DEG[1] / pxDeg;
   const out = [];
   for (let lr = Math.log(r0); lr <= Math.log(r1) + 1e-9; lr += 0.05) out.push(Math.exp(lr));
   return out;
+}
+
+/**
+ * THE TARGET AT A GRID RADIUS, its angle clamped into the domain. The grid's ends ARE the domain's ends, so a
+ * rounding there must not turn a sample of the edge into a sample of nothing. That was a defect, found by the
+ * district probe listening for page errors: at about one camera pixel size in ten (36,364 of 350,468 keys, fov 30
+ * to 100 at heights 600 to 2160; fov 48 at 720 px, fov 70 at 900 and fov 55 at 2160 among them) the FIRST of the
+ * grid's 115 samples - always the first, never another - rounded to under 0.1 deg by at most 2.8e-17 deg, one ulp;
+ * `glareTarget` read it as outside and returned 0, that row of the fit divided by it, NNLS met Infinity and
+ * returned no weight, and `fitGlareWeights` threw in the RENDER PATH - every frame, for a camera that stays on
+ * such a key, and at 3,911 of the 37,224 keys the selftest walks. Dropping the sample instead stops the throw and costs
+ * continuity: the gain then steps by up to 17% between two keys 0.02% apart, because the edge sample is where the
+ * function is steepest. Clamping keeps the sample and its value: where the angle is inside the domain this is
+ * `glareTarget` to the bit, and the fit at every key that fitted before is bit-identical.
+ */
+function fitTarget(r, pxDeg, observer) {
+  const th = Math.min(Math.max(r * pxDeg, GLARE_DOMAIN_DEG[0]), GLARE_DOMAIN_DEG[1]);
+  const omega = (pxDeg * Math.PI / 180) ** 2;
+  return cieGlareSpread(th, observer.age, observer.pigment) * omega;
 }
 
 /**
@@ -230,7 +255,7 @@ export function fitGlareWeights(pxDeg, opts = {}) {
   const observer = opts.observer ?? GLARE_OBSERVER;
   const basis = glareVariances(opts.levels ?? GLARE_LEVELS);
   const radii = fitRadii(pxDeg);
-  const T = radii.map((r) => glareTarget(r, pxDeg, observer));
+  const T = radii.map((r) => fitTarget(r, pxDeg, observer));
   const A = radii.map((r, q) => basis.map((bk) => gauss2(bk.v, r) / T[q]));
   const raw = nnls(A, radii.map(() => 1));
   const energy = raw.reduce((a, v) => a + v, 0);

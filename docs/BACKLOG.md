@@ -4709,9 +4709,10 @@ its target exactly once.
   what says the halo reason would come back with it.
 
 **Gates.** The offline list (CLAUDE.md's, without daynight-sweep and the budget drive): 82 entries, 0 non-zero, at
-ccffac2. The commits after it change comments and docs only and re-ran `check-syntax`, `glare-shape --selftest` and
-`mutation-sweep --selftest`. `boot-check` (port 8323) at 995248b: **PASS, 129 checks in 1,775 s** at load ~24.
-It boots at dusk, a glare hour, so the pyramid ran in the live game for the whole half hour without a page error.
+ccffac2 (471 s at load ~20), and again at 99c175a, which carries every change on the branch (329 s at load ~9).
+The commits between them change comments, captures and docs only. `boot-check` (port 8323) at 995248b: **PASS,
+129 checks in 1,775 s** at load ~24. It boots at dusk, a glare hour, so the pyramid ran in the live game for the
+whole half hour without a page error.
 `glare-shape`, `glare-shape --selftest` and `glare-profile --selftest` are on both lists: CLAUDE.md's gates
 paragraph and `mutation-sweep`'s offline list.
 

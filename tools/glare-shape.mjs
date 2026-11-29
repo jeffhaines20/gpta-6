@@ -21,8 +21,8 @@ import { chromium } from 'playwright';
 import { fileURLToPath } from 'node:url';
 import { launchOptions } from './browser.mjs';
 import { ensureServer, treePort } from './serve.mjs';
-import { cieGlareSpread, fitGlareWeights, glareKernelAt, glareTarget, glareVariances, nnls, pixelDegrees,
-  BINOMIAL9, BINOMIAL9_VAR, GLARE_LEVELS, GLARE_DOMAIN_DEG } from '../src/glare.js';
+import { cieGlareSpread, fitGlareWeights, fitRadii, glareKernelAt, glareTarget, glareVariances, inGlareDomain, nnls,
+  pixelDegrees, BINOMIAL9, BINOMIAL9_VAR, GLARE_LEVELS, GLARE_DOMAIN_DEG } from '../src/glare.js';
 
 const IS_MAIN = process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1];
 const argv = IS_MAIN ? process.argv.slice(2) : [];
@@ -315,6 +315,31 @@ function selftest() {
     inner.map((v) => v.toFixed(3)).join(' '));
   say(lenses.every((F) => Math.abs(F.weights.reduce((a, b) => a + b, 0) - 1) < 1e-12 && F.weights.every((v) => v >= 0)),
     'and its weights are non-negative and sum to one at every lens');
+
+  // --- the fit at EVERY pixel size a camera produces, because it runs in the render path. The district probe's
+  // page threw "the fit found no weight" five times: the grid's edge sample can land a rounding outside 0.1-30 deg,
+  // where `glareTarget` is 0, that row of the fit divided by it, and NNLS got Infinity. The keys are the cache's
+  // (pixelDegrees to five significant figures), every 0.01 deg of fov from 30 to 100, at heights 600 to 2160.
+  const keys = new Set();
+  for (const H of [600, 720, 768, 900, 1080, 1440, 2160]) for (let f = 30; f <= 100; f += 0.01) keys.add(Number(pixelDegrees(f, H)).toPrecision(5));
+  const edgeKeys = [...keys].map(Number).filter((pd) => fitRadii(pd).some((r) => !inGlareDomain(r * pd)));
+  say(edgeKeys.length > 0, 'KNOWN-BAD, LIVE: the grid puts its edge sample a rounding outside 0.1-30 deg at some camera keys',
+    `${edgeKeys.length} of ${keys.size} keys`);
+  // Through the REAL fit, every one of those keys, and the gain continuous with the key just above it. Dropping
+  // the edge sample instead of clamping its angle also stops the throw, and steps the gain by up to 17% here. The
+  // fit's own step between two keys 0.02% apart, measured away from the edge, is at most 0.12% (p99 0.026%, over
+  // 11,105 keys), and the clamped edge keys read the same; 0.5% sits between that and the dropped sample's 1-17%.
+  let threw = 0, worstJump = 0, firstThrow = '';
+  for (const pd of edgeKeys) {
+    try {
+      const a = fitGlareWeights(pd), b = fitGlareWeights(Number((pd * 1.0002).toPrecision(5)));
+      worstJump = Math.max(worstJump, Math.abs(a.absoluteEnergy / b.absoluteEnergy - 1));
+    } catch (e) { threw++; if (!firstThrow) firstThrow = `${pd}: ${e.message}`; }
+  }
+  say(edgeKeys.length > 0 && threw === 0, 'THE FIX: the fit succeeds at every one of those keys, so the render path cannot throw on a lens',
+    threw ? `${threw} of ${edgeKeys.length} threw, first ${firstThrow}` : `${edgeKeys.length} of ${edgeKeys.length} fitted`);
+  say(edgeKeys.length > 0 && threw === 0 && worstJump < 0.005, 'and the gain there is within 0.5% of the key 0.02% above it, so no lens steps',
+    `worst ${(100 * worstJump).toFixed(4)}%`);
   console.log(`\nGLARE-SHAPE SELFTEST: ${fail ? 'FAIL' : 'PASS'} — ${pass + fail} checks${fail ? `, ${fail} failed` : ''}`);
   process.exit(fail ? 1 : 0);
 }

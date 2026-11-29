@@ -3368,6 +3368,12 @@ const MUTATIONS = [
     to: '  const BRIGHT = 0.25, UP = 0;',
     why: 'the composite\'s upsample left out of every basis\' variance: the fit describes a kernel the GPU does not draw',
   },
+  {
+    id: 'glare-fit-edge', file: 'src/glare.js',
+    find: '  const T = radii.map((r) => fitTarget(r, pxDeg, observer));',
+    to: '  const T = radii.map((r) => glareTarget(r, pxDeg, observer));',
+    why: 'the fit reads the grid\'s edge sample through the domain test again: at one camera key in ten the first sample rounds an ulp under 0.1 deg, its target is 0, NNLS meets Infinity and the render path throws "the fit found no weight" - what the district probe\'s page did five times. Behaviour-preserving at every lens a gate page uses, so only the selftest\'s census of camera keys can see it',
+  },
   // ---- src/carbody.js: the number plate (PLATE). Each renders a plausible car; most render a plate.
   {
     id: 'plate-face-off', file: 'src/carbody.js',
