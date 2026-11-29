@@ -391,7 +391,14 @@ function selftest() {
   // The module patched the live table at import; the originals are what is left once its two blocks are cut.
   const cut = (s, add) => s.replace(add, '');
   const p1 = { colorspace_pars_fragment: cut(origPars, MS_PARS_GLSL), colorspace_fragment: cut(origOut, MS_WRITE_GLSL) };
-  check(patchMsResolveChunks(p1) === true && patchMsResolveChunks(p1) === false, 'the patch applies once and then reports it is already there');
+  // Survive the wrong shape and NAME it: a seam moved to another chunk leaves the copy half patched, and the
+  // second call throws - which, uncaught, killed this selftest before any FAIL line (ms-chunk-seam's first run).
+  let once = null, twice = null, patchErr = '';
+  try { once = patchMsResolveChunks(p1); twice = patchMsResolveChunks(p1); } catch (e) { patchErr = e.message; }
+  check(once === true && twice === false && p1.colorspace_fragment.endsWith(MS_WRITE_GLSL) && p1.colorspace_pars_fragment.endsWith(MS_PARS_GLSL),
+    `the patch puts the declaration on colorspace_pars_fragment and the write at the end of colorspace_fragment, once, and then reports it is already there${patchErr ? ` - it THREW: ${patchErr}` : ''}`);
+  check(THREE_NS.ShaderChunk.colorspace_fragment.endsWith(MS_WRITE_GLSL) && THREE_NS.ShaderChunk.colorspace_pars_fragment.endsWith(MS_PARS_GLSL),
+    'and the module did exactly that to the LIVE table at import: the write sits on the chunk every colour shader includes, a ShaderMaterial sky\'s too');
   const strip = (s) => s.replace(/#ifdef HDR_MS_LUMA[\s\S]*?#endif\s*$/m, '');
   const inert = (s) => s.split('\n').filter((l) => !/^\s*$/.test(l) && !l.includes('/* #150'));
   check(JSON.stringify(inert(strip(p1.colorspace_fragment))) === JSON.stringify(inert(cut(origOut, MS_WRITE_GLSL))),

@@ -4232,6 +4232,7 @@ const MUTATIONS = [
     find: "    if (m.isRawShaderMaterial) return 'a RawShaderMaterial gets no prefix and cannot declare the second output';",
     to: '',
     why: 'a RawShaderMaterial vouched for: the resolve applies with two attachments and the GLSL ES 1.00 draw is refused by WebGL 2, so the material is simply missing from the frame',
+    inert: "MEASURED INERT at a54ec1f, swept alone: caught by nothing but glare-shape's page.goto timing out at load 25 (the same goto times out on the unmutated tree at that load). A RawShaderMaterial IS a ShaderMaterial, and the page's raw quad reaches neither colorspace_fragment nor msLumaWrite, so the next rule refuses it with its own reason and every consequence the page asserts - resolve off, one attachment, the linear frame byte for byte - holds. The rule decides only a raw shader that reaches the write itself, which nothing draws and which could not compile with the define on; it stays as the statement of why, and this row stays to say if that ever changes.",
   },
   {
     id: 'ms-host-switch', file: 'district/main.js', browser: true,
