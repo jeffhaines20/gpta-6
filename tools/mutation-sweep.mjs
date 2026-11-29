@@ -303,6 +303,14 @@ const OFFLINE = [
   'canopy-lamp',
   'canopy-lamp --selftest',
   'leaf-optics --selftest',
+  // #150's page, five to ten seconds: every panel's edges drawn twice, the frame through the real PostStack and a
+  // coverage mask beside it, so a pixel's displayed value is read against its own coverage. The only gate on this
+  // list that compiles the second output or the composite's correction, so every resolve row below is invisible to
+  // the rest of it. Its selftest is the derivation (the knee, the snap, the chunk patch's inertness) and the verdict
+  // against doctored summaries; aa-district's is the classifier behind the district probe's per-class table.
+  'aa-resolve',
+  'aa-resolve --selftest',
+  'aa-district --selftest',
 ];
 
 /**
@@ -4138,6 +4146,81 @@ const MUTATIONS = [
     find: "  setLeafTransmit: (k) => { furniture.setLeafTransmit(k === 'on' ? LEAF_TRANSMIT : k); return furniture.leafTransmit(); },",
     to: '  setLeafTransmit: (k) => furniture.leafTransmit(),',
     why: "the host's switch reaches nothing and reports the material's state as if it had: every hero-shots arm leaf1 is leaf0, and proveArmsDiffer refuses the pair; boot-check's arm sets it and reads the material back",
+  },
+
+  // ---- #150: the display resolve (src/msresolve.js, src/post.js). Every row is caught by aa-resolve unless it says
+  // otherwise; each was run alone on a committed tree in the round that wrote it.
+  {
+    id: 'ms-brighten', file: 'src/post.js',
+    find: '      scene *= max(0.0, 1.0 - (1.0 - msR) * msM.y / max(msL, 1e-12));',
+    to: '      scene *= 1.0 + (1.0 - msR) * msM.y / max(msL, 1e-12);',
+    why: "the correction applied with its sign turned round: every edge pixel the linear resolve already put too near the bright side goes further, which no single-arm check of 'the edge moved' can tell from the fix",
+  },
+  {
+    id: 'ms-snap-off', file: 'src/msresolve.js',
+    find: '  return ( r >= 0.0 && r < ${f9(1 - MS_SNAP.snap)} ) ? r : 1.0;',
+    to: '  return ( r >= 0.0 && r < 1.0 ) ? r : 1.0;',
+    why: "no snap: a pixel whose samples agree comes back from half-float H a few thousandths off its own luma, so half of all uniform pixels read as edges and are scaled by their rounding",
+  },
+  {
+    id: 'ms-blend-identity', file: 'src/msresolve.js',
+    find: '#if defined( OPAQUE ) || defined( ALPHA_TO_COVERAGE )',
+    to: '#if 1',
+    why: "a blended draw writes its own H and luma instead of its blend's identity: an additive glow adds into the second output, and the uniform surface under it reads as an edge",
+  },
+  {
+    id: 'ms-multiply-zero', file: 'src/msresolve.js',
+    find: '\tpc_msLuma = vec4( 1.0 );',
+    to: '\tpc_msLuma = vec4( 0.0 );',
+    why: "a multiply writes 0 where its identity is 1: the second output under every contact shadow is zeroed, the guard reads no surface there, and an edge under a shadow is never corrected - correct-looking everywhere else",
+  },
+  {
+    id: 'ms-linear-filter', file: 'src/post.js',
+    find: '      rt.textures[1].magFilter = THREE.NearestFilter;',
+    to: '',
+    why: "the ratio attachment read through a linear filter: 1e-5 of a lamp's texel beside a uniform backdrop texel moves its mean luma 5%, and the row of backdrop above the lamp disc is darkened a level (32 pixels on the page)",
+  },
+  {
+    id: 'ms-refusal-target', file: 'src/post.js',
+    find: '    const count = samples > 0 && this._msApplied ? 2 : 1;',
+    to: "    const count = samples > 0 && this.msResolve === 'display' ? 2 : 1;",
+    why: "a refused census keeps the second attachment: the correction stands down, and a GLSL ES 1.00 RawShaderMaterial is then not drawn at all - the raw quad on the page vanishes from the frame",
+  },
+  {
+    id: 'ms-sync-leak', file: 'src/msresolve.js',
+    find: '          delete m.defines.HDR_MS_LUMA; delete m.defines.HDR_MS_MULTIPLY;',
+    to: '          // left on',
+    why: "switching off leaves the define on every material: the frame is still the linear one (the target has one attachment) and the programs are not the build before, which is the brief's bit for bit",
+  },
+  {
+    id: 'ms-exposure-stale', file: 'src/post.js',
+    find: '    if (msOn) r.toneMappingExposure = this.params.exposure;',
+    to: '',
+    why: "H written at three's default exposure of 1 while the composite decodes at the frame's: at the page's 1/400 stop every uniform pixel is 400x off its own decode and reads as an edge (at a stop of 1 the row would be inert, which is why the page runs at dusk's order)",
+  },
+  {
+    id: 'ms-composite-off', file: 'src/post.js',
+    find: "      if (msOn) d.MS_RESOLVE = ''; else delete d.MS_RESOLVE;",
+    to: '      delete d.MS_RESOLVE;',
+    why: 'the second output is written, resolved and never read: the materials and the target report the resolve on while the frame is the linear one',
+  },
+  {
+    id: 'ms-chunk-seam', file: 'src/msresolve.js',
+    find: '  chunks.colorspace_fragment = out + MS_WRITE_GLSL;',
+    to: "  chunks.dithering_fragment = chunks.dithering_fragment + MS_WRITE_GLSL;",
+    why: "the write hung on dithering_fragment, which every BUILT-IN colour shader ends with and no ShaderMaterial includes: the sky (and on the page the four sky panels) never writes, and the census, which reads the material's source, still vouches for it",
+  },
+  {
+    id: 'ms-census-raw', file: 'src/msresolve.js',
+    find: "    if (m.isRawShaderMaterial) return 'a RawShaderMaterial gets no prefix and cannot declare the second output';",
+    to: '',
+    why: 'a RawShaderMaterial vouched for: the resolve applies with two attachments and the GLSL ES 1.00 draw is refused by WebGL 2, so the material is simply missing from the frame',
+  },
+  {
+    id: 'ms-host-switch', file: 'district/main.js', browser: true,
+    find: '  setMsResolve: (mode) => post.setMsResolve(mode),',
+    to: '  setMsResolve: (mode) => post.aaState(),',
+    why: "the host's switch reaches nothing and reports the stack's state as if it had: every hero-shots arm res1 is res0, and proveArmsDiffer refuses the pair; boot-check's arm switches it and reads the census back",
   },
 ];
 

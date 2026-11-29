@@ -353,6 +353,55 @@ if (state.global && state.frames > 2) {
 }
 
 /**
+ * AND THE PAGE SHIPS #150's DISPLAY RESOLVE OFF, AND ITS SWITCH REACHES EVERY MATERIAL THE DISTRICT DRAWS.
+ * tools/aa-resolve.mjs proves the resolve on a page of its own, through the real PostStack and a material of every
+ * route it knows; what it cannot see is the DISTRICT's own materials, which only this page builds. The resolve is
+ * all or nothing - a material the census cannot vouch for turns it off for the frame - so the wire worth checking
+ * is that the census over the live scene refuses nothing and that every material it found carries the define. As
+ * booted: the linear resolve, one attachment, no define anywhere, none in the composite. 'display': two
+ * attachments, applied, refused nothing, and after a few frames every material in the scene compiled with the
+ * second output. 'linear' takes all of it off again, which is also how the arm leaves the page.
+ */
+{
+  const read = () => page.evaluate(() => {
+    const D = window.__district, post = D.post;
+    let mats = 0, defined = 0;
+    const seen = new Set();
+    D.scene.traverse((o) => { for (const m of [].concat(o.material ?? [])) { if (!m || seen.has(m)) continue; seen.add(m); mats++; if (m.defines && 'HDR_MS_LUMA' in m.defines) defined++; } });
+    const st = D.msResolve();
+    return { resolve: st.resolve, attachments: st.attachments, applied: st.msApplied, census: st.census, mats, defined,
+      composite: 'MS_RESOLVE' in (post.compositeMat.defines ?? {}) };
+  });
+  const frames = async (n) => page.evaluate(async (n) => {
+    const frame = () => new Promise((r) => requestAnimationFrame(() => r()));
+    for (let i = 0; i < n; i++) await frame();
+  }, n);
+  const boot = await read();
+  let on = null, off = null;
+  if (await page.evaluate(() => !!window.__district.setMsResolve)) {
+    await page.evaluate(() => window.__district.setMsResolve('display'));
+    await frames(3);
+    on = await read();
+    await page.evaluate(() => window.__district.setMsResolve('linear'));
+    await frames(2);
+    off = await read();
+  }
+  const brief = (r) => (r ? `${r.resolve}, ${r.attachments} attachment(s), applied ${r.applied}, ${r.defined} of ${r.mats} materials defined, composite ${r.composite}` : 'no switch');
+  console.log(`  #150 resolve: boot ${brief(boot)}; on ${brief(on)}; off ${brief(off)}`);
+  check('the page ships #150\'s display resolve OFF: the linear resolve, one attachment, no define on any material or the composite',
+    boot.resolve === 'linear' && boot.attachments === 1 && boot.applied === false && boot.defined === 0 && boot.composite === false,
+    brief(boot));
+  check('and setMsResolve("display") applies over the live district: its census refuses none of the materials the page draws',
+    on && on.applied === true && on.attachments === 2 && on.census.refused.length === 0 && on.census.materials === on.mats && on.mats >= 20,
+    on ? `census ${on.census.materials} materials (${on.census.builtIn} built-in, ${on.census.shader} shader, ${on.census.coverage} coverage, `
+      + `blended ${JSON.stringify(on.census.blended)}), refused ${on.census.refused.length}${on.census.refused.length ? `: ${on.census.refused.slice(0, 3).join(' | ')}` : ''}` : 'no switch');
+  check('every one of them carries the define and the composite applies it; "linear" takes all of it back off',
+    on && off && on.defined === on.mats && on.composite === true
+      && off.resolve === 'linear' && off.attachments === 1 && off.applied === false && off.defined === 0 && off.composite === false,
+    `on: ${brief(on)}; off: ${brief(off)}`);
+}
+
+/**
  * AND EACH LAMP'S LIGHT AND ITS GLOBE ARE ONE DEFINITION (#136). The globe's luminance is derived
  * from the light the LightPool places — src/streetfurniture.js LAMP_CANDELA — and the light is placed
  * by district/main.js, which is imported by no offline gate. So the wire is asserted here, off the

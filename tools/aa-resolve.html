@@ -25,7 +25,10 @@
       leaf                          an alpha-to-coverage disc (#145's foliage route) on 0.39
 
   Bloom, AO and fog are off and nothing is lit, so what reaches the display is the resolve and the display
-  chain and nothing else. The page publishes per-pixel summaries; tools/aa-resolve.mjs judges them.
+  chain and nothing else. The stop is DUSK's order of magnitude (1/400), not 1: every level above is an EXPOSED
+  value and the radiance drawn is that over the stop, so a build that hands H a stale exposure - three's
+  toneMappingExposure defaults to 1 - reads every uniform pixel as an edge here instead of agreeing by luck.
+  The page publishes per-pixel summaries; tools/aa-resolve.mjs judges them.
 -->
 <style>html,body{margin:0;background:#000}canvas{display:block}</style>
 <script type="module">
@@ -34,6 +37,7 @@ import { PostStack } from '../src/post.js';
 import { halfToFloat } from './bloom-math.mjs';
 
 const W = 800, H = 450;
+const STOP = 1 / 400;                                  // the composite's exposure; panel levels are exposed
 try {
   const renderer = new THREE.WebGLRenderer({ antialias: false, preserveDrawingBuffer: true });
   renderer.setPixelRatio(1);
@@ -51,13 +55,13 @@ try {
   const at = (x, y) => [x - W / 2, H / 2 - y];
 
   const skyMat = (L) => new THREE.ShaderMaterial({
-    uniforms: { uL: { value: L } },
+    uniforms: { uL: { value: L / STOP } },
     vertexShader: 'void main() { gl_Position = projectionMatrix * modelViewMatrix * vec4( position, 1.0 ); }',
     // The dome's shape: a ShaderMaterial that writes its colour and then includes colorspace_fragment.
     fragmentShader: 'uniform float uL;\nvoid main() {\n  gl_FragColor = vec4( vec3( uL ), 1.0 );\n  #include <colorspace_fragment>\n}',
   });
   const emit = (L) => new THREE.MeshStandardMaterial({ color: 0x000000, roughness: 1, metalness: 0,
-    emissive: new THREE.Color().setRGB(1, 1, 1, THREE.LinearSRGBColorSpace), emissiveIntensity: L });
+    emissive: new THREE.Color().setRGB(1, 1, 1, THREE.LinearSRGBColorSpace), emissiveIntensity: L / STOP });
   const WHITE = new THREE.MeshBasicMaterial({ color: 0xffffff });
   const BLACK = new THREE.MeshBasicMaterial({ color: 0x000000 });
   // Each mesh's ID colour: seeded, every channel in [0.15, 0.95] and at least 0.08 from every earlier mesh's in
@@ -127,9 +131,9 @@ try {
     add(new THREE.PlaneGeometry(14, PH * 0.9), emit(0.39 / 26), 'subject', p.cx, p.cy, -4, 7 * Math.PI / 180);
     // Three overlays straddling the bar, stacked down the panel. The multiply is three's own: premultiplied.
     const mk = (mat, yOff) => add(new THREE.PlaneGeometry(PW - 20, 50), mat, 'overlay', p.cx, p.y + yOff, -3);
-    mk(new THREE.MeshBasicMaterial({ color: new THREE.Color().setRGB(0.1, 0.1, 0.1, THREE.LinearSRGBColorSpace),
+    mk(new THREE.MeshBasicMaterial({ color: new THREE.Color().setRGB(0.1 / STOP, 0.1 / STOP, 0.1 / STOP, THREE.LinearSRGBColorSpace),
       blending: THREE.AdditiveBlending, transparent: true, depthWrite: false }), 35);
-    mk(new THREE.MeshBasicMaterial({ color: new THREE.Color().setRGB(0.6, 0.6, 0.6, THREE.LinearSRGBColorSpace),
+    mk(new THREE.MeshBasicMaterial({ color: new THREE.Color().setRGB(0.6 / STOP, 0.6 / STOP, 0.6 / STOP, THREE.LinearSRGBColorSpace),
       transparent: true, opacity: 0.3, depthWrite: false }), 100);
     mk(new THREE.MeshBasicMaterial({ color: new THREE.Color().setRGB(0.5, 0.5, 0.5, THREE.LinearSRGBColorSpace),
       blending: THREE.MultiplyBlending, premultipliedAlpha: true, transparent: true, depthWrite: false }), 165);
@@ -156,7 +160,7 @@ try {
   const post = new PostStack(renderer, scene, camera);
   post.setSize(W, H);
   const q = post.params;
-  q.exposure = 1;
+  q.exposure = STOP;
   q.bloomStrength = 0;
   q.bloomGlare = 0;
   q.aoEnabled = false;
