@@ -4225,6 +4225,24 @@ const MUTATIONS = [
     to: '      true, `${fr.control?.n} pixels differ, max ${fr.control?.maxD}`);',
     why: 'the control arm read and never compared: a frame that moved between the build and its control (a streamed chunk, a car, a cloud) puts a difference into every arm that the term did not make, and the ordering checks would read it as the term',
   },
+  {
+    id: 'silhouette-globes-all', file: 'tools/leaf-silhouette.mjs',
+    find: '        if (xx >= 0 && yy >= 0 && xx < W && yy < H && cls[yy * W + xx] === GLOBE) return true;',
+    to: '        if (xx >= 0 && yy >= 0 && xx < W && yy < H) return true;',
+    why: "every globe whose centre projects into the frame counted as one a viewer can see, which is what the first district run did: the corridor at night has 694 such centres, most behind buildings and crowns, 450 px round them is the whole frame, and a globe behind a crown - the light that lifts it - excludes exactly the canopy whose cost the reviewer measured",
+  },
+  {
+    id: 'silhouette-globes-every', file: 'tools/leaf-silhouette.mjs',
+    find: '    return g.samples.some(([x, y]) => {',
+    to: '    return g.samples.every(([x, y]) => {',
+    why: 'a globe in sight only if all five of its points survive: a lamp half behind a leaf, or with a bracket across its lower edge, reads hidden, and the canopy beside a lamp the viewer can plainly see is counted as far from every lamp',
+  },
+  {
+    id: 'silhouette-lamps-noop-passes', file: 'tools/leaf-silhouette.mjs',
+    find: '      fin(fr.lamps) && fin(fr.lampsAll) && fr.lamps >= 1 && fr.lamps < fr.lampsAll,',
+    to: '      fin(fr.lamps) && fin(fr.lampsAll) && fr.lamps >= 1,',
+    why: "the verdict stops asking whether the occlusion test did anything: a page whose points all survive (a depth pass that held nothing, the heads drawn as occluders of their own points' absence) reports every centre in frame as in sight and passes",
+  },
 ];
 
 // --------------------------------------------------------------------------- mechanics
