@@ -222,6 +222,9 @@ try {
     q.bloomThreshold = pr.bloomThreshold;
     q.bloomThresholdLit = pr.bloomThresholdLit ?? 0;
     q.bloomStrength = pr.bloomStrength;
+    // #123: the hour's bloom as the game draws it, the glare pyramid where the preset names it. Without this
+    // line the page kept measuring the old blur at night after the game stopped drawing it.
+    q.bloomGlare = pr.bloomGlare ?? 0;
     const rep = fur.setGlobeLevel(level);
     const Lemit = lumE * fur.headMat.emissiveIntensity;
     light.intensity = LAMP_CANDELA;
@@ -270,7 +273,9 @@ try {
     const plane = new Float32Array(W * H);
     for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
       const k = (Math.min(bh - 1, y >> 1) * bw + Math.min(bw - 1, x >> 1)) * 4;
-      plane[y * W + x] = luma(bloomRT.f[k], bloomRT.f[k + 1], bloomRT.f[k + 2]) * q.bloomStrength * q.exposure;
+      // #123: times the gain the composite actually applied, which is bloomStrength in the old path and the
+      // glare function's own amount in the pyramid (src/post.js params.bloomGlare).
+      plane[y * W + x] = luma(bloomRT.f[k], bloomRT.f[k + 1], bloomRT.f[k + 2]) * post.stats.bloomGain * q.exposure;
     }
     // The displayed globe: the brightest canvas pixel inside its projected disc, in display-linear.
     let gPeak = 0;
@@ -281,7 +286,8 @@ try {
     }
     const glare = footprintArea(plane, W, H, sx, sy, 90, [1, 0.1, 0.01], [isx, isy]);
     return { cam: cam.name, hour, level, report: rep, Lemit, exposure: q.exposure,
-      bloom: { threshold: q.bloomThreshold, thresholdLit: q.bloomThresholdLit, strength: q.bloomStrength },
+      bloom: { threshold: q.bloomThreshold, thresholdLit: q.bloomThresholdLit, strength: q.bloomStrength,
+        glare: q.bloomGlare, gain: post.stats.bloomGain },
       globeScreen: { sx, sy, depth, rpx }, surfaces,
       worstRatio: Math.max(...ORDERED.map((n) => (surfaces[n] && surfaces[n].px ? surfaces[n].ratioMax : 0))),
       glare: glare.map((v) => +v.toFixed(2)), glareOverGlobe: glare.map((v) => +(v / rpx).toFixed(3)),

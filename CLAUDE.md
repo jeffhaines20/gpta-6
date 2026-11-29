@@ -3219,6 +3219,8 @@ each) and `pane-tint --selftest` (7 s).
 `globe-glass` and `globe-glass --selftest` (#142 round 2: a purpose-built page, about 5 s; the selftest under a second).
 `canopy-lamp` and `canopy-lamp --selftest` (#144: a purpose-built page, 47 s at load 10 and 67 s at load 20; the
 selftest under a second), and `leaf-optics --selftest` (offline, under a second).
+`glare-shape` and `glare-shape --selftest` (#123: a purpose-built page, 9-21 s at load 19-20; the selftest about 3 s),
+`glare-profile --selftest` (#123's district probe, offline, milliseconds).
 **Fifty-six entries in 241 s** on 2026-10-19, run alone; fifty-nine in 607 s on 2026-10-22 at load 12. **Add a new gate to BOTH lists** — this one
 and `mutation-sweep`'s offline list: `car-shapes` sat on this one and not the sweep's, so nothing it
 asserted had ever been swept, and a row written for a new car-shapes check came back MISSED against

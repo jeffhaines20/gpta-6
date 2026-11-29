@@ -4500,6 +4500,301 @@ crosses a carriageway, and let the existing about-face catch a ped with nowhere 
 where the crowd goes once nobody crosses, and what `reaction-test`'s road-push bounds read, since their
 "46,957 road pushes in 60 s" is mostly these peds.
 
+### #123 OPEN, BUILT ON wip/bloom-123, NOT YET BLIND-REVIEWED — the night bloom was a Gaussian at 0.85 of the bright pass, which makes a plateau and a cliff out of any clipped source; at dusk and night it is now the CIE 135/1999 glare spread function, in shape and in amount
+
+**Built on `wip/bloom-123`, not merged.** The switch is `bloomGlare` in `src/post.js`, read off the hour's
+preset (`GLARE_HOURS` in `src/daynight.js`). At 0 the bloom is the old two-pass blur, and that arm is the build
+before it byte for byte (below). The function and its fit are `src/glare.js`; the gate is `tools/glare-shape.mjs`
+on a purpose-built page; the district probe is `tools/glare-profile.mjs`. The blind set is `docs/shots/blind/`
+from `node tools/blind-compare.mjs g123 g123b --force`: four pairs, corridor and fivepoints at dusk and night, A
+and B assigned per pair. Its key, `docs/shots/blind-key-g123-g123b.json`, is untracked and was not read. The
+`--force` is for fivepoints dusk, which carries 4.35% of facade samples over 4/255 against the tool's 8% bar. The
+arms there are proven different builds (`proveArmsDiffer` on `bloomGlare`; +11 passes in the audit; `arm-diff`
+upper mean 1.50, max 38, facade mean 1.19, max 75); the change at dusk is simply small. #136's and #140's sets were
+built the same way.
+
+**The defect reproduces with nothing of the district in it, to the pixel.** `tools/glare-shape.html` puts four
+sources through the real PostStack at the shipped night bars and the fivepoints lens (fov 48 at 1600 x 900, 0.0567
+deg a pixel): a globe at the module's own night luminance (LAMP_GLOBE_LEVEL of the luminance that radiates its
+light's flux: 131.56 nits, 24.463 exposed at 1/5.378), a small one, a one-pixel point and a lit window. Round a
+17 px globe the old arm reads 90% of the core at 26 px, 50% at 32, 10% at 36 and 1% at 39. #142 round 2's reviewer
+measured the fivepoints globe at (147,197), 17 px, at 26, 32, 36 and "under 1% from 40". Nothing of the district is
+on that page — no geometry, light, shadow, fog or AO — so the plateau and the cliff come from the post chain alone.
+
+**And in the district, centred on the projected globe.** `glare-profile` takes each globe's centre and radius off
+the lamp instances and the card's own sphere, keeps the ones whose core carries the emission tag (seen, not hidden),
+and reads radial profiles out to 6 R in three arms off one page load: the old blur, the glare, and no bloom at all
+(the floor). Levels are display-linear over the core; "over the floor" is the bloom's own share.
+
+    globe                         arm     90%     50%     10%     at 2R   3R      4R      5R    over the floor at 2R/3R/5R
+    fivepoints (147,197), 12.8 px old     2.03R   2.50R   2.89R   0.873   0.043   0.016   0.016     (no floor: that
+      16.3 m, #142 r2's globe     glare   1.49R   1.96R   3.05R   0.396   0.108   0.052   0.037      arm's frame timed out)
+    fivepoints (697,431), 3.1 px  old     1.29R   4.51R   6.44R   0.816   0.747   0.598   0.284
+      80.9 m, #118's twins        glare   1.29R   2.25R   3.22R   0.508   0.128   0.046   0.020
+    corridor (973,296), 9.6 px,   old     1.77R   2.50R   3.23R   0.820   0.120   0.068   0.055     0.801 / 0.067 / 0.014
+      21.7 m                      glare   1.15R   1.56R   3.02R   0.264   0.099   0.080   0.054     0.187 / 0.044 / 0.013
+
+In pixels the district reproduces the reviewer at (147,197): **26 / 32 / 37 px** in the old arm against their
+26 / 32 / 36. Their radius was 17 px off a golden-hour mask, and the probe takes the ray-cast sphere's own radius
+at the frame's centre scale, 12.8 px, so the ratios differ while the pixels agree: their 1.53 / 1.87 / 2.11 R are
+these 2.03 / 2.50 / 2.89 R. In the glare arm the same globe reads 19 / 25 / 39 px: the white
+disc shrinks, and the level at 3R rises 0.043 -> 0.108 and at 5R 0.016 -> 0.037, which is the tail. Over the four
+isolated globes of 3 px or more at fivepoints, the median 90 / 50 / 10% radius goes 2.13 / 3.19 / 3.95 R ->
+1.49 / 2.14 / 3.38 R. The (1017,239) globe sits 44 px from its twin, so the two tails overlap: in the glare arm its 10%
+is not reached inside 6 R, and 3-5 R reads 0.12-0.14, where the old blur read 0.09-0.10. #118's pole lamp at
+(795,406) is not a seen street-lamp globe in this build (no tagged core within 25 px), so it is not quoted.
+
+**Where the shape comes from, one term at a time.**
+
+- *The globe against the clip.* 24.46 exposed. The composite's rolloff and ACES put display-linear 0.9 at 2.1
+  exposed, 0.5 at 0.355, 0.1 at 0.085 and 0.01 at 0.020, so the display spends a hundredfold of exposed range on
+  the fall from 90% to 1%. The globe is twelve times its 90% point, so its core is white whatever the bloom does.
+  That is correct, and it means everything outside the core is the bloom's doing.
+- *The bright pass's threshold.* 0.118 against 24.46 takes 0.5% off the globe. Immaterial to the shape.
+- *The bloom's kernel.* A 9-tap binomial at one and then two half-resolution texels, with the 2x2 fetch and the
+  composite's upsample: a per-axis variance of 55.9 px^2, sigma 7.48 px. The page's point source reads it at
+  0.86-1.10 of that Gaussian inside two sigma. A Gaussian has no tail: past 32 px the old blur carries at most
+  0.0012 of the CIE function, and nothing past 40.
+- *The bloom's amount.* 0.85 of the bright pass at night, so the bloom ALONE is 20.8 exposed at the globe, ten
+  times the 90% point. That is the plateau: white for 1.28 sigma past the edge whatever the globe's size, which is
+  why an 11 px and a 17 px globe read the same reach.
+- *The tone curve's shoulder.* It does not make the shape, it maps it: the plateau is flat because everything over
+  2.1 exposed reads 0.9-1.0, and the cliff's foot is sharp because everything under 0.02 reads under 1%.
+
+The two terms the bloom owns, isolated off one page load (the 17 px globe, display-linear over black):
+
+                                        90%     50%     10%     1%      at 2R    3R      5R
+    the old blur at 0.85 (what ships)   1.53R   1.88R   2.12R   2.29R   0.204    0       0
+    the old blur at 0.396 (amount)      1.29R   1.76R   2.00R   2.18R   0.070    0       0
+    the CIE shape at 0.85 (shape)       1.24R   1.71R   2.65R   4.65R   0.295    0.056   0.0074
+    the CIE function at 0.396 (both)    1.12R   1.47R   2.06R   3.41R   0.111    0.017   0.0025
+
+The amount and the shape both make the plateau, and only the shape makes a tail.
+
+**The fix.** `src/glare.js`, wired in `src/post.js`:
+
+- *The function* is CIE 135/1-1999 (J. J. Vos and T. J. T. P. van den Berg, "Report on disability glare", CIE
+  Collection 135), equation 8, the complete glare spread function. Its constants are taken as implemented by J. J.
+  McCann and V. Vonikakis, "Calculating Retinal Contrast from Scene Content: A Program", Frontiers in Psychology
+  8:2079 (2018), doi 10.3389/fpsyg.2017.02079, in their published code (github.com/bbonik/retinal-contrast-glare,
+  python/retinal_contrast.py), at that code's default observer: age 25, pigmentation 0.5. It is the EYE's
+  function. No camera glare spread function with published constants was found, and the reference set has no night
+  photograph (`tools/transfer-audit.mjs` says so). A JPEG of a clipped lamp would not give one anyway, because a
+  camera's tone curve bends a tail's slope (CLAUDE.md, the paint-tone section). Two constants were checked rather
+  than taken. The paper's extracted text gives the first term's width as 0.046 deg and the code 0.0046, and only
+  the code's integrates: 1.036 of a unit point over 0-100 deg, where 0.046 puts 37 units in the first term alone.
+  The code's age coefficient, 0.008 against a transcription's 0.08, moves nothing at age 25.
+- *The domain* is the CIE's own, 0.1 to 30 deg, the range of its Small Angle Disability Glare equation (CIE
+  146:2002). Under 0.1 deg the function is the eye's optical core, a twelfth of a hero pixel. Past 30 it is the
+  eye's diffuse straylight through the iris and sclera.
+- *The kernel* is a pyramid. The bright target is blurred once, then taken down six octaves to 1/128. Each octave
+  is ONE decimating pass per axis, whose nine bilinear fetches at 2m + 0.5 input texels make a 2x2 box and the same
+  9-tap binomial at once. Every basis' second moment is exact arithmetic on the passes (`glareVariances`, checked
+  against a direct emulation in the selftest). The weights are a Lawson-Hanson non-negative fit to the function on
+  relative error over its domain, at the camera's own angular pixel size, because the function is in degrees and
+  the frame in pixels; they are refitted when the fov changes (0.3-1.4 ms, cached).
+- *The amount* is the function's own: 0.32-0.40 of the bright pass by the camera's pixel size (0.3957 at the
+  fivepoints lens, 0.3652 at the corridor's), against the authored 0.85 at night and 0.62 at dusk. The authored
+  strength becomes a switch at the glare hours: 0 is still no bloom, which ten tools rely on (six of them gates).
+- *The hours* are not a new list: they are the hours #118 gave a lit bar above, the hours whose threshold was set
+  for emitters. What those two hours bloom is not the same thing, which is the price section's dusk paragraph.
+
+**The off arm is the build before it, byte for byte.** One scene (a clipped globe, a small one, two panels, a lit
+floor, a box, a basic-material emitter, fog) went through the pre-#123 `src/post.js` (d0fadc3) and through this
+build at bloomGlare 0. 0 of 1,440,000 channel values differ. The glare arm is the control that says the comparison
+can see a change, and 999,700 differ there (max 156). Passes 8, 8 and 19. Separately, two independent page loads
+(the probe on one port, the capture on another) wrote byte-identical frames for both arms at corridor dusk and
+night, so the capture pairs are registered to the byte.
+
+**And the fix threw in the render path at one camera key in ten, which no gate saw and the district probe did.**
+The probe listens for page errors, and its page raised five: "fitGlareWeights: the fit found no weight". The fit's
+grid starts at exp(log(0.1 / pxDeg)), and that times the pixel size is 0.1 deg only to within a rounding: at 36,364
+of 350,468 camera keys (the cache's keys, fov 30-100 at heights 600-2160) the first of the grid's 115 samples, and
+only ever the first, lands one ulp under 0.1 deg. `glareTarget` calls it outside its domain and returns 0, that
+row of the fit divides by it, and NNLS returns nothing. The throw is in `PostStack.render`, so a camera that stays
+on such a key throws every frame: fov 48 at 720 px, fov 70 at 900 and fov 55 at 2160 are among them. The hero
+lenses at 900 px are not, which is why the gate page, the captures and boot-check all passed over it. The probe's
+page met it at some other lens its camera passed through; the probe does not timestamp its errors, so which lens is
+not recorded. Fixed in d2cd5a6 by clamping that sample's
+ANGLE into the domain for the fit's target. Dropping the sample instead also stops the throw, and steps the gain by
+up to 17% between two keys 0.02% apart, because the edge is where the function is steepest. Against the build
+before the fix over 150,380 keys: it threw on 15,235, the fix throws on 0, and where it fitted the fix is
+bit-identical on all 135,145, the hero lenses included. So every capture and number in this entry stands.
+
+**What the gate asserts** (`glare-shape`, 15 checks; its selftest 24, on the real run's numbers as fixture):
+- the page's globe is the module's night globe and clips in every arm;
+- each arm drew the path and the gain it names, and the pyramid drew the module's own fit at the page's lens;
+- the bloom target carries the bright pass's energy to 1% (worst 0.30%);
+- the old arm's point spread is its tap weights' Gaussian (0.86-1.10 inside 2 sigma), and the glare arm's is the
+  fitted kernel (0.975-1.149 from 6 to 420 px);
+- THE FIX: the glare arm is within x2 of the CIE function in every octave from 2 to 420 px (0.77-1.64 under 8 px,
+  0.91-1.13 beyond);
+- four KNOWN-BADs, live on the same page: the old arm reproduces the reviewer's 26/32/36 px to a pixel; the old blur
+  carries under a hundredth of the function past 32 px; the same kernel at the authored amount leaves the x2 band
+  in 8 octaves of 8 (worst 3.53); and the old blur is outside the band in some octave;
+- bloomStrength 0 is still no bloom (the pyramid drawn, nothing past 3R), and the hours that turn the glare on are
+  the hours `daynight.js` names.
+
+The selftest also walks 37,224 camera keys (every 0.01 deg of fov from 30 to 100 at seven heights, keyed as the
+cache keys them). It finds the 3,911 whose grid leaves the domain (a KNOWN-BAD, live), fits every one through the
+real function (THE FIX: none throws), and bounds the gain there to 0.5% of the key 0.02% above. The worst is 0.12%,
+which is the fit's own key-to-key step anywhere (p99 0.026% over 11,105 keys away from the edge); the dropped
+sample's 1-17% would fail it. `glare-profile --selftest` (9 checks) tests the probe's ring and crossing arithmetic
+on known planes.
+
+**Eleven mutation rows, each run alone (`--only`) on the committed tree, all caught.** Each catcher's failing check:
+
+    glare-blur              the pyramid never drawn            glare-shape (each arm drew its path), globe-level (glazing)
+    glare-authored-amount   the gain falls back to 0.85        glare-shape (each arm's gain)
+    glare-zero-switch       strength 0 still blooms            glare-shape (bloomStrength 0 is no bloom)
+    glare-lens-fixed        fov 55's fit on every lens         glare-shape (gain, and the fit at this lens)
+    glare-last-weight       the 1/128 level dropped            glare-shape (energy to 1%: 4.29%)
+    glare-down-step         the decimating taps at 1x          glare-shape (point spread vs fit, 0.737-1.261)
+    glare-hours-all         the glare at noon and golden       glare-shape (the hours daynight.js names)
+    glare-domain-core       the domain from 0.01 deg           glare-shape (x2 band), glare-shape --selftest
+    glare-cie-term          the second term x0.1               glare-shape --selftest (integral 0.513 vs 1.036), globe-level
+    glare-variance-stage    the upsample's variance dropped    glare-shape (point spread), glare-shape --selftest
+    glare-fit-edge          the domain test back in the fit    glare-shape --selftest (3,911 of 3,911 keys threw)
+
+`glare-fit-edge` is behaviour-preserving at every lens a gate page uses, so only the selftest's census can see it.
+`glare-cie-term` is the one the gate's own band cannot see: the page fits the mutated function and then compares
+the result with the same mutated function. That is this file's "a self-validation that closes over the same
+quantity twice". What catches it is the selftest's fixed number: the function integrates to 1.036 of a unit point
+over 0-100 deg, which is what makes it a spread function, and the mutation reads 0.513.
+`glare-blur`'s first run also listed `physics-test`, and the line saying which check failed was cut by the
+loop's `tail`. physics-test's one wall-clock check is its step cost, which passed at 2.68 us against 10 when run
+by hand on the same commit at load 20, and the row's rerun with full output lists glare-shape and globe-level only.
+So that catch was almost certainly the box rather than the row. `mutation-sweep --selftest`: 383 rows, each finds
+its target exactly once.
+
+**The price.**
+
+- *The lamps themselves* (the fix). On the page, the 17 px globe's white disc narrows and its tail lengthens: 90%
+  at 26 -> 19 px, 1% at 39 -> 58 px. In the district: at (147,197), 90% at 26 -> 19 px and 10% at 37 -> 39 px; at
+  #118's twins, 3.1 px at 81 m, 50% at 4.51 R -> 2.25 R and 0.747 -> 0.128 of the core at 3 R.
+- *Small sources lose glow, which is the same shape seen from the other end.* The old blur gave every bright thing
+  the same 7.5 px sigma at 0.85. A small source's old halo was mostly that Gaussian's own width, and the glare
+  puts far less light there. On the page, 1% radius: a 3 px globe 23 -> 17 px, a 1 px point 16 -> 7, a lit window
+  24 -> 15. A distant lamp, a car lamp and a signal are small sources, so each reads as a brighter core with a
+  smaller soft glow. The corridor's lamps at 65-146 m (1.5-3.3 px): 50% of the core at 4.6-8.8 R in the old arm
+  against 2.1-2.7 R in the glare. #136's reviewer recorded a green signal that does not clip and whose glow is gone
+  within 13 px. The glare narrows that glow further. The signal's own level is a separate question that this change
+  does not touch.
+- *Lit windows, signs and signals, district-wide.* What the bloom adds in rings round every emitter-tagged pixel,
+  over the no-bloom floor. Corridor night, 6,093 emitter pixels: 1-2 px out, 0.094 -> 0.078; 3-5 px out,
+  0.111 -> 0.044; 6-9 px out, 0.091 -> 0.016. So from 3 to 9 px the glow round lit glass and signage falls to
+  between two fifths and a sixth of the old one, while the first two pixels keep most of theirs. Fivepoints night
+  lost its no-bloom floor (that arm's screenshot hit the probe's 600 s bound on a box at load 24), so for it only
+  the absolute ring levels round 27,487 emitter pixels: 3-5 px out 0.217 -> 0.152, 6-9 px out 0.196 -> 0.108.
+- *The night frame.* Corridor night: 8.43% of pixels move by more than two levels (3.50% up, 4.92% down), 2.67% by
+  more than eight. The p95 falls 0.1908 -> 0.1713 and the p99 0.4649 -> 0.3877, against a no-bloom floor of
+  0.1622 and 0.3679. Over that floor the glare adds 0.32 of the old bloom's lift at the p95 and 0.20 at the p99.
+  Fivepoints night moves the most: 30.83% of pixels over two levels, 23.76% brighter and 7.07% darker, 8.44% over
+  eight. The darks rise (p5 0.0037 -> 0.0046, p25 0.0151 -> 0.0174, two to three display
+  levels): that is the tail of four globes 16-23 m out over a dark sky, the veil the function describes. The
+  highlights fall (p95 0.2819 -> 0.2613, p99 0.6546 -> 0.4924) because the discs are gone.
+- *#118's decision stands.* The bright pass is unchanged, so lit light past its bar still blooms, the lamp-lit
+  wall patch included. It now blooms by the glare's amount and shape rather than by 0.85 in a 7.5 px Gaussian, so
+  that patch's glow is smaller, like every other source's.
+- *The stars (#124)* sit under the bright pass's threshold, mostly inside its soft knee. Corridor night, 951 local
+  maxima on dark sky, against the no-bloom floor: the median star gains 0.9% of its own height at 1 px out and 1.7%
+  at its peak, where the old blur added 0.2% and 0.0%; the brightest tenth gains 1.6% at 1 px against the old 1.2%.
+  Under a display level either way. `star-strokes` renders with the bloom off and does not move.
+- *Dusk.* The street lamps are off at dusk (#142's photocell), and #118's own record says dusk's bloom is the sky's.
+  So at dusk this change re-spreads the bright sky and the glass that mirrors it at 0.37-0.40 where the authored
+  0.62 stood. Corridor dusk: 11.19% of pixels move by more than two levels, 11.09% darker, 1.72% by more than
+  eight. The p95 goes 0.5581 -> 0.5432 against a floor of 0.5195, so the glare keeps 61% of the old bloom's lift
+  there, and the p99 0.6754 -> 0.6534 against 0.6161. Fivepoints dusk: 14.20% over two levels, 14.14% darker, 1.26%
+  over eight; p95 0.6254 -> 0.6088, p99 0.6993 -> 0.6792. Read off the crops, the change is the haze
+  the old blur laid over sky-bordered leaves and over a windscreen mirroring the sky, taken back. **Nobody filed
+  this half.** It is in scope because the function is the same lens at every hour and the dusk pairs are in the
+  blind set. If those pairs go the other way, taking dusk off `GLARE_HOURS` undoes it and nothing else moves.
+- *The cost.* The pyramid is 2 x 7 + 1 = 15 passes where the old blur took 4: 11 more post passes at dusk and night.
+  `renderStats().calls` counts post passes and the budget drive reads it, at its boot preset, dusk. Against the
+  draw-call warn of 275 that is 225-236 -> 236-247 on the gate's own three-run baseline, by arithmetic; the drive
+  was not run. The GPU time on real hardware is unmeasured, and SwiftShader times are not a performance result.
+- *globe-level (#136) moved, and its refusal has a different reason now.* That page lights the module's lamp
+  through the real PostStack, and it copied night's bloom by hand, so it kept measuring the old blur after the game
+  stopped drawing it. It now follows the preset and reads the composite's own gain, as do `globe-round` and
+  `globe-order`. The white disc a globe's own glare makes (>= 1 exposed), worst over its three cameras, in globe
+  radii:
+
+      level            old blur   the glare
+      1/22.6 shipped     2.80        1.32
+      1/7.1 (glass)      4.14        1.76
+      1/1 physical       5.65        3.42      the bound is x3.0: it passes the shipped level and fails physical
+
+  So the level that would order the glazing's mirror no longer costs a halo the bound refuses, which was #136's
+  reason for not taking it. The level itself is not changed here: it is a second term with its own review. The
+  glazing check is restated to what is now true. The glass is still the one surface over the globe; the level that
+  would order it now sits inside the halo bound, so what holds the shipped level is the level rule (the measured
+  minimum, with under x1.5 to spare) and no longer the halo. The check fails if the old blur comes back, which is
+  what says the halo reason would come back with it.
+
+**Gates.** The offline list (CLAUDE.md's, without daynight-sweep and the budget drive): 82 entries, 0 non-zero, at
+ccffac2 (471 s at load ~20), at 99c175a (329 s at load ~9), and at d2cd5a6, the fit's fix (246 s on an idle box).
+`boot-check` (port 8323): PASS, 129 checks in 1,775 s at 995248b at load ~24, and PASS, 129 checks in 597 s on an
+idle box at d2cd5a6. It boots at dusk, a glare hour, so the pyramid runs in the live game for the whole of it
+without a page error.
+`glare-shape`, `glare-shape --selftest` and `glare-profile --selftest` are on both lists: CLAUDE.md's gates
+paragraph and `mutation-sweep`'s offline list.
+
+**Captures** (`hero-shots`, one page load, clouds frozen, no traffic or crowd, `HERO_ALTERNATE`, arms `glare0` and
+`glare1`, named by `HERO_ARM_TAGS`): `docs/shots/g123-{corridor,fivepoints}-{dusk,night}.png` (before) and
+`g123b-*` (after), with `docs/g123-audits.json`. The probe's own record is `docs/glare-profile.json`: four runs,
+every globe's profile in three arms, the prices, and the five page errors above. Two independent page loads agree: the district probe, on its own
+port, wrote frames byte-identical to these at corridor dusk and night in both arms, and within one level at
+fivepoints night (no pixel over two levels, mean 3e-7). So the pairs are registered to the byte, and every
+number above about corridor is a number about the blind set's own frames.
+
+**Wrong on the way, all of it caught by a check written to catch it, or by a clock:**
+
+- *The gate compared a point spread carrying the composite's gain against a unit Gaussian*, and read the old arm at
+  0.73-0.94 of its own kernel: that is 0.85 x 0.86-1.10, exactly.
+- *"The old blur carries under a thousandth of the function past 32 px"* was false AT 32 px (1.17e-3). It is under a
+  hundredth there and nothing past 40.
+- *"The same kernel at the authored amount is over x2 the function in every octave"*, written from the calibration
+  without re-reading it. The 128-256 px band reads 1.95. What is true is that it leaves the band, in 8 octaves of 8.
+  The selftest's real fixture caught it.
+- *The page and the gate fit the weights in two JavaScript engines*, and I compared them to 1e-12. They agree to
+  9.4e-6 in a weight and 2.4e-6 in the gain: an ulp of Math.exp, amplified by eight overlapping Gaussians' normal
+  equations. 1e-4 is ten times that, and a thousand times under what a wrong lens moves.
+- *src/glare.js's header said the kernel ships at unit energy and bloomStrength keeps its meaning.* That was my plan
+  before the shape-by-amount table. The table chose the amount, and the header says so now.
+- *I said the 3-6 px excess of the measured spread over the fitted kernel (+26-48%) is the page's 1 px point's own
+  extent.* Computed, the extent explains +4-13% of it. The rest is not explained. It is inside the x2 band, and the
+  gate's 20% check starts at 6 px.
+- *The `GLARE_HOURS` comment said what blooms at both hours is "a lamp, a window, a sign or a car lamp far above the
+  clip".* At dusk it is the sky. The probe's dusk run said so (0 globes seen, the lamps off), and the comment was
+  corrected in 995248b.
+- *My first row loop kept `tail -6` of each row*, which cut every catcher's line but the last. That is the exact
+  trap in this file's "do not reason from a truncated diagnostic". It was stopped after two rows (the second,
+  `glare-authored-amount`, had one catcher and lost nothing). The other eight ran with full output, and `glare-blur`
+  was run again to read its third catcher.
+- *The fit's edge sample made the render path throw at one lens in ten* (above). The gate page, the captures and
+  boot-check all ran at lenses that are not such keys, and only the probe's page, which listens for errors, met
+  one. A function in the render path needs a census over its whole input, not three lenses.
+- *I read twenty minutes as thirty* while waiting on the probe, and nearly diagnosed a hang; `ps -o etimes` said
+  824 s.
+
+**Unmeasured, said plainly:**
+
+- No camera's glare spread function: the shape and the amount are the human eye's, cited. A good lens scatters
+  less than an eye; nothing here says how much less.
+- No night photograph to measure the shape off, and none could give it (a tone curve bends a tail).
+- The GPU cost on real hardware. The pass count is exact.
+- Car lamps in the district: both the probe and the captures run without traffic, so the parked pool is the only
+  car in frame. Car lamps are priced by the page's small sources only.
+- Noon and golden keep the old blur. That is a scope rather than a physical claim, because no review has judged the
+  function there.
+
+**Follow-ups, inside #123 rather than new numbers.** (1) If the blind review prefers the glare at night, #136's
+glazing level (1/7.1) is no longer refused by the halo it now costs, and it is a second term to measure and review
+on its own. (2) If the dusk pairs go the other way, drop dusk from `GLARE_HOURS`. (3) Whether noon and golden take
+the glare needs its own capture. Their bloom sources sit under `sanitize()`'s ceiling, which the function's amount
+does not know about.
+
+#### #123 (as filed)
 ### #123 OPEN — a street lamp at night is a dot or a disc, never a glare: the lit-surface bloom #118 removed was standing in for the lamp's own
 From #118's blind reviewer. With lit light off the bright pass, the small lamps at fivepoints night
 read as "bare dots" — the pole lamp at (795, 406) had a halo x1.96 at r=6-10 px in the old arm, the

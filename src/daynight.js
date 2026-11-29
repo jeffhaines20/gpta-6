@@ -690,6 +690,25 @@ export const PRESETS = {
 // ARE lit-surface bars.
 for (const k of ['dusk', 'night']) PRESETS[k].post.bloomThresholdLit = PRESETS.noon.post.bloomThreshold;
 
+// #123: THE GLARE, AT THE HOURS WHOSE BRIGHT PASS IS SET FOR EMITTERS. src/post.js draws the bloom as the CIE
+// 135/1999 glare spread function, its shape and its amount (src/glare.js), where the hour's preset names it. Which
+// hours is not a new list: it is the hours #118 gave a lit bar above, the hours whose threshold was set for EMITTERS.
+// What those two hours bloom is not the same thing, and both were measured (BACKLOG #123):
+//   NIGHT blooms the lamps. A lit globe is 24.5 exposed, twelve times the display's 90% point: the case the function
+//     was fitted for, and the case four blind reviewers filed.
+//   DUSK does not. The street lamps are off (#142's photocell), and what blooms is the SKY (#118: "dusk's bloom is the
+//     sky's"), an extended source near the clip, plus the glass that mirrors it. There the glare's amount, 0.37-0.40
+//     where the authored strength was 0.62, takes back the haze the old blur laid over sky-bordered leaves and
+//     glinting windscreens: 11.2% of the corridor frame's pixels move by more than two levels, 11.1% darker.
+//     Nobody filed that half. Its blind pairs judge it, and taking dusk off this list undoes it entirely, because
+//     bloomGlare 0 is the build before bit for bit.
+// Noon and golden bloom the sun's aureole and specular glints through sanitize()'s 60,000-nit ceiling (2.7 exposed
+// at noon's stop, far under the sun's own radiance) against bars set for lit surfaces, and no capture or review has
+// judged the function there; they keep the old blur, bit for bit. The lens is the same lens at every hour, so that
+// is a scope and not a physical claim.
+export const GLARE_HOURS = Object.freeze(Object.keys(PRESETS).filter((k) => (PRESETS[k].post.bloomThresholdLit ?? 0) > 0));
+for (const k of GLARE_HOURS) PRESETS[k].post.bloomGlare = 1;
+
 // Plausibility envelope, asserted by the sweep. These are the ranges a real
 // photometric reference would put each quantity in.
 //
@@ -1587,6 +1606,8 @@ export class TimeOfDay {
     // #118: LIT light's own bar. A preset that does not name one keeps the single-threshold pass.
     q.bloomThresholdLit = pp.bloomThresholdLit ?? 0;
     q.bloomStrength = pp.bloomStrength;
+    // #123: the glare pyramid. A preset that does not name it keeps the old blur, bit for bit.
+    q.bloomGlare = pp.bloomGlare ?? 0;
     q.wetness = this.weather.wetness;
     // From the preset, not from the light's position: after follow() that position is the viewer's
     // plus 400 m toward the sun, and normalising it pointed from the WORLD ORIGIN, which a harness
@@ -1982,6 +2003,7 @@ export class TimeOfDay {
         bloomThreshold: this.post.params.bloomThreshold,
         bloomThresholdLit: this.post.params.bloomThresholdLit ?? 0,
         bloomStrength: this.post.params.bloomStrength,
+        bloomGlare: this.post.params.bloomGlare ?? 0,
         fogDensity: +this.post.params.fogDensity.toFixed(5),
         fogHeightFalloff: this.post.params.fogHeightFalloff,
         wetness: this.post.params.wetness,
