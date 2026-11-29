@@ -326,30 +326,37 @@ if (state.global && state.frames > 2) {
  * AND THE PAGE SHIPS #144's LEAF TRANSMISSION OFF, AND ITS SWITCH REACHES THE MATERIAL. tools/canopy-lamp.mjs
  * proves the term on a page the module builds itself; what it cannot see is the HOST: district/main.js
  * decides whether a k is passed through (`?leaf=`) and whether __district.setLeafTransmit lands on the
- * material the district draws its leaves with. So, off the live page: as booted that material carries k 0,
- * a 0 uniform and no define; 'on' lands the derived constant and the define on THAT material and reads them
- * back; 0 takes both off again, which is also how the arm leaves the page.
+ * material the district draws its leaves with. So, off the live page: as booted that material carries k 0
+ * on every species, a 0 uniform and no define; 'on' lands the derived per-species constant (round 2: one k per
+ * species, in the uniform's LEAF_SPECIES order) and the define on THAT material and reads them back; 'demo'
+ * lands round 1's one k on all three; 0 takes both off again, which is also how the arm leaves the page.
  */
 {
   const lt = await page.evaluate(() => {
     const D = window.__district, f = D.furniture;
     if (!f || !f.foliageMat || !D.setLeafTransmit || !D.leafTransmit) return null;
-    const read = () => ({ k: f.foliageMat.userData.transmit, u: f.foliageMat.userData.leafTransmitU.value,
+    const read = () => ({ k: f.foliageMat.userData.transmit, u: f.foliageMat.userData.leafTransmitU.value.toArray(),
       define: 'FOLIAGE_TRANSMIT' in (f.foliageMat.defines ?? {}) });
     const boot = read(), report = D.leafTransmit();
     D.setLeafTransmit('on');
     const on = read();
+    D.setLeafTransmit('demo');
+    const demo = read();
     D.setLeafTransmit(0);
-    return { boot, report, on, off: read() };
+    return { boot, report, on, demo, off: read() };
   });
   console.log(`  leaf transmission: ${JSON.stringify(lt)}`);
-  check('the page ships #144\'s leaf transmission OFF: k 0, a 0 uniform and no define on the material it draws leaves with',
-    lt && lt.boot.k === 0 && lt.boot.u === 0 && lt.boot.define === false && lt.report.value === 0 && lt.report.defaultValue === 0,
-    lt ? `k ${lt.boot.k}, uniform ${lt.boot.u}, define ${lt.boot.define}; the module's default ${lt.report.defaultValue}` : 'no switch on the page');
-  check('and __district.setLeafTransmit("on") lands the derived k and the define on that material, and 0 takes both off',
-    lt && lt.report.derived > 0 && lt.on.k === lt.report.derived && lt.on.u === lt.report.derived && lt.on.define === true
-      && lt.off.k === 0 && lt.off.u === 0 && lt.off.define === false,
-    lt ? `on: k ${lt.on.k} uniform ${lt.on.u} define ${lt.on.define} (derived ${lt.report.derived}); off: k ${lt.off.k} define ${lt.off.define}` : 'absent');
+  const sp = (lt && lt.report && lt.report.species) || [];
+  const zero = (r) => !!r && sp.length === 3 && sp.every((s) => r.k[s] === 0) && r.u.every((v) => v === 0) && r.define === false;
+  const lands = (r, want) => !!r && !!want && sp.length === 3 && sp.every((s, i) => want[s] > 0 && r.k[s] === want[s] && r.u[i] === want[s]) && r.define === true;
+  check('the page ships #144\'s leaf transmission OFF: k 0 on every species, a 0 uniform and no define on the material it draws leaves with',
+    lt && zero(lt.boot) && lt.report.defaultValue === 0,
+    lt ? `k ${JSON.stringify(lt.boot.k)}, uniform ${JSON.stringify(lt.boot.u)}, define ${lt.boot.define}; the module's default ${lt.report.defaultValue}` : 'no switch on the page');
+  check('and __district.setLeafTransmit("on") lands each species\' derived k (a different one each) and the define on that material, "demo" round 1\'s, and 0 takes both off',
+    lt && lands(lt.on, lt.report.derived) && new Set(sp.map((s) => lt.report.derived[s])).size === 3
+      && lands(lt.demo, Object.fromEntries(sp.map((s) => [s, lt.report.demo]))) && zero(lt.off),
+    lt ? `on: k ${JSON.stringify(lt.on.k)} uniform ${JSON.stringify(lt.on.u)} define ${lt.on.define} (derived ${JSON.stringify(lt.report.derived)});`
+      + ` demo: ${JSON.stringify(lt.demo.u)}; off: ${JSON.stringify(lt.off.u)} define ${lt.off.define}` : 'absent');
 }
 
 /**

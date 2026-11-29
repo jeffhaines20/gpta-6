@@ -781,8 +781,44 @@ const LIT_TAG_GLSL = `${LIT_TAG_SEAM}
  * switch: `setLeafTransmit(m, 0)` (the shipped default, see FOLIAGE_TRANSMIT_DEFAULT) leaves the shader
  * source untouched, so the off arm IS the build before, bit for bit; any k > 0 injects the term with k as
  * a uniform, so an arm at another k is a uniform write and not a recompile.
+ *
+ * ROUND 1's k WAS A LEAF NO STREET TREE HAS. 0.905 is the model's demonstration leaf (N 1.5), kept here as
+ * LEAF_TRANSMIT_DEMO because #144's first blind pair was shot at it. Round 2 measured the three species
+ * instead, each off the nearest documented relative with published reflectance AND transmittance, through
+ * the same luminance-weighted ratio (tools/leaf-optics.mjs, the leaves in reference/leaf-optics/):
+ *   oak    Quercus virginiana     <- Quercus chrysolepis, canyon live oak (HyspIRI campaign, n 5)    0.450
+ *                                    (Q. ilex in one sphere, ANGERS, 0.432; Q. wislizeni 0.884; the
+ *                                    median of the three evergreen oaks is 0.450 as well)
+ *   queen  Syagrus romanzoffiana  <- Attalea rostrata, same subtribe Attaleinae (NGEE Panama, n 2)  0.637
+ *   sabal  Sabal palmetto         <- Chamaerops humilis, a coryphoid FAN palm (LOPEX93, n 5)        0.288
+ *                                    (the pinnate coryphoid Phoenix dactylifera reads 0.100)
+ * The deciduous downy oak, in LOPEX93's own sphere, reads 0.996: what round 1 lit the street with was a
+ * deciduous leaf's ratio on three evergreen species.
+ *
+ * ONE MATERIAL, THREE k: the stencil row is the species. Each species cuts its leaves from its own rows of
+ * the mask (the oak's stamps, the queen's comb, the sabal's fan; see the atlas layout at MASK_K), so the
+ * row a fragment samples says whose leaf it is, with no attribute, no material and no draw call added.
+ * LEAF_SPECIES is the order of the uniform's three components, which is the stencil's row order.
  */
-export const LEAF_TRANSMIT = 0.905;
+export const LEAF_TRANSMIT_DEMO = 0.905;
+export const LEAF_SPECIES = Object.freeze(['oak', 'queen', 'sabal']);
+export const LEAF_TRANSMIT = Object.freeze({ oak: 0.450, queen: 0.637, sabal: 0.288 });
+/**
+ * Whose leaf a stencil texel row is: 'oak', 'queen' or 'sabal', and null on a guard band or the bark zone,
+ * which no species' leaf samples. The shader's selection (LEAF_SPECIES_GLSL) is written from the same rows.
+ * @param {number} row  the texel row, v * AH (a texel's own row r covers [r, r + 1))
+ */
+export function leafSpeciesOfRow(row) {
+  if (!(row >= 0)) return null;
+  if (row < OAK_STAMPS * STAMP_H) return 'oak';
+  if (row >= QUEEN_V0 && row < QUEEN_V0 + COMB_H) return 'queen';
+  if (row >= SABAL_V0 && row < SABAL_V0 + COMB_H) return 'sabal';
+  return null;
+}
+// The same rule in GLSL, reading the uniform's components in LEAF_SPECIES order; 0 off every species' rows.
+const LEAF_SPECIES_GLSL = (row, u) => `( ${row} < ${OAK_STAMPS * STAMP_H}.0 ? ${u}.x : ${row} < ${QUEEN_V0}.0 ? 0.0 : `
+  + `${row} < ${QUEEN_V0 + COMB_H}.0 ? ${u}.y : ${row} < ${SABAL_V0}.0 ? 0.0 : ${row} < ${SABAL_V0 + COMB_H}.0 ? ${u}.z : 0.0 )`;
+if (QUEEN_V0 + COMB_H > SABAL_V0 || OAK_STAMPS * STAMP_H > QUEEN_V0) throw new Error('the species zones of the stencil overlap');
 /**
  * OFF until a blind review prefers it. The off arm is the build before #144 bit for bit (canopy-lamp reads
  * the frame AND the compiled program's source), so a pair shot off one page load compares exactly one
@@ -792,12 +828,15 @@ export const FOLIAGE_TRANSMIT_DEFAULT = 0;
 const TRANSMIT_PARS_SEAM = '#include <lights_physical_pars_fragment>';
 const TRANSMIT_LOOP_SEAM = '#include <lights_fragment_begin>';
 const TRANSMIT_PARS = `${TRANSMIT_PARS_SEAM}
-uniform float leafTransmit;
-// #144: the light a leaf lets through, out of the face turned away from the lamp. See LEAF_TRANSMIT.
+uniform vec3 leafTransmit;
+// #144: the light a leaf lets through, out of the face turned away from the lamp, at its own species' k
+// (the stencil row says which). See LEAF_TRANSMIT.
 void RE_Transmit_Leaf( const in IncidentLight directLight, const in vec3 geometryNormal, const in PhysicalMaterial material, inout ReflectedLight reflectedLight ) {
 	if ( floor( vAlphaMapUv.x * ${PAL_W}.0 ) != ${S.foliage}.0 ) return;
+	float leafRow = vAlphaMapUv.y * ${AH}.0;
+	float k = ${LEAF_SPECIES_GLSL('leafRow', 'leafTransmit')};
 	float dotNL = saturate( - dot( geometryNormal, directLight.direction ) );
-	reflectedLight.directDiffuse += dotNL * directLight.color * BRDF_Lambert( material.diffuseColor ) * leafTransmit;
+	reflectedLight.directDiffuse += dotNL * directLight.color * BRDF_Lambert( material.diffuseColor ) * k;
 }`;
 const TRANSMIT_CALL = 'RE_Transmit_Leaf( directLight, geometryNormal, material, reflectedLight );';
 /**
@@ -822,9 +861,10 @@ export function transmitLoopChunk(chunks = THREE.ShaderChunk) {
 function foliageMaterial(base, mode = 'centred', rim = true, transmit = FOLIAGE_TRANSMIT_DEFAULT) {
   const m = base.clone();
   m.name = 'foliageCoverage';
-  // #144's k, one object shared with every program this material compiles, so a new k is a uniform write.
-  m.userData.leafTransmitU = { value: 0 };
-  m.userData.transmit = 0;
+  // #144's k per species (LEAF_SPECIES order), one object shared with every program this material compiles,
+  // so a new k is a uniform write.
+  m.userData.leafTransmitU = { value: new THREE.Vector3(0, 0, 0) };
+  m.userData.transmit = leafTransmitOf(0);
   // The clone shares base's Color for nothing: emissive is set on both by _applyEmissive, and this
   // material's palette texels (foliage, bark) are black, so what it emits is zero either way.
   m.onBeforeCompile = (shader) => {
@@ -836,7 +876,7 @@ function foliageMaterial(base, mode = 'centred', rim = true, transmit = FOLIAGE_
     }
     shader.fragmentShader = shader.fragmentShader.replace(COVERAGE_SEAM, COVERAGE_GLSL).replace(LIT_TAG_SEAM, LIT_TAG_GLSL);
     // #144: only when the switch is on, so the off arm's program is the build before's, character for character.
-    if (m.userData.transmit > 0) {
+    if (transmitOn(m.userData.transmit)) {
       for (const seam of [TRANSMIT_PARS_SEAM, TRANSMIT_LOOP_SEAM]) {
         if (!shader.fragmentShader.includes(seam)) {
           throw new Error(`foliageMaterial: no "${seam}" in the fragment shader; a back-lit leaf would silently stay black`);
@@ -859,7 +899,7 @@ function setCoverageMode(m, mode, rim = m.userData.rim ?? true, litTag = m.userD
   // The lit tag is switchable only so a gate can draw its known-bad: a covered leaf left untagged.
   if (!litTag) m.defines.FOLIAGE_NO_LIT_TAG = '';
   // #144: a define as well as the injection, so the program key cannot hand back the other arm's program.
-  const transmit = (m.userData.transmit ?? 0) > 0;
+  const transmit = transmitOn(m.userData.transmit);
   if (transmit) m.defines.FOLIAGE_TRANSMIT = '';
   m.customProgramCacheKey = () => `foliageCoverage:2:${mode}:${rim ? 'rim' : 'norim'}:${litTag ? 'tag' : 'notag'}${transmit ? ':transmit' : ''}`;
   m.userData.coverage = mode;
@@ -868,17 +908,36 @@ function setCoverageMode(m, mode, rim = m.userData.rim ?? true, litTag = m.userD
   m.needsUpdate = true;
 }
 /**
- * #144's switch. k = 0 is the build before (no injection); k > 0 injects the term with k as its uniform.
- * Switching between 0 and > 0 recompiles; changing a non-zero k does not.
- * @returns {number} the k the material now carries
+ * #144's k, resolved to one finite value >= 0 per species: 'on' is the derived LEAF_TRANSMIT, 'demo' round 1's
+ * demonstration leaf on every species, a number that number on every species, and an object names all three
+ * (a species left out, or one the stencil does not have, throws rather than defaulting to dark or lit).
+ * @returns {Readonly<{oak:number, queen:number, sabal:number}>}
+ */
+function leafTransmitOf(k) {
+  const all = (v) => Object.fromEntries(LEAF_SPECIES.map((s) => [s, v]));
+  const t = k === 'on' ? LEAF_TRANSMIT : k === 'demo' ? all(LEAF_TRANSMIT_DEMO) : typeof k === 'number' ? all(k) : k;
+  if (!t || typeof t !== 'object') throw new Error(`leaf transmittance ${k} is not 'on', 'demo', a number or a per-species object`);
+  const extra = Object.keys(t).filter((s) => !LEAF_SPECIES.includes(s));
+  if (extra.length) throw new Error(`leaf transmittance names ${extra.join(', ')}, which is not one of ${LEAF_SPECIES.join(', ')}`);
+  for (const s of LEAF_SPECIES) {
+    if (!(Number.isFinite(t[s]) && t[s] >= 0)) throw new Error(`leaf transmittance for ${s} is ${t[s]}, not a finite number >= 0`);
+  }
+  return Object.freeze(Object.fromEntries(LEAF_SPECIES.map((s) => [s, t[s]])));
+}
+const transmitOn = (t) => !!t && LEAF_SPECIES.some((s) => t[s] > 0);
+/**
+ * #144's switch. k = 0 on every species is the build before (no injection); any k > 0 injects the term with
+ * the three k as its uniform. Switching between all-0 and not recompiles; changing a non-zero k does not.
+ * @param {'on'|'demo'|number|{oak:number, queen:number, sabal:number}} k  see leafTransmitOf
+ * @returns {Readonly<{oak:number, queen:number, sabal:number}>} the k the material now carries
  */
 function setLeafTransmit(m, k) {
-  if (!(Number.isFinite(k) && k >= 0)) throw new Error(`leaf transmittance ${k} is not a finite number >= 0`);
-  const was = (m.userData.transmit ?? 0) > 0;
-  m.userData.transmit = k;
-  m.userData.leafTransmitU.value = k;
-  if (was !== (k > 0)) setCoverageMode(m, m.userData.coverage ?? 'centred', m.userData.rim, m.userData.litTag);
-  return k;
+  const t = leafTransmitOf(k);
+  const was = transmitOn(m.userData.transmit);
+  m.userData.transmit = t;
+  m.userData.leafTransmitU.value.set(...LEAF_SPECIES.map((s) => t[s]));
+  if (was !== transmitOn(t)) setCoverageMode(m, m.userData.coverage ?? 'centred', m.userData.rim, m.userData.litTag);
+  return t;
 }
 
 let _folDepth = null;
@@ -6422,10 +6481,11 @@ export class StreetFurniture {
   }
 
   /**
-   * #144: how much light a leaf lets through from a street lamp behind it, as tau / rho. 0 is the build
-   * before (the shipped default, FOLIAGE_TRANSMIT_DEFAULT); LEAF_TRANSMIT is the derived value. One
-   * switch on one material, so an A/B comes off one page load.
-   * @returns {number|null} the k the material now carries, read back off it
+   * #144: how much light a leaf lets through from a street lamp behind it, as tau / rho, per species. 0 is
+   * the build before (the shipped default, FOLIAGE_TRANSMIT_DEFAULT); 'on' is the derived LEAF_TRANSMIT,
+   * 'demo' round 1's demonstration leaf (see leafTransmitOf). One switch on one material, so an A/B comes
+   * off one page load.
+   * @returns {object|null} the k the material now carries, read back off it
    */
   setLeafTransmit(k) {
     if (!this.foliageMat) return null;
@@ -6437,8 +6497,9 @@ export class StreetFurniture {
   leafTransmit() {
     const m = this.foliageMat;
     if (!m) return null;
-    return { value: m.userData.transmit, uniform: m.userData.leafTransmitU.value, define: 'FOLIAGE_TRANSMIT' in (m.defines ?? {}),
-      derived: LEAF_TRANSMIT, defaultValue: FOLIAGE_TRANSMIT_DEFAULT };
+    return { value: m.userData.transmit, uniform: m.userData.leafTransmitU.value.toArray(), species: LEAF_SPECIES,
+      define: 'FOLIAGE_TRANSMIT' in (m.defines ?? {}), derived: LEAF_TRANSMIT, demo: LEAF_TRANSMIT_DEMO,
+      defaultValue: FOLIAGE_TRANSMIT_DEFAULT };
   }
 
   /**
@@ -6694,7 +6755,8 @@ export const __kit = {
   // weld applies, the weld itself, and the two materials it draws with.
   CUT_ZONES, inCutZone, splitCutZones, weldBucket, foliageMaterial, foliageDepthMaterial, setCoverageMode,
   // #144's term: the switch, the derived k, and the two pieces the injection is made of.
-  setLeafTransmit, LEAF_TRANSMIT, transmitLoopChunk, TRANSMIT_PARS, TRANSMIT_CALL,
+  setLeafTransmit, leafTransmitOf, LEAF_TRANSMIT, LEAF_TRANSMIT_DEMO, LEAF_SPECIES, leafSpeciesOfRow,
+  transmitLoopChunk, TRANSMIT_PARS, TRANSMIT_CALL,
   COVERAGE_SEAM, COVERAGE_GLSL, BARK_RIM, LIT_TAG_GLSL,
   OAK_STAMPS, STAMP_H, QUEEN_V0, SABAL_V0, COMB_H, BARK_V0, BARK_H,
   // The SHIPPED material, so a bench frame is lit and cut by the same object

@@ -14,12 +14,18 @@
   ARMS, one page load:
       off        the lamp's light at intensity 0 (kept visible, so nothing recompiles): the control
       before     the build before #144 (setLeafTransmit 0): no injection at all
-      fix        LEAF_TRANSMIT, the derived tau / rho
-      thick      the derivation's thick-leaf end (?thick=, from tools/leaf-optics.mjs SENSITIVITY)
+      fix        LEAF_TRANSMIT, the derived tau / rho of each species (round 2: one k per species)
+      thick      the derivation's thick-leaf end on every species (?thick=, from tools/leaf-optics.mjs SENSITIVITY)
       fixNoAO    fix with the AO off: what the AO does to the same leaves
       before2    0 again, after the fix: the switch puts the old program back
       sunBefore  the pool's lights INVISIBLE (no point loop, as at noon) and a directional light on
       sunFix     the same with the fix: the term is in the point loop only, so the two must agree
+      cardsOak, cardsQueen, cardsSabal   the LEVEL's two leaf cards on a solid texel of that species' own
+                 stencil rows, so each species' leaf is shown to send ITS k
+
+  WHOSE LEAF A PIXEL IS comes from the tree it belongs to (each palm welded as its own mesh, its species
+  from the module's treeParams), not from the stencil row: the row is the rule under test, and a gate that
+  classified by it would agree with any rule.
 
   Per camera (the corridor hero's own, and one 12 m from the lamp for resolution): an ID pass draws the
   props through a zone material against the lamp's own depth — the zone of each pixel (leaf, bark, other
@@ -32,7 +38,7 @@ import * as THREE from '../vendor/three.module.min.js';
 import { PostStack } from '../src/post.js';
 import { PRESETS } from '../src/daynight.js';
 import { LightPool } from '../src/lightpool.js';
-import { StreetFurniture, LAMP_CANDELA, LAMP_LIGHT_COLOR, LAMP_REACH, LAMP_GLOBES, LEAF_TRANSMIT, __kit as K } from '../src/streetfurniture.js';
+import { StreetFurniture, LAMP_CANDELA, LAMP_LIGHT_COLOR, LAMP_REACH, LAMP_GLOBES, LEAF_TRANSMIT, LEAF_TRANSMIT_DEMO, LEAF_SPECIES, __kit as K } from '../src/streetfurniture.js';
 
 const qs = new URLSearchParams(location.search);
 const W = 1600, H = 900;
@@ -61,22 +67,25 @@ try {
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0, 0, 0);
 
-  // ---- the trees, through the module's builders and its own welder.
-  const buf = K.newBuf();
+  // ---- the trees, through the module's builders and its own welder: ONE MESH PER TREE, so the ID pass can say
+  // whose leaf a pixel is from the geometry rather than from the stencil row the shader selects k by.
   const species = [];
+  const mat = K.propMaterial();
+  // AS THE DISTRICT BUILDS IT: no transmission passed, so the module's own default is what is read here.
+  const fol = K.foliageMaterial(mat);
+  const shippedTransmit = fol.userData.transmit;
+  const meshes = [];
   for (const t of SUBJECT.trees) {
+    const buf = K.newBuf();
     const f = K.frame(t.f.x, t.f.z, t.f.ax, t.f.az, t.f.ox, t.f.oz);
     K.props.tree(buf, f, t.key);
     K.props.treeDetail(buf, f, t.key);
     const p = K.treeParams(t.key, t.f.x, t.f.z);
     species.push(p.oak ? 'oak' : p.sabal ? 'sabal' : 'queen');
+    const { mesh: m } = K.weldBucket(buf, mat, fol);
+    scene.add(m);
+    meshes.push(m);
   }
-  const mat = K.propMaterial();
-  // AS THE DISTRICT BUILDS IT: no transmission passed, so the module's own default is what is read here.
-  const fol = K.foliageMaterial(mat);
-  const shippedTransmit = fol.userData.transmit;
-  const { mesh } = K.weldBucket(buf, mat, fol);
-  scene.add(mesh);
 
   // ---- A BARK CARD ON THE COVERAGE MATERIAL, for the slot test. The weld draws the stencil's bark zone
   // (the oak limbs' fringe) with the coverage material, so the term's foliage-column test is the only thing
@@ -149,6 +158,24 @@ try {
     return m;
   };
   const cardA = mkCard(), cardB = mkCard();
+  // Each species' own texel for the cards: a texel of the foliage column inside that species' stencil rows
+  // whose 3 x 3 neighbourhood is fully opaque, read off the module's own texture. The cards' uv is constant, so
+  // every fragment samples that one texel at mip 0 and the stencil cannot cut them.
+  const ZONE_ROWS = { oak: [0, K.OAK_STAMPS * K.STAMP_H], queen: [K.QUEEN_V0, K.QUEEN_V0 + K.COMB_H], sabal: [K.SABAL_V0, K.SABAL_V0 + K.COMB_H] };
+  const zoneTexel = {};
+  for (const sp of LEAF_SPECIES) {
+    const [r0, r1] = ZONE_ROWS[sp];
+    const x0 = K.S.foliage * K.MASK_K;
+    let found = null;
+    for (let y = r0 + 1; y < r1 - 1 && !found; y++) for (let x = x0 + 1; x < x0 + K.MASK_K - 1 && !found; x++) {
+      let ok = true;
+      for (let dy = -1; dy <= 1 && ok; dy++) for (let dx = -1; dx <= 1 && ok; dx++) ok = stencil.data[((y + dy) * stencil.width + x + dx) * 4 + 1] === 255;
+      if (ok) found = { u: (x + 0.5) / K.AW, v: (y + 0.5) / K.AH, x, y };
+    }
+    if (!found) throw new Error(`no opaque texel in the ${sp} rows of the stencil for the LEVEL cards`);
+    zoneTexel[sp] = found;
+  }
+  const setCardTexel = (t) => { for (const m of [cardA, cardB]) { const uv = m.geometry.attributes.uv; for (let k = 0; k < 4; k++) uv.setXY(k, t.u, t.v); uv.needsUpdate = true; } };
   const CARD_T = 3, CARD_S = 3;
   let cardFrame = null;
   const placeLeafCards = (camPos) => {
@@ -241,11 +268,11 @@ try {
     minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
   const zoneUniforms = { alphaMap: { value: mat.alphaMap }, alphaTest: { value: K.ALPHA_TEST }, origin: { value: light.clone() }, mode: { value: 0 } };
   const zoneMat = new THREE.ShaderMaterial({
-    uniforms: { ...zoneUniforms, group: { value: 0 } },
+    uniforms: { ...zoneUniforms, group: { value: 0 }, tree: { value: 0 } },
     vertexShader: `varying vec3 vW; varying vec3 vN; varying vec2 vU;
       void main(){ vec4 w = modelMatrix * vec4(position,1.0); vW = w.xyz; vN = normalize(mat3(modelMatrix) * normal); vU = uv;
         gl_Position = projectionMatrix * viewMatrix * w; }`,
-    fragmentShader: `uniform sampler2D alphaMap; uniform float alphaTest; uniform vec3 origin; uniform float mode; uniform float group;
+    fragmentShader: `uniform sampler2D alphaMap; uniform float alphaTest; uniform vec3 origin; uniform float mode; uniform float group; uniform float tree;
       varying vec3 vW; varying vec3 vN; varying vec2 vU;
       void main(){
         if (texture2D(alphaMap, vU).g < alphaTest) discard;
@@ -253,11 +280,11 @@ try {
         // the palette class, plus 4 for a triangle the weld gave the COVERAGE material (the cut group)
         float zone = (col == ${K.S.foliage}.0 ? 1.0 : col == ${K.S.bark}.0 ? 2.0 : 3.0) + group;
         vec3 n = normalize(vN) * (gl_FrontFacing ? 1.0 : -1.0);
-        gl_FragColor = mode < 0.5 ? vec4(vW - origin, zone) : vec4(n, zone);
+        gl_FragColor = mode < 0.5 ? vec4(vW - origin, zone) : vec4(n, tree);
       }`,
   });
   const zoneMatCut = zoneMat.clone();
-  zoneMatCut.uniforms = { ...zoneUniforms, group: { value: 4 } };
+  zoneMatCut.uniforms = { ...zoneUniforms, group: { value: 4 }, tree: { value: 0 } };
   const lampMeshes = [fur.poles, fur.arms, fur.heads];
   const idPass = () => {
     const out = [];
@@ -273,23 +300,33 @@ try {
       const ac = renderer.autoClear;
       renderer.autoClear = false;
       // the lamp first, depth only, so a leaf behind the globe or the bracket is not counted
-      mesh.visible = false;
+      meshes.forEach((m) => { m.visible = false; });
       card.visible = false;
       const saved = lampMeshes.map((m) => m.material.colorWrite);
       lampMeshes.forEach((m) => { m.material.colorWrite = false; });
       renderer.render(scene, camera);
       lampMeshes.forEach((m, i) => { m.material.colorWrite = saved[i]; });
-      mesh.visible = true;
       card.visible = true;
       lampMeshes.forEach((m) => { m.visible = false; });
-      const mm = mesh.material;
-      // the weld's own groups: the opaque material's triangles and the coverage material's
-      mesh.material = Array.isArray(mm) ? [zoneMat, zoneMatCut] : mm === fol ? zoneMatCut : zoneMat;
       card.material = zoneMatCut;
       zoneMat.uniforms.mode.value = mode;
+      zoneMatCut.uniforms.tree.value = 0;
       renderer.render(scene, camera);
-      mesh.material = mm;
       card.material = fol;
+      card.visible = false;
+      // then each tree on its own, against the same depth, carrying its index (mode 1's alpha is the tree)
+      meshes.forEach((m, ti) => {
+        const mm = m.material;
+        // the weld's own groups: the opaque material's triangles and the coverage material's
+        m.material = Array.isArray(mm) ? [zoneMat, zoneMatCut] : mm === fol ? zoneMatCut : zoneMat;
+        zoneMat.uniforms.tree.value = zoneMatCut.uniforms.tree.value = ti + 1;
+        m.visible = true;
+        renderer.render(scene, camera);
+        m.visible = false;
+        m.material = mm;
+      });
+      meshes.forEach((m) => { m.visible = true; });
+      card.visible = true;
       lampMeshes.forEach((m) => { m.visible = true; });
       renderer.autoClear = ac;
       renderer.setRenderTarget(null);
@@ -299,27 +336,30 @@ try {
     return out;
   };
 
-  const ARMS = (qs.get('arms') ?? 'off,before,fix,thick,fixNoAO,before2,sunBefore,sunFix,cards').split(',');
+  const CARD_ARMS = { cardsOak: 'oak', cardsQueen: 'queen', cardsSabal: 'sabal' };
+  const ARMS = (qs.get('arms') ?? 'off,before,fix,thick,fixNoAO,before2,sunBefore,sunFix,cardsOak,cardsQueen,cardsSabal').split(',');
   const setArm = (arm) => {
     q.aoEnabled = arm !== 'fixNoAO';
-    const cardsArm = arm === 'cards';
-    mesh.visible = !cardsArm; card.visible = !cardsArm;
+    const cardsArm = arm in CARD_ARMS;
+    meshes.forEach((m) => { m.visible = !cardsArm; }); card.visible = !cardsArm;
     cardA.visible = cardB.visible = cardsArm;
-    const k = arm === 'fix' || arm === 'fixNoAO' || arm === 'sunFix' || cardsArm ? LEAF_TRANSMIT : arm === 'thick' ? THICK : 0;
+    if (cardsArm) setCardTexel(zoneTexel[CARD_ARMS[arm]]);
+    // 'on' is the module's own derived k per species, so the page cannot hold a copy of it that drifts
+    const k = arm === 'fix' || arm === 'fixNoAO' || arm === 'sunFix' || cardsArm ? 'on' : arm === 'thick' ? THICK : 0;
     K.setLeafTransmit(fol, k);
     const sunArm = arm === 'sunBefore' || arm === 'sunFix';
     sun.visible = sunArm;
     // the pool: invisible in the sun arms (three then compiles no point loop, as at noon), intensity 0 in 'off'
     pool.update(camera.position, sunArm ? 0 : 1, camera);
     if (arm === 'off') for (const l of pool.lights) if (l.visible) l.intensity = 0;
-    return { arm, k: fol.userData.transmit, uniform: fol.userData.leafTransmitU.value, define: 'FOLIAGE_TRANSMIT' in fol.defines,
+    return { arm, k: fol.userData.transmit, uniform: fol.userData.leafTransmitU.value.toArray(), define: 'FOLIAGE_TRANSMIT' in fol.defines,
       ao: q.aoEnabled, sun: sun.visible, pointLights: pool.lights.filter((l) => l.visible).length,
       intensity: pool.lights.reduce((a, l) => a + (l.visible ? l.intensity : 0), 0) };
   };
 
   const project = (v) => { const p = v.clone().project(camera); return [(p.x * 0.5 + 0.5) * W, (1 - (p.y * 0.5 + 0.5)) * H]; };
-  const report = { species, shippedTransmit, k: { fix: LEAF_TRANSMIT, thick: THICK }, light: light.toArray(), globes: globes.map((g) => g.toArray()),
-    exposure: q.exposure, cams: {} };
+  const report = { species, shippedTransmit, k: { fix: LEAF_TRANSMIT, thick: THICK, demo: LEAF_TRANSMIT_DEMO }, zoneTexel,
+    light: light.toArray(), globes: globes.map((g) => g.toArray()), exposure: q.exposure, cams: {} };
   for (const cam of CAMS) {
     camera.fov = cam.fov;
     camera.position.set(...cam.pos);
@@ -332,7 +372,7 @@ try {
     const [idA, idB] = idPass();
     // top-down pixel arrays
     const zone = new Uint8Array(W * H), cutG = new Uint8Array(W * H), d3 = new Float32Array(W * H), ndl = new Float32Array(W * H),
-      dg = new Float32Array(W * H), nds = new Float32Array(W * H);
+      dg = new Float32Array(W * H), nds = new Float32Array(W * H), treeOf = new Int8Array(W * H).fill(-1);
     const sunDir = sun.position.clone().sub(sun.target.position).normalize();
     for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
       const s = ((H - 1 - y) * W + x) * 4, i = y * W + x;
@@ -340,6 +380,7 @@ try {
       if (!zc) continue;
       cutG[i] = zc > 4 ? 1 : 0;
       zone[i] = zc - (cutG[i] ? 4 : 0);
+      treeOf[i] = Math.round(half[idB[s + 3]]) - 1;
       const rx = half[idA[s]], ry = half[idA[s + 1]], rz = half[idA[s + 2]];
       const d = Math.hypot(rx, ry, rz);
       d3[i] = d;
@@ -477,9 +518,15 @@ try {
       cmp.litLeaf = litLeaf.length;
     }
     if (frames.fix && frames.thick) {
-      // the term is linear in k: on a back-lit leaf the fix over the thick leaf is k_fix / k_thick
-      const r = backLeaf.filter((i) => frames.thick.S[i] > 1e-6).map((i) => frames.fix.S[i] / frames.thick.S[i]).sort((a, b) => a - b);
-      cmp.linear = r.length ? { n: r.length, p10: r[Math.floor(r.length * 0.1)], p50: r[Math.floor(r.length / 2)], p90: r[Math.floor(r.length * 0.9)], want: LEAF_TRANSMIT / THICK } : null;
+      // the term is linear in k, PER SPECIES: on a back-lit leaf of a tree the fix over the thick leaf is that
+      // tree's species' k over k_thick. Every back-lit interior leaf pixel of the tree, within the lamp's reach.
+      cmp.linear = {};
+      species.forEach((sp, ti) => {
+        const r = leaf.filter((i) => treeOf[i] === ti && ndl[i] < -0.2 && frames.thick.S[i] > 1e-6).map((i) => frames.fix.S[i] / frames.thick.S[i]).sort((a, b) => a - b);
+        cmp.linear[sp] = r.length ? { n: r.length, p10: r[Math.floor(r.length * 0.1)], p50: r[Math.floor(r.length / 2)], p90: r[Math.floor(r.length * 0.9)], want: LEAF_TRANSMIT[sp] / THICK } : null;
+      });
+      cmp.treePx = species.map((sp, ti) => leaf.filter((i) => treeOf[i] === ti).length);
+      cmp.leafNoTree = leaf.filter((i) => treeOf[i] < 0).length;
     }
     if (frames.before && frames.before2) cmp.before2Moved = same(frames.before, frames.before2, all);
     if (frames.sunBefore && frames.sunFix) {
@@ -491,7 +538,7 @@ try {
       cmp.sunLitLeafS = v.length ? v[Math.floor(v.length / 2)] : null;
     }
     if (frames.off) cmp.offLeafMax = leaf.reduce((m, i) => Math.max(m, frames.off.S[i]), 0);
-    if (frames.cards) {
+    for (const [cardArm, sp] of Object.entries(CARD_ARMS)) if (frames[cardArm]) {
       // each card's pixels: inside its projected quad by 2 px, outside the globes' discs
       const quadMask = (cs) => {
         const sp = cs.map(project), m = new Uint8Array(W * H), idx = [];
@@ -524,14 +571,14 @@ try {
         const Pb = camPos.clone().addScaledVector(dir, tau), Pa = light.clone().multiplyScalar(2).sub(Pb);
         const [xa, ya] = project(Pa);
         const j = Math.floor(ya) * W + Math.floor(xa);
-        if (!(xa >= 0 && xa < W && ya >= 0 && ya < H) || !A.m[j] || !(frames.cards.S[j] > 0)) continue;
-        const want = LEAF_TRANSMIT * lamb / (lamb + ggx(Pa, camPos, cardFrame.nrm) * lum);
-        const got = frames.cards.S[i] / frames.cards.S[j];
+        if (!(xa >= 0 && xa < W && ya >= 0 && ya < H) || !A.m[j] || !(frames[cardArm].S[j] > 0)) continue;
+        const want = LEAF_TRANSMIT[sp] * lamb / (lamb + ggx(Pa, camPos, cardFrame.nrm) * lum);
+        const got = frames[cardArm].S[i] / frames[cardArm].S[j];
         ratios.push(got / want); exp.push(want); meas.push(got);
       }
       const qq = (v, p) => { const t = v.slice().sort((a, b) => a - b); return t.length ? t[Math.min(t.length - 1, Math.floor(t.length * p))] : null; };
-      cmp.cards = { a: A.idx.length, b: B.idx.length, pairs: ratios.length, p10: qq(ratios, 0.1), p50: qq(ratios, 0.5), p90: qq(ratios, 0.9),
-        expected50: qq(exp, 0.5), measured50: qq(meas, 0.5), cosA: leafCards.cosA, cosB: leafCards.cosB, rough: leafRough };
+      (cmp.cards ??= {})[sp] = { a: A.idx.length, b: B.idx.length, pairs: ratios.length, p10: qq(ratios, 0.1), p50: qq(ratios, 0.5), p90: qq(ratios, 0.9),
+        expected50: qq(exp, 0.5), measured50: qq(meas, 0.5), cosA: leafCards.cosA, cosB: leafCards.cosB, rough: leafRough, texel: zoneTexel[sp] };
     }
     camRep.cmp = cmp;
     report.cams[cam.name] = camRep;

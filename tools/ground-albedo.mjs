@@ -554,10 +554,13 @@ export const ARM_STATE = {
   // #144, A LEAF LIT FROM BEHIND (src/streetfurniture.js LEAF_TRANSMIT): the street lamps' light a back-lit
   // leaf sends out of the face turned away from them, pushed through __district.setLeafTransmit. leaf0 is
   // the build before #144 bit for bit (no injection; tools/canopy-lamp.mjs renders the switch off, on and
-  // off again, max |d| 0) and is what ships; leaf1 is the derived tau / rho a blind pair compares. 'on'
-  // rather than the number, so the arm reads the module's constant and cannot drift from it.
+  // off again, max |d| 0) and is what ships. leaf1 is round 1's candidate, the model's demonstration leaf on
+  // every species ('demo', 0.905), which #144's first blind pair (g144b) was shot at; leaf2 is round 2's, one
+  // k per species off the measured stand-ins ('on'). Words rather than numbers, so an arm reads the module's
+  // constants and cannot drift from them.
   leaf0: { albedo: null, skyProxy: false, nightGlowLux: 0, leafTransmit: 0 },
-  leaf1: { albedo: null, skyProxy: false, nightGlowLux: 0, leafTransmit: 'on' },
+  leaf1: { albedo: null, skyProxy: false, nightGlowLux: 0, leafTransmit: 'demo' },
+  leaf2: { albedo: null, skyProxy: false, nightGlowLux: 0, leafTransmit: 'on' },
 };
 
 /**
