@@ -7460,7 +7460,7 @@ response by hour on its own page (`tools/car-detail.html` draws the fleet's lamp
 draws a parked car's headlamps at noon), and a photographed lamp in sun to set the target against, the way
 `glass-census` set the glazing's.
 
-### #144 MEASURED; THE PHYSICAL TERM BUILT, GATED AND SHIPPED OFF FOR ITS BLIND PAIR — a leaf a street lamp lit from behind read exactly 0; the corridor's dark ring is leaves IN FRONT of a globe with no light of its own, and fivepoints' lamp holds no light at all
+### #144 MEASURED AND BLIND-REVIEWED; THE TERM SHIPS OFF AND A SPECIES ROUND IS OPEN (a slight preference for it in corridor, none at fivepoints, and a silhouette cost the reviewer measured) — a leaf a street lamp lit from behind read exactly 0; the corridor's dark ring is leaves IN FRONT of a globe with no light of its own, and fivepoints' lamp holds no light at all
 **In five lines.** The corridor's "lamp hidden in the canopy" is lamp 284's INNER globe, the pavement twin,
 which carries no light by design (#136/#140); the light is at the outer globe 3.2 m away. Every leaf pixel in
 the reviewer's near ring stands in front of that globe (1,046 of 1,046) and 91% are turned away from the
@@ -7616,7 +7616,48 @@ pair). Corridor night moves 113,645 pixels brighter and 0 darker; dusk is invisi
 traffic-on fivepoints dusk pair 0 pixels brighter). The build's corridor night frame is byte-identical to the
 district probe's traffic-off frame, which is the registration check. Blind set: `node tools/blind-compare.mjs
 g144 g144b --only night --force` (the fivepoints pair is near-null, which is the finding there) — two pairs in
-`docs/shots/blind/`, the key in `docs/shots/blind-key-g144-g144b.json`, not read. Not yet reviewed.
+`docs/shots/blind/`, the key in `docs/shots/blind-key-g144-g144b.json`, not read by the builder. Reviewed blind on
+2026-11-29, below.
+
+**The blind review (2026-11-29).** One fenced reviewer, the two night pairs, told only that two builds differ.
+Decoded with `blind-compare --reveal g144 g144b`: corridor A = g144b, fivepoints B = g144b. Unprompted, it found
+the change to be leaves only (sky, facades, road, cars and globes byte-identical; bark 0 of 40 pixels and 6 of 156
+by one level), with nothing moved (every changed pixel of a pair has one sign), warm (the added light's R/G 1.875
+in corridor, 1.880 at fivepoints), largest on the darkest leaves (x2.64 down to x1.05 in corridor) and falling
+off from the lamps (+8.0e-3 display-linear 45-80 px from the globe at (973,297), +5.1e-3 at 80-130, +3.0e-3 at
+130-200). Corridor: 286,332 pixels differ, 87,630 by more than 8 levels, max 132. Fivepoints: 6,636, max 22,
+"not visible at 1x or at 5.5x". From the image content alone it worked out that corridor-A and fivepoints-B
+were one build (direction, colour, structure and placement of the change agreeing).
+
+    pair         preferred            strength
+    corridor     the candidate        slight
+    fivepoints   neither              (below visibility: 31 near-black crown tiles of 59 against 35)
+
+For the term, in corridor: the centre crown's half away from the lamps no longer reads as flat black cards
+beside lit ones (8x8 tiles near black, 11 of 239 in the build against 1 with the term; tile-to-tile jumps of
+more than two stops 12.4% against 7.8%), and leaves beside lit bark go from about 80x darker than the bark to
+about 24x. Against it, measured: dim canopy with no lamp near it in frame loses its silhouette — 450 px or more
+from any lamp, 36.5% of the near-edge leaf pixels are brighter than the sky beside them against 7.8% in the
+build (one card at 447..547, 137..217 reads 1.02x the sky against 0.38x), so the cards show as olive sheets;
+the cards' texture reads harder (neighbour jumps over 16 levels +19% in the top canopy, +32% mid-left); and the
+lit crown stands out less (21x the canopy median against 33x).
+
+In BOTH arms: flat leaf cards with straight edges (#147's second bullet, by inspection only — its line fit
+could not be validated against a control); near-black blotches (18.2% of the top canopy box 640..1350, 0..300
+has every channel under 8 in the build, 12.7% with the term); leaves far darker than the branch they hang on;
+and the two nearest, largest globes at (973,297) and (1103,298) barely lighting the leaves round them (8.3e-3
+in the build, 1.6e-2 with the term, against 1.9e-2 to 5.0e-2 over the lower globes) — this entry's own
+complaint, at two more lamps, with the caveat that one frame cannot place those leaves at the globes' depth.
+Checked and not a defect: the leaves' khaki, which divided by the lamp light read off the asphalt beside them
+is 0.66 : 1 : 0.65 — green leaves under orange light.
+
+**So the term stays OFF and the next round is the species.** What the reviewer weighed is the thin
+demonstration leaf's k 0.905; the street's trees are thick evergreens at 0.24-0.45 in the same model (below),
+and the cost it measured — dim canopy far from a lamp lifted to the sky's level — scales with k. A slight
+preference in one pair of two, with a measured cost, is not the bar #142 and #145 shipped at (4 of 4, 6 of 6).
+Open: k per species, derived rather than picked; a second pair whose gate includes the reviewer's silhouette
+count (near-edge leaf brighter than the sky beside it, far from lamps) and its near-black tile count; and
+whether the two nearest corridor globes hold a LightPool slot at that camera, unmeasured.
 
 **Gates.** mutation-sweep's offline list, run one by one: 62 of 62 at c97af72 in 456 s, and after
 merging the working branch (#142 round 2) 66 of 66 at eb4d549 in 563 s. `boot-check` (port 8303): PASS, 128
