@@ -7,8 +7,11 @@
 // with a geometry ID pass instead of a reading of the picture, so a leaf is a leaf and the sky is the sky:
 //
 //   SILHOUETTE   leaf pixels with a sky pixel among their 8 neighbours (the canopy's outline against the sky),
-//                at least LAMP_FAR_PX from every lamp globe in frame; the fraction of them whose displayed linear
-//                luma is above the mean of the sky pixels within SKY_R of them (at least SKY_MIN of those).
+//                at least LAMP_FAR_PX from every lamp globe a viewer can SEE in frame; the fraction of them whose
+//                displayed linear luma is above the mean of the sky pixels within SKY_R of them (at least SKY_MIN).
+//                "Can see" is in frame AND not hidden: the corridor at night projects 694 globe centres into the
+//                frame, most of them behind buildings and crowns, and 450 px round every one of them is the whole
+//                frame — and a globe behind a crown is the light that lifts it, not a lamp a viewer can point to.
 //   NEAR-BLACK   8 x 8 tiles of the frame's own grid that are crown (at least CROWN_MIN of the 64 pixels leaf);
 //                the count whose leaf pixels' mean max channel is under NEAR_BLACK (sRGB bytes), and the share
 //                of crown leaf pixels with every channel under it.
@@ -40,8 +43,8 @@ export const LAMP_FAR_PX = 450;
 export const SKY_R = 3, SKY_MIN = 3;
 /** "every channel under 8" (the reviewer's blotch statistic), on the frame's own 8 x 8 grid. */
 export const TILE = 8, CROWN_MIN = 48, NEAR_BLACK = 8;
-/** Pixel classes in the ID mask. */
-export const SKY = 0, LEAF = 1, OTHER = 2;
+/** Pixel classes in the ID mask. GLOBE is a sample point on a globe that survived the depth test: not sky, not leaf. */
+export const SKY = 0, LEAF = 1, OTHER = 2, GLOBE = 3;
 /**
  * A TIE IS NOT BRIGHTER. The sky's mean is a float sum divided by its count, and n identical lumas summed and
  * divided can land an ulp under the value itself, so a leaf at exactly the sky's level read brighter (the
@@ -58,7 +61,7 @@ for (let i = 0; i < 256; i++) { const c = i / 255; DEC[i] = c <= 0.04045 ? c / 1
  * Measure one displayed frame against its ID mask.
  * @param {{W:number, H:number, ch:number, px:Uint8Array|Buffer, cls:Uint8Array, lamps:number[][]}} f
  *   px is the frame top-down at `ch` bytes a pixel (readPNG's `channels`: 3 for these screenshots), cls one
- *   class a pixel, lamps the projected globes in frame.
+ *   class a pixel, lamps the projected centres of the globes a viewer can see (visibleGlobes).
  */
 export function measure(f) {
   const { W, H, ch, px, cls, lamps } = f;
@@ -127,6 +130,31 @@ export function measure(f) {
   };
 }
 
+/**
+ * THE GLOBES A VIEWER CAN SEE, off the mask's GLOBE pixels. The page draws five one-pixel points on each globe whose
+ * centre projects into the frame — on its sphere toward the eye, at the centre and 0.6 r up, down, left and right —
+ * against the depth of everything else, writing none; a globe is visible if any of its points survived. A sample is
+ * read at its own pixel or one beside it, because a window position exactly on a pixel edge rounds the rasteriser's
+ * way and the page projects in doubles where the GPU does not. Two globes within a pixel of each other can share a
+ * marker, and that cannot move the far set: their exclusion circles are the same circle.
+ * @param {{samples:number[][]}[]} globes  samples in top-down pixel coordinates
+ */
+export function visibleGlobes(globes, cls, W, H) {
+  if (!Array.isArray(globes)) throw new Error('leaf-silhouette: the globes are not a list');
+  if (!cls || cls.length !== W * H) throw new Error(`leaf-silhouette: the mask is ${cls?.length} pixels, not ${W * H}`);
+  return globes.filter((g) => {
+    if (!g || !Array.isArray(g.samples) || !g.samples.length) throw new Error(`leaf-silhouette: globe ${g?.lamp}/${g?.globe} has no sample points`);
+    return g.samples.some(([x, y]) => {
+      if (!Number.isInteger(x) || !Number.isInteger(y)) throw new Error(`leaf-silhouette: a sample at (${x}, ${y}) is not a pixel`);
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        const xx = x + dx, yy = y + dy;
+        if (xx >= 0 && yy >= 0 && xx < W && yy < H && cls[yy * W + xx] === GLOBE) return true;
+      }
+      return false;
+    });
+  });
+}
+
 /** Pixels two frames differ on (any channel), and how many of those are a leaf pixel or within `r` px of one. */
 export function moved(a, b, W, H, ch, cls, r = 2) {
   if (a.length !== b.length || a.length !== W * H * ch) throw new Error('leaf-silhouette: frames of different sizes');
@@ -171,7 +199,10 @@ export function verdict(rep) {
     const set = (k) => (a[k] && a[k].set) || {};
     check(`${name}: the subject is in frame — at least ${MIN_EDGE} outline leaf pixels against the sky ${LAMP_FAR_PX} px from every lamp, ${MIN_TILES} crown tiles, a lamp`,
       fin(S('build').far) && S('build').far >= MIN_EDGE && fin(T('build').crown) && T('build').crown >= MIN_TILES && fin(fr.lamps) && fr.lamps >= 1,
-      `${S('build').far} far outline pixels, ${T('build').crown} crown tiles, ${fr.lamps} lamp globes in frame`);
+      `${S('build').far} far outline pixels, ${T('build').crown} crown tiles, ${fr.lamps} lamp globes a viewer can see`);
+    check(`${name}: the lamps are the globes a viewer can see — at least one, and fewer than every globe whose centre projects into the frame (the occlusion test is not a no-op)`,
+      fin(fr.lamps) && fin(fr.lampsAll) && fr.lamps >= 1 && fr.lamps < fr.lampsAll,
+      `${fr.lamps} visible of ${fr.lampsAll} in frame, ${fr.lampsLit} of them on a lamp holding a light`);
     check(`${name}: one frame — the control (the build again, shot last) is byte-identical to the first build arm`,
       fr.control && fr.control.n === 0, `${fr.control?.n} pixels differ, max ${fr.control?.maxD}`);
     check(`${name}: every arm landed — round 1's k is 0.905 on all three species and round 2's one k per species, read back off the material`,
@@ -198,7 +229,7 @@ export function goodReport() {
   const s = (frac, p50) => ({ edge: 9000, far: 3000, thin: 40, brighter: Math.round(frac * 3000), frac, ratio: { p10: p50 / 3, p50, p90: p50 * 2 } });
   const t = (nb, u) => ({ crown: 239, nearBlack: nb, crownLeaf: 239 * 60, under8: u });
   const V = (k) => ({ value: typeof k === 'number' ? { oak: k, queen: k, sabal: k } : k });
-  const fr = () => ({ lamps: 6, control: { n: 0, nearLeaf: 0, maxD: 0 }, arms: {
+  const fr = () => ({ lamps: 6, lampsAll: 40, lampsLit: 4, control: { n: 0, nearLeaf: 0, maxD: 0 }, arms: {
     build: { set: V(0), silhouette: s(0.078, 0.38), tiles: t(11, 0.182) },
     round1: { set: V(0.905), silhouette: s(0.365, 1.02), tiles: t(1, 0.127) },
     species: { set: V({ oak: 0.45, queen: 0.637, sabal: 0.288 }), silhouette: s(0.2, 0.7), tiles: t(4, 0.15) },
@@ -289,10 +320,37 @@ if (SELFTEST) {
     `${m0.silhouette.brighter} -> ${ml.silhouette.brighter}`);
   const mv = moved(f.px, lifted.px, W, H, ch, f.cls, 0);
   t('and the frames differ on exactly the leaf pixels, all of them leaf', mv.n === W * 200 && mv.nearLeaf === mv.n && mv.maxD === 15, JSON.stringify(mv));
+  // a globe is not sky: under a run of GLOBE pixels the leaves lose their outline
+  const fg = { ...f, cls: f.cls.slice() };
+  for (let x = 0; x < 10; x++) fg.cls[99 * W + x] = GLOBE;
+  const mgl = measure(fg);
+  t('a globe pixel is not sky: the leaves under a ten-pixel globe are no longer outline (x 0..8; x 9 still sees the sky at a corner)',
+    mgl.silhouette.edge === W - 9, `${mgl.silhouette.edge} outline pixels (want ${W - 9})`);
+  // ---- WHICH GLOBES COUNT: the ones a viewer can see, off the mask's GLOBE pixels
+  const gm = new Uint8Array(W * H);
+  const mark = (x, y) => { gm[y * W + x] = GLOBE; };
+  const five = (x, y) => [[x, y], [x + 2, y], [x - 2, y], [x, y - 2], [x, y + 2]];
+  const gl = [
+    { lamp: 1, samples: five(100, 100) },  // its centre survives
+    { lamp: 2, samples: five(300, 100) },  // only its left sample survives: partly hidden is still in sight
+    { lamp: 3, samples: five(500, 100) },  // nothing survives: hidden
+    { lamp: 4, samples: five(700, 100) },  // a marker one pixel off its centre sample (the rasteriser's rounding)
+    { lamp: 5, samples: five(900, 100) },  // markers two pixels off every sample: hidden
+    { lamp: 6, samples: five(0, 0) },      // on the frame's corner, two samples outside it
+  ];
+  mark(100, 100); mark(298, 100); mark(701, 101); mark(904, 100); mark(900, 104); mark(0, 0);
+  const seen = visibleGlobes(gl, gm, W, H).map((g) => g.lamp);
+  t('a globe is in sight if any of its five points survived, read at its pixel or one beside it, and hidden otherwise',
+    JSON.stringify(seen) === JSON.stringify([1, 2, 4, 6]), `visible ${JSON.stringify(seen)} (want [1,2,4,6])`);
+  let gthrew = 0;
+  try { visibleGlobes([{ lamp: 7, samples: [[10.5, 3]] }], gm, W, H); } catch { gthrew++; }
+  try { visibleGlobes([{ lamp: 8, samples: [] }], gm, W, H); } catch { gthrew++; }
+  try { visibleGlobes(gl, new Uint8Array(5), W, H); } catch { gthrew++; }
+  t('KNOWN-BAD: a sample that is not a pixel, a globe with no samples and a mask of the wrong size all throw', gthrew === 3, `${gthrew} of 3 threw`);
   // ---- THE VERDICT on doctored reports
   const good = goodReport();
   const vg = verdict(good);
-  const N = 1 + FRAMINGS.length * 5;
+  const N = 1 + FRAMINGS.length * 6;
   t('the shipped build\'s numbers pass every check', vg.every((c) => c.ok), vg.filter((c) => !c.ok).map((c) => c.name).join(' | '));
   t(`the verdict has ${N} checks on a good report, and the same on an EMPTY one, every one failing`,
     vg.length === N && verdict({}).length === N && verdict({}).every((c) => !c.ok) && verdict(null).length === N, `${vg.length} / ${verdict({}).length}`);
@@ -307,6 +365,8 @@ if (SELFTEST) {
   bad('no outline far from the lamps (an empty subject cannot pass the ordering)', both((fr) => { for (const a of Object.values(fr.arms)) { a.silhouette.far = 0; a.silhouette.frac = null; } }),
     ['subject is in frame', 'silhouette cost']);
   bad('the frame moved between the build and its control (traffic, a cloud, a streamed chunk)', both((fr) => { fr.control.n = 412; }), ['one frame']);
+  bad('the occlusion test is a no-op (every globe whose centre is in frame counted as one a viewer can see)', both((fr) => { fr.lamps = fr.lampsAll; }), ['lamps are the globes']);
+  bad('no globe in sight', both((fr) => { fr.lamps = 0; }), ['subject is in frame', 'lamps are the globes']);
   bad('round 2\'s arm landed one k on all three species', both((fr) => { fr.arms.species.set.value = { oak: 0.45, queen: 0.45, sabal: 0.45 }; }), ['every arm landed']);
   bad('round 2 costs MORE silhouette than round 1 (a k above the demonstration leaf\'s)', both((fr) => { fr.arms.species.silhouette.frac = 0.5; }), ['silhouette cost']);
   bad('the term darkened the outline (a sign flipped)', both((fr) => { fr.arms.species.silhouette.frac = 0.01; }), ['silhouette cost']);
@@ -381,20 +441,6 @@ if (IS_MAIN && !SELFTEST) {
     const K = SF.__kit, D = __district, F = D.furniture, R = D.renderer, scene = D.scene;
     const propSet = new Set(F.propMeshes);
     window.__sil = {
-      lamps() {
-        const cam = D.camera; cam.updateMatrixWorld();
-        const m = new THREE.Matrix4(), out = [];
-        for (let i = 0; i < F.heads.count; i++) {
-          F.heads.getMatrixAt(i, m);
-          for (const g of SF.LAMP_GLOBES) {
-            const v = new THREE.Vector3(g.x, g.y, g.z).applyMatrix4(m), p = v.clone().project(cam);
-            if (p.z < -1 || p.z > 1) continue;
-            const sx = (p.x * 0.5 + 0.5) * innerWidth, sy = (1 - (p.y * 0.5 + 0.5)) * innerHeight;
-            if (sx >= 0 && sx < innerWidth && sy >= 0 && sy < innerHeight) out.push([+sx.toFixed(1), +sy.toFixed(1), i]);
-          }
-        }
-        return out;
-      },
       mask() {
         const cam = D.camera; cam.updateMatrixWorld();
         const W = innerWidth, H = innerHeight;
@@ -427,21 +473,59 @@ if (IS_MAIN && !SELFTEST) {
         });
         R.render(scene, cam);
         for (let i = t2.length - 1; i >= 0; i--) t2[i][0][t2[i][1]] = t2[i][2];
+        // pass 3: THE GLOBES A VIEWER CAN SEE. The head geometry draws nothing without its impostor patch
+        // (buildGlobeCards: "the patch is the geometry"), so passes 1 and 2 hold every occluder and no globe. Five
+        // one-pixel points on each globe whose centre projects into the frame, on its sphere toward the eye — the
+        // centre and 0.6 r up, down, left and right — against that depth, writing none of it; a point that survives
+        // sets green, which nothing in passes 1 and 2 writes. Node decides which globes are in sight (visibleGlobes).
+        const right = new THREE.Vector3().setFromMatrixColumn(cam.matrixWorld, 0);
+        const up = new THREE.Vector3().setFromMatrixColumn(cam.matrixWorld, 1);
+        const pool = D.lightPool, hm = new THREE.Matrix4(), c = new THREE.Vector3(), e = new THREE.Vector3(), p = new THREE.Vector3(), q = new THREE.Vector3();
+        const globes = [], pts = [];
+        for (let i = 0; i < F.heads.count; i++) {
+          F.heads.getMatrixAt(i, hm);
+          const scale = hm.getMaxScaleOnAxis();
+          SF.LAMP_GLOBES.forEach((g, k) => {
+            c.set(g.x, g.y, g.z).applyMatrix4(hm);
+            p.copy(c).project(cam);
+            if (!(p.z >= -1 && p.z <= 1)) return;
+            const sx = (p.x * 0.5 + 0.5) * W, sy = (1 - (p.y * 0.5 + 0.5)) * H;
+            if (!(sx >= 0 && sx < W && sy >= 0 && sy < H)) return;
+            const r = g.r * scale;
+            e.copy(cam.position).sub(c).normalize();
+            const samples = [];
+            for (const [u, v] of [[0, 0], [0.6, 0], [-0.6, 0], [0, 0.6], [0, -0.6]]) {
+              q.copy(c).addScaledVector(right, u * r).addScaledVector(up, v * r).addScaledVector(e, r * Math.sqrt(1 - u * u - v * v));
+              pts.push(q.x, q.y, q.z);
+              q.project(cam);
+              samples.push([Math.floor((q.x * 0.5 + 0.5) * W), H - 1 - Math.floor((q.y * 0.5 + 0.5) * H)]);
+            }
+            globes.push({ lamp: i, globe: k, sx: +sx.toFixed(1), sy: +sy.toFixed(1), dist: +c.distanceTo(cam.position).toFixed(1),
+              slot: pool ? pool.assigned.indexOf(i) : null, samples });
+          });
+        }
+        const ptsGeo = new THREE.BufferGeometry();
+        ptsGeo.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+        const ptsMat = new THREE.PointsMaterial({ color: new THREE.Color(0, 1, 1), size: 1, sizeAttenuation: false, depthTest: true, depthWrite: false, toneMapped: false, fog: false });
+        const ptsScene = new THREE.Scene();
+        ptsScene.add(new THREE.Points(ptsGeo, ptsMat));
+        R.render(ptsScene, cam);
+        ptsGeo.dispose(); ptsMat.dispose();
         const buf = new Uint16Array(W * H * 4);
         R.readRenderTargetPixels(rt, 0, 0, W, H, buf);
         R.setRenderTarget(null);
         scene.background = bg; R.autoClear = ac; R.shadowMap.autoUpdate = au;
         rt.dispose(); otherMat.dispose(); zoneMat.dispose();
-        // half floats: 0x3c00 is 1.0; the class is the channel that holds it, top-down
+        // half floats: 0x3c00 is 1.0; the class is the channel that holds it, top-down (a surviving globe point first)
         const cls = new Uint8Array(W * H);
-        const counts = [0, 0, 0];
+        const counts = [0, 0, 0, 0];
         for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-          const s = ((H - 1 - y) * W + x) * 4, c = buf[s] === 0x3c00 ? 1 : buf[s + 2] === 0x3c00 ? 2 : 0;
-          cls[y * W + x] = c; counts[c]++;
+          const s = ((H - 1 - y) * W + x) * 4, k = buf[s + 1] === 0x3c00 ? 3 : buf[s] === 0x3c00 ? 1 : buf[s + 2] === 0x3c00 ? 2 : 0;
+          cls[y * W + x] = k; counts[k]++;
         }
         let b64 = '';
         for (let i = 0; i < cls.length; i += 32768) b64 += String.fromCharCode(...cls.subarray(i, i + 32768));
-        return { W, H, counts, cls: btoa(b64) };
+        return { W, H, counts, cls: btoa(b64), globes };
       },
     };
   });
@@ -452,11 +536,16 @@ if (IS_MAIN && !SELFTEST) {
     await settleFrames(page, FRAME_SETTLE, `camera ${name}`);
     await page.evaluate(() => __district.setTimeOfDay('night'));
     await settleFrames(page, FRAME_SETTLE, 'tod night');
-    const lamps = await page.evaluate(() => __sil.lamps());
     const mk = await page.evaluate(() => __sil.mask());
     const cls = Uint8Array.from(Buffer.from(mk.cls, 'base64'));
-    console.log(`${name}: mask sky ${mk.counts[0]}, leaf ${mk.counts[1]}, other ${mk.counts[2]}; ${lamps.length} lamp globes in frame`);
-    const fr = { lamps: lamps.length, lampPx: lamps, mask: mk.counts, arms: {} };
+    const vis = visibleGlobes(mk.globes, cls, mk.W, mk.H);
+    const lamps = vis.map((g) => [g.sx, g.sy]);
+    const lit = vis.filter((g) => g.slot >= 0);
+    console.log(`${name}: mask sky ${mk.counts[0]}, leaf ${mk.counts[1]}, other ${mk.counts[2]}, globe points ${mk.counts[3]};`
+      + ` ${vis.length} lamp globes a viewer can see of ${mk.globes.length} in frame (${lit.length} on a lamp holding a light):`
+      + ` ${vis.slice().sort((a, b) => a.dist - b.dist).slice(0, 12).map((g) => `#${g.lamp}.${g.globe}@${g.dist}m(${g.sx},${g.sy})${g.slot >= 0 ? 's' + g.slot : ''}`).join(' ')}`);
+    const fr = { lamps: vis.length, lampsAll: mk.globes.length, lampsLit: lit.length, lampPx: lamps, mask: mk.counts,
+      globesVisible: vis.map(({ samples, ...g }) => g), arms: {} };
     const frames = {};
     for (const arm of ARMS) {
       const set = await page.evaluate((k) => __district.setLeafTransmit(k), arm.k);
@@ -467,7 +556,7 @@ if (IS_MAIN && !SELFTEST) {
       const img = readPNG(file);
       if (img.width !== mk.W || img.height !== mk.H) throw new Error(`${file} is ${img.width} x ${img.height}, the mask ${mk.W} x ${mk.H}`);
       frames[arm.name] = img;
-      const m = measure({ W: img.width, H: img.height, ch: img.channels, px: img.data, cls, lamps: lamps.map(([x, y]) => [x, y]) });
+      const m = measure({ W: img.width, H: img.height, ch: img.channels, px: img.data, cls, lamps });
       fr.arms[arm.name] = { set, file, ...m };
       console.log(`  ${arm.name.padEnd(8)} k ${JSON.stringify(set.value)}: outline leaves above the sky ${m.silhouette.brighter} of ${m.silhouette.far}`
         + ` (${m.silhouette.frac == null ? '-' : (m.silhouette.frac * 100).toFixed(2)}%), leaf/sky p50 ${m.silhouette.ratio.p50?.toFixed(3)};`
