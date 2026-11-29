@@ -7787,6 +7787,337 @@ response by hour on its own page (`tools/car-detail.html` draws the fleet's lamp
 draws a parked car's headlamps at noon), and a photographed lamp in sun to set the target against, the way
 `glass-census` set the glazing's.
 
+### #144 OPEN, ROUND 2 BUILT, NOT YET BLIND-REVIEWED: THE BACK-LIT LEAF TERM AT EACH SPECIES' OWN k, OFF THE MEASURED LEAVES OF ITS NEAREST DOCUMENTED RELATIVE (oak 0.450, queen 0.637, sabal 0.288; round 1's was 0.905), STILL SHIPPING OFF — and the corridor's two nearest globes are one lamp that holds a light; the dark leaves round them are the ones turned away from it
+**In brief.** Round 1's k was PROSPECT-D's demonstration leaf, 0.905, the thin end; this street's trees are
+thick evergreens with no published leaf optics of their own, so each takes its nearest documented relative's MEASURED
+reflectance and transmittance (39 leaves, committed) through leaf-optics' own method: oak 0.450, queen 0.637 (two
+leaves), sabal 0.288. The term carries all three for nothing — every leaf in the district is one material and each
+species cuts its leaves from its own stencil rows. The reviewer's two costs are an instrument now, read on exactly
+the new pair's frames: at the species k the far canopy edge pays 55% of round 1's silhouette cost (+4.26 points
+against +7.71) and 69% of round 1's near-black tiles still go, and the reviewer's own card stays a silhouette at
+0.66x the sky where round 1 put it at 0.96x. The two globes the reviewer named are lamp 283's pair,
+holding slot 8; it lights every leaf round them that faces it and none of the 58% turned away, which stand 8.6-8.9 m
+in front of it — the back-lit case itself, not a missing slot. The off arm is the build before, bit for bit, and the term ships off until the
+blind pair g144c / g144d says otherwise.
+
+**k per species, derived.** No published reflectance-and-transmittance spectrum or PROSPECT
+inversion exists that I could find for Quercus virginiana, Sabal palmetto or Syagrus romanzoffiana, so each takes its
+nearest documented relative off a dataset that publishes R AND T for the same leaf (nearest by leaf form first, then by
+phylogeny), and its k is the median over that relative's leaves of `tools/leaf-optics.mjs`'s own luminance-weighted
+tau / rho, equal-energy, 400-700 nm. The 39 leaves are committed at 5 nm in `reference/leaf-optics/stand-ins.json`
+with their sources; each reproduces its own 1 nm value, off the full published spectrum, to 0.18% at worst.
+
+    street species                stand-in (relation)                                   source          leaves  k
+    oak    Quercus virginiana     Quercus chrysolepis, canyon live oak (sect. Protobalanus) HyspIRI 2013-14   5   0.450
+           (sect. Virentes)       Quercus ilex, holm oak (subg. Cerris), one sphere        ANGERS 2003       2   0.432
+                                  Quercus wislizeni, interior live oak (sect. Lobatae)     HyspIRI           7   0.884
+    queen  Syagrus romanzoffiana  Attalea rostrata, same subtribe Attaleinae (pinnate)     NGEE Panama 2022  2   0.637
+    sabal  Sabal palmetto         Chamaerops humilis, coryphoid FAN palm, one sphere       LOPEX93           5   0.288
+           (Coryphoideae)         Phoenix dactylifera, pinnate coryphoid                   HyspIRI           8   0.100
+    the contrast                  Quercus pubescens, deciduous downy oak, one sphere       LOPEX93          10   0.996
+    round 1                       PROSPECT-D's demonstration leaf, N 1.5                   the model         -   0.905
+
+Per leaf: chrysolepis 0.414 0.440 0.450 0.451 0.547; ilex 0.425 0.439; wislizeni 0.692 0.833 0.852 0.884 0.936 1.067
+1.136; Attalea 0.554 0.720; Chamaerops 0.258 0.282 0.288 0.337 0.353; Phoenix 0.034 0.074 0.078 0.079 0.122 0.131 0.138
+0.245; pubescens 0.685-1.337.
+
+- **The oak.** No Virentes oak has published R and T. Of the three documented evergreen oaks, Protobalanus is the nearest
+  section to Virentes — phylogenomic analyses put the American oak clade's first split between sect. Lobatae and the rest
+  (Manos & Hipp 2021, Forests 12:786), and Q. ilex is the Old World subgenus Cerris — so Q. chrysolepis stands in. The
+  rule does not move the value: the median of all three evergreen oaks is 0.450 as well. The sphere-measured Q. ilex
+  (0.432) and the clip-measured Q. chrysolepis (0.450) agree.
+- **The queen.** Attalea is the one documented palm of Syagrus' own subtribe, with a pinnate leaf like the queen's: two
+  canopy-crane gas-exchange leaves (PNM, 2022-01-27). The other documented pinnate palms are farther (Arecoideae, other
+  tribes): Socratea exorrhiza 0.887 young and 0.158 mature (San Lorenzo 2020), Roystonea borinquena 0.142-0.657 on five
+  old leaves (Puerto Rico 2017).
+- **The sabal.** The documented coryphoids are a fan palm (Chamaerops, measured in one sphere) and a pinnate one
+  (Phoenix, a leaf clip, desert-grown and glaucous); the sabal's leaf is a costapalmate fan, so Chamaerops stands in.
+  Both coryphoids are below every other stand-in, and taking both would read 0.194.
+- **Where round 1's leaf sits.** The deciduous downy oak in LOPEX93's own sphere reads 0.996 and the demonstration leaf
+  0.905: the thin-leaf end. The sphere stand-ins carry their datasets' own PROSPECT N 1.75-2.43, the thick end of
+  round 1's sensitivity table; the demonstration leaf is N 1.5.
+- **PROSPECT forward, as a cross-check rather than a source.** Fed each sphere leaf's own published N and extracted
+  pigments (anthocyanins unmeasured in both sets, run at 0), PROSPECT-D reads x0.83-1.06 of the measured ratio for
+  Chamaerops, x0.71-1.12 for the downy oak and x0.62 for Q. ilex. So "an inversion's N and pigments" would have been
+  the weaker of the two routes the brief allowed; the measured spectra are what the values stand on
+  (`node tools/leaf-optics.mjs --prospect <prospect_d_spectra.txt>` prints the table).
+
+Sources: ANGERS (Jacquemoud, Bidel, Francois & Pavan 2003, EcoSIS), LOPEX93 (Hosgood et al. 1994, JRC, EcoSIS), the
+UW-BNL NASA HyspIRI campaign (Serbin et al. 2019, EcoSIS, CC-BY), NGEE-Tropics Panama 2022 (Davidson et al. 2022,
+ESS-DIVE NGT0193), with San Lorenzo 2020 (NGT0176) and Puerto Rico 2017 (Serbin et al. 2018, doi 10.15486/ngt/1495206)
+read for the other palms. Licences and methods are in the JSON.
+
+**What the values do not know.**
+- *The instrument, for three of the six stand-ins.* HyspIRI and NGEE measure R with a leaf clip (bi-conical, black
+  backing) and T in an integrating sphere. On the three leaves of that campaign measured both ways (Persea americana,
+  SCRec plot 5) the clip reads 0.81, 0.99 and 0.95 of the sphere's luminance reflectance, so a clip-based k reads 1-23%
+  high; Potuckova et al. 2016 (Sensors 16:1801, 72 tobacco leaves, 450-1800 nm) put a contact probe against a sphere at a
+  median +0.7% / -1.3%. Not corrected: n is 3 on one species, and the oak's two instruments agree.
+- *The number of leaves.* Attalea is two. A palm's leaf-to-leaf spread in these sets is up to x5.6 (Socratea young
+  against mature), so 0.637 is a two-leaf median and nothing more.
+- *The hue* (one scalar on the authored colour, as in round 1), and *which reflectance rho is*: every ratio here divides
+  by the hemispherical reflectance, which includes the leaf's surface (specular) part, while three draws that part with
+  its own GGX lobe, so the authored colour is nearer the body reflectance and tau / rho_body would be higher. Not priced.
+
+**Per species, in this build: it can, for nothing.** The district's leaves are all drawn by ONE coverage material
+(`foliageMaterial`, every tier, every bucket), and each species cuts its leaves from its own rows of the stencil — the
+oak's stamps rows 0-191, the queen's comb 288-351, the sabal's fan 352-415 — so the row a fragment samples says whose
+leaf it is. The uniform becomes a `vec3` (LEAF_SPECIES order: oak, queen, sabal) and the shader selects by the row,
+written from the module's own zone constants (`leafSpeciesOfRow` is the same rule in JS). No attribute, material, texture
+or draw call is added; the cost is one multiply and at most five compare-selects per point light per leaf fragment, and
+only while the term is on (not timed: SwiftShader frame times are not a performance result). The planter shrubs that also
+use the foliage colour sit on stencil row 255 and are drawn by the opaque material, which the term never reaches.
+`'on'` is now the per-species LEAF_TRANSMIT; `'demo'` is round 1's 0.905 on all three (LEAF_TRANSMIT_DEMO, kept because
+round 1's blind pair stands on it); the host passes the word through to the module rather than mapping it.
+
+**The off arm is the build before, bit for bit**, measured rather than argued: one probe page, copied unchanged into the
+base commit (d930efa) and into round 2, rendering lamp 284's two palms under its light through the real LightPool and
+PostStack at night with the foliage material made as the district makes it. Displayed frame, HDR scene target, the
+foliage program's GL fragment and vertex source, its defines and its cache key all hash identically (81bb6ef3, bb17f09b,
+9460f9a5, e8546468), over 107,069 lit pixels.
+
+**The gate, `canopy-lamp`, per species**: each palm welded as its own mesh, so whose leaf a pixel is comes from the
+geometry and not from the stencil row the shader selects by (a gate that classified by the row would agree with any
+row rule). Per-species linearity — the fix over the thick leaf, on each tree's back-lit leaves: queen 2.60980-2.61152
+against 2.61066 (n 485 and 9,002), sabal 1.17978-1.18076 against 1.18033 (n 27 and 745). Pooled over the two cameras,
+because the hero camera sees only 27 of the sabal's back-lit interior pixels against the gate's 50-pixel subject floor;
+every camera's own reading must still lie inside the tolerance. And the LEVEL on each species' own stencil rows, the
+two cards moved onto an opaque texel read off the module's texture: oak 0.9993 / 0.9999, queen 0.9994 / 0.9999, sabal
+0.9993 / 0.9999 of the expected (p50, hero camera / 12 m). 30 checks, 62.5 s at load 8; the selftest 34 checks.
+
+**The review's cost, measured at the new k: `tools/leaf-silhouette.mjs`, an instrument with a selftest.** The reviewer
+measured two costs off the frames alone; this is the same two quantities off a geometry ID pass (sky, leaf, everything
+else, against the district's own depth), so a leaf is a leaf and the sky is the sky:
+
+- SILHOUETTE: leaf pixels with a sky pixel among their 8 neighbours, at least 450 px (the reviewer's distance) from every
+  lamp globe a viewer can SEE in frame; the share whose displayed linear luma is above the mean of the sky pixels within
+  3 px of them. And the reviewer's own card (447..547, 137..217), as the median leaf over the median sky in that box.
+- NEAR-BLACK: 8 x 8 tiles of the frame's own grid that are crown (48 of 64 pixels leaf); the count whose leaf pixels'
+  mean max channel is under 8 (the reviewer's "every channel under 8"), and the share of crown leaf pixels under 8.
+
+Off ONE page load (`?traffic=0`, crowd 0, clouds frozen, the HUD hidden, at 1695f98), night: the build (k 0), round 1's
+k ('demo', 0.905 on every species) and round 2's ('on'), then the build again as the control. The build and round 2
+frames are BYTE-IDENTICAL to the blind pair's g144c / g144d at both framings, off a separate page load, so these
+numbers are about exactly the frames the reviewer will see.
+
+    corridor night                    build (k 0)   round 2 (species)   round 1 (0.905)   control
+    far outline above the sky            58.42%          62.68%             66.13%          58.42%   of 5,075
+      the dim band, y 150-300, x 0-400   13.18%          23.00%             29.03%                   of 1,161
+      the top band, y 0-150, x 0-400     72.74%          75.36%             78.00%                   of 3,859
+    median far leaf / its sky            1.510           1.701              1.894           1.510
+    the reviewer's card / its sky        0.372x          0.663x             0.957x          0.372x   (they read 0.38x, 1.02x)
+    near-black crown tiles               512             356                286             512      of 4,103
+    crown leaf with every channel < 8    20.6%           16.5%              14.3%           20.6%
+    pixels moved against the build       -               261,123, max 86    281,486, max 131   0
+
+**At the species k the term costs 55% of round 1's silhouette (+4.26 points against +7.71) and keeps 69% of its
+near-black removal (156 tiles against 226). The reviewer's own card stays a silhouette, 0.66x the sky, where round 1 put
+it at the sky's level.** The card registers: 0.372x in the build against the reviewer's 0.38x off their own frame (their
+1.02x was round 1's older build; today's reads 0.957x). The far set's overall share is not the reviewer's 7.8%, and the
+bins say why: 3,859 of its 5,075 pixels are the top-left canopy edge, which reads above the sky in every arm (72.74% in
+the build), so the term cannot cost it a silhouette it does not have; the dim band under it is the reviewer's cost
+(13.18% in the build, 29.03% at round 1's k, 23.00% at round 2's), and the reviewer's own card lies wholly inside 450 px
+of a globe 93 m down the corridor (309-435 px from #587's inner globe), so it is just outside the far set. (The bands
+are a description of the far set, read off the saved frames after the run, not a check.)
+
+Fivepoints has no far outline at all: not one of its 4,341 outline pixels against the sky is 450 px from the 29 globes a
+viewer can see, so there is no silhouette cost to order there, and the verdict asserts it at the corridor, where the
+reviewer measured it. Its crown tiles: near-black 5 / 5 / 4 of 367 (build / round 2 / round 1); the pair moves 5,124
+pixels, max 10/255, where round 1's k moves 6,715, max 19.
+
+The verdict (12 checks) asserts what the derivation already says — the term only adds light, in proportion to k, so the
+silhouette cost is ordered by k and the near-black count by its inverse — plus the subject in frame, the lamps, every arm
+landed and read back off the material, and the control byte-identical. Nothing in it is a threshold k was tuned to clear.
+Re-read off the saved frames (`--remeasure`): PASS 12 of 12, the report in
+`docs/leaf-silhouette/leaf-silhouette-r2.json` (its build and species frames are the committed g144c / g144d). The
+selftest: 31 checks.
+
+**Three of the instrument's own defects, each caught before a number was kept:**
+- *A tie read as brighter.* The selftest's staircase — a leaf at exactly the sky's level — read brighter 40 of 40,
+  because the sky's mean is a float sum over its count and n identical lumas summed and divided can land an ulp under
+  the value. At night in 8 bits a dark leaf and a dark sky share bytes all the time. Ties are within 1e-9 of linear luma
+  now, against a smallest real step of 2.2e-5 (one level of blue at black).
+- *"Every lamp in frame" was every globe CENTRE in frame.* The first district run counted 694 globes at the corridor,
+  most of them behind buildings and crowns; 450 px round all of them is the whole frame, and a globe behind a crown is
+  the light that lifts that crown rather than a lamp a viewer can point to, so the exclusion removed precisely the
+  canopy whose cost the reviewer measured. Stopped before its first arm. The mask pass now draws five one-pixel points
+  on each globe's sphere toward the eye (the centre and 0.6 r up, down, left and right) against the depth of everything
+  else — the head geometry draws nothing without its impostor patch, so that depth holds every occluder and no globe —
+  and `visibleGlobes()`, in the selftest, keeps a globe if any point survived: 48 of 694 at the corridor, 29 of 742 at
+  fivepoints. A globe showing through a crown as a one-to-three-pixel speck is not counted (lamp 284's pair at the
+  corridor), which is also how the reviewer counted it: their own far card is 277 px from that speck.
+- *The mask drew the inside of every leaf.* The props and the foliage are single-sided, and an oak's leaf clump or a
+  palm's frond is a closed pillow or wedge with holes cut through both faces in register; the ID pass drew everything
+  DoubleSide, so it filled with inner faces the holes the render shows the sky through — 339,017 leaf pixels at the
+  corridor against 300,336, 13% of the mask's leaf that the frame does not have, and more occluders in front of every
+  globe. The tell was the second fix's own census: lamp 283's INNER globe, one of the two the reviewer named and plainly
+  lit through a gap in the captured frame, read hidden. Each flat stand-in now takes the side and polygon offset of the
+  material it replaces, a material that writes no depth draws nothing (it occludes nothing in the render either), and
+  the leaves go through the module's OWN foliage material — its stencil, its bark rim, its side — as the alpha test at
+  the coverage ramp's centre, with the colour replaced at the end of the shader. Drawn over the frame, the mask's card
+  and its holes match the picture pixel for pixel, and 99.2% of the pixels round 1's k moves are a leaf or within 2 px
+  of one (279,148 of 281,486; the rest is the bloom).
+
+**The two corridor globes: one lamp, lamp 283, and it holds a light.** The reviewer's (973,297) and (1103,298) are
+lamp 283's OUTER globe at (973.7, 296.2), 22.5 m from the corridor camera, and its INNER globe at (1101.1, 297.6),
+23.3 m — read off the live page by leaf-silhouette's globe census, which puts them first and second of the 48 globes a
+viewer can see, and by the live probe below, which finds the pool's emitter for lamp 283 exactly on the outer globe
+(0 m offset). Lamp 283 holds slot 8 of the pool, planar 21.9 m, the second nearest of the ten (the nearest, lamp 282,
+stands 3.8 m from the camera); its one light is at the outer globe, and the inner globe carries no light by design
+(#136/#140), as lamp 284's does not. So neither of the reviewer's globes is a lamp the pool passed over.
+
+**What lights the leaves round them** — `tools/canopy-arms.mjs` on the live page, corridor night, one page load: the
+build, lamp 283's light off, every OTHER pool light off, every pool light off, the term at the species k with every
+lamp and with lamp 283 alone (the build again, as the control, did not run: below). Median scene-linear level of the
+leaf pixels round the outer globe on screen (the HDR target, before the post stack: near a globe, the displayed frame is mostly its glare):
+
+    leaves                          n      build   283 off   283 alone   no pool lamp   term on   term, 283 alone
+    3-20 px, facing lamp 283       184     1.37     0.084      1.32         0.033        1.38        1.32
+    3-20 px, turned away from it   255     0.092    0.090      0.032        0.032        0.108       0.045
+    40-90 px, facing              3,641    0.818    0.056      0.790        0.027        0.856       0.790
+    40-90 px, turned away         5,872    0.081    0.076      0.026        0.026        0.106       0.053
+
+**Lamp 283 lights every leaf that faces it — sixteen times what those leaves have without it — and none of the ones
+turned away, which are 58% of the nearest leaves on screen.** Those read the same with lamp 283 on or off; their light is
+the nine other pool lamps' (about two thirds) and what no pool lamp carries (a third). That is three's `saturate(N.L)`,
+and exactly the back-lit case the term exists for. With the term at the species k the turned-away leaves read 0.108
+against the build's 0.092 near the globe and 0.106 against 0.081 at 40-90 px (+18% and +32%), and lamp 283 carries
+73-74% of that lift itself (as the only pool light on, it takes them from 0.032 to 0.045 near the globe and from 0.026
+to 0.053 further out). So the dark leaves round these globes are the ones the term is for, and it reaches them.
+
+**And they are farther from it than they look, though not as far as I first wrote.** The near ring's leaves stand
+8.57-8.92 m from the light in 3D (p10-p90), every one of them IN FRONT of the globe, between it and the camera, so a
+900 cd lamp's irradiance there is (8.75/3)^2, about 8.5 times less than at 3 m. The canopy does reach the lamp: 2,862
+leaf pixels lie within 3 m of the outer globe, and they read bright (medians 3.0 at 2-3 m and 7.3 at 1-2 m; the 117
+within 2 m all face it). The offline replica's "no tree within 10 m of lamp 283" measured trunks against the post (the
+nearest oak's trunk is 11.6 m away) and is withdrawn: an oak's crown reaches the lamp from there.
+
+**What the probe did not finish.** It ran into its two-hour background limit after the outer globe's six arms, so the
+control arm (the build again) did not run, and the INNER globe's own ring was not binned on the live page — it is the
+same lamp, 3.2 m along the bracket, with no light of its own, and the census places it live. In the control's place,
+the arms carry two identities that only a frame that held still can keep: lamp 283 alone equals no pool lamp at all on
+the leaves turned away from it, bit for bit at 9,674 of 10,914 pixels, and the term adds nothing under lamp 283 alone
+to the leaves facing it, bit for bit at 16,398 of 17,378; every exception (1,240 and 980) moves the one way a light can
+push it and none the other — leaves whose shading normal and face normal disagree about the lamp, not a frame that
+moved, which would read both ways.
+
+Not fixed, and why: the dark leaves round these globes are the ones turned away from lamp 283 and 8.6-8.9 m in front of
+it. The term is what lifts them (above), at the derived k; lifting them further would be a lamp or a tree moved, which is
+placement and not this round's term. Recorded rather than tuned.
+
+**The pair.** `docs/shots/g144c-*` is the build (leaf0, k 0), `g144d-*` the species k (leaf2, 'on'), off ONE page load
+(`hero-shots`, `HERO_ARMS=leaf0,leaf2`, alternated, `?traffic=0`, crowd 0, clouds frozen, at 1695f98): corridor night,
+corridor dusk and fivepoints night. Corridor night moves 261,123 pixels, every one of them brighter, max 86/255 (round 1's
+pair: 286,332, max 132); fivepoints night 5,124, max 10/255. Their build and species frames are byte-identical to
+leaf-silhouette's, shot off a separate page load, which is the registration check.
+
+Dusk does not move, and that is measured rather than argued: the corridor dusk pair is BYTE-IDENTICAL, and so is its
+build frame to the #150 builder's g150-corridor-dusk.png, captured in another session of the same off build — a
+cross-session determinism control. It cannot move anywhere: the term is in the point loop, the LightPool's ten are the
+only point lights in the game (src/lightpool.js), and none is lit at the dusk preset (#142's photocell; the audit
+reads lit lamps 0). Fivepoints dusk was not shot — the run's browser closed after fivepoints night — and is not needed.
+
+Blind set: `node tools/blind-compare.mjs g144c g144d --only night --force` — two pairs in `docs/shots/blind/`, the key
+in `docs/shots/blind-key-g144c-g144d.json`, not read by the builder. `--force` because the degeneracy gate refuses a set
+under 8% in every band: corridor's best band carries 7.5% (upper; facade 1.27%), fivepoints 0.01%. The refusal exists to
+catch two arms that are one build; `arm-diff` and the silhouette run's read-back both say these are two, and a lower k
+than round 1's is a smaller change by construction. The fivepoints pair is near-null, as round 1's was; that is the
+finding there.
+
+**The rows.** Five of round 1's rows went stale on lines round 2 rewrote (`mutation-sweep --selftest` said so) and were
+repointed by intent; a sixth, `leaf-transmit-uniform-copy`, still matched and had become a no-op, because the uniform's
+value is now a `Vector3` the switch writes in place and copying the reference still shares it — its defect is
+`.clone()` now. Seventeen rows are new. Each was run alone (`--only`) on a clone of a committed tree, one after another,
+every page gate on this builder's own port; the four of round 1's rows whose lines did not move were re-run against the
+changed gate. Which check failed in each catcher was read, not just the catcher's name:
+
+    row                              at        caught by                 the check that failed
+    leaf-transmit-tuned              7b658d9   leaf-optics --selftest    the oak is Q. chrysolepis's median to 3 decimals: 0.5 against 0.44993
+    leaf-transmit-on-demo            7b658d9   canopy-lamp               the queen's leaves take the queen's own k, linearly
+    leaf-transmit-no-lambert         7b658d9   canopy-lamp               the LEVEL on the oak's own rows: k_oak x the front's diffuse
+    leaf-transmit-uniform-copy       7b658d9   canopy-lamp (*)           the queen's own k, linearly
+    leaf-transmit-k0-injects         7b658d9   canopy-lamp               switching off puts the old program back, bit for bit
+    leaf-transmit-no-recompile       7b658d9   canopy-lamp               the queen's own k, linearly
+    leaf-species-one-k               7b658d9   canopy-lamp               the queen's own k, linearly
+    leaf-species-swap                7b658d9   canopy-lamp               the queen's own k, linearly
+    leaf-species-row-flip            7b658d9   canopy-lamp               the queen's own k, linearly
+    leaf-standin-deciduous           7b658d9   leaf-optics --selftest    each street species names a stand-in with its relation and reason
+    leaf-standin-mean                7b658d9   leaf-optics --selftest    the oak is the MEDIAN: 0.45 against the mean's 0.46054
+    leaf-transmit-demo-tuned         7b658d9   leaf-optics --selftest    LEAF_TRANSMIT_DEMO is round 1's equal-energy ratio: 0.5 against 0.905
+    leaf-transmit-default-on         7b658d9   canopy-lamp               the district builds the term OFF
+    silhouette-4-neighbours          7b658d9   leaf-silhouette --selftest  a corner-only leaf is outline: 1 of 40
+    silhouette-ties-brighter         7b658d9   leaf-silhouette --selftest  a leaf at the sky's level is not brighter: 40 of 40 read brighter
+    silhouette-near-black-inclusive  7b658d9   leaf-silhouette --selftest  the tile AT the bound is not near-black: 4 where 3
+    silhouette-lamp-radius           7b658d9   leaf-silhouette --selftest  a lamp removes the outline within 450 px: 1200 far where 453
+    silhouette-stride-4              7b658d9   leaf-silhouette --selftest  150 brighter where 453 (a 3-channel frame read at 4)
+    silhouette-control-free          7b658d9   leaf-silhouette --selftest  every check fails on an EMPTY report; the moved-control KNOWN-BAD
+    leaf-transmit-both-faces         dc56288   canopy-lamp (*)           the face turned TO the lamp does not take it: 237 of 237 moved
+    leaf-transmit-every-loop         dc56288   canopy-lamp               the POINT loop only: under a sun, 2,832 pixels moved
+    leaf-transmit-bark-both          dc56288   canopy-lamp (*)           the coverage material's bark does not move: 3,107 of 3,107 moved
+    silhouette-globes-all            dc56288   leaf-silhouette --selftest (*)  in sight if any of five points survived: [1..6] where [1,2,4,6]
+    silhouette-globes-every          dc56288   leaf-silhouette --selftest (*)  the same: [] where [1,2,4,6]
+    silhouette-lamps-noop-passes     dc56288   leaf-silhouette --selftest (*)  KNOWN-BAD the occlusion test is a no-op: the verdict failed nothing
+    leaf-host-switch [browser]       2dc8787   boot-check (+)            setLeafTransmit("on") lands each species' k and the define
+    leaf-transmit-bark               7b658d9   NOTHING: MISSED, all 70 green — inert (below); at dc56288 again no FAIL line (*)
+
+(*) glare-shape — and on one row car-cabin — also exited non-zero on these rows with NO FAIL line, every time at load
+20-29, and the sweep counts that as a catch; on `leaf-transmit-bark` at dc56288 it was the only one, so the sweep printed
+"caught-but-noted-inert by glare-shape" over a row no check failed. Neither gate can reach the mutated lines: glare-shape's
+page imports two constants from src/streetfurniture.js and never compiles the foliage material with the term on, and
+neither imports tools/leaf-silhouette.mjs. Alone on the unmutated tree at load 20, glare-shape passes 15 of 15, and its
+one exit path with no FAIL line is "the page did not publish a report". So those exits are the box, and the catcher named
+in the table is the one whose CHECK failed — which is the only way this table could be read at that load.
+
+(+) The browser row ran in a second clone of 2dc8787, `--browser`, its boot-check on that clone's derived port (8260);
+the sweep's control, boot-check at HEAD, was green in 2,259 s first. reaction-test also failed on that row, on a
+wall-clock line ("casualties are not dearer than the walk they replace", 903 against 473 us) in a gate that never loads
+district/main.js: the box at load ~20, not the row.
+
+**`leaf-transmit-bark` came back MISSED, and it is inert rather than missed.** Round 1's row drops the foliage-column test,
+and with round 1's one k that lit the bark fringe. Round 2's species select, written below the test, gives every stencil
+row outside the three species zones k = 0, and the bark samples rows 448-511 — so the term misses the bark with either
+guard, and a mutation of one alone changes nothing. Kept, marked inert with that measurement (the `fol-depth-uniform`
+precedent), because the column test does not lean on the atlas layout: bark rows moved inside a species zone's span would
+be lit through the select alone. `leaf-transmit-bark-both` breaks both guards and is the row that still has to see the
+bark lit.
+
+**Gates.** mutation-sweep's offline list, run one by one: 70 of 70 at e92579c in 578 s (load ~16), and 70 of 70 again at
+the final tree, 2dc8787, in 562 s (load ~20).
+`mutation-sweep --selftest`: 19 of 19 at dc56288, every one of 411 rows finding its target exactly once. `boot-check`
+(port 8303): PASS, 131 checks in 1,755 s at dc56288 (load ~20), its #144 arm reading k 0 on every species with no define
+at boot, 'on' landing three different k, 'demo' round 1's on all three, and 0 taking both off; and green again as the
+browser row's control at 2dc8787, which differs from dc56288 only by the seven capture files. `leaf-silhouette` on the
+district, one page load at 1695f98, 7,144 s: 11 of 13 as first written, both failures fivepoints' missing subject;
+restated to assert the silhouette where the reviewer measured it and re-read off the saved frames, 12 of 12.
+
+Not added to CLAUDE.md's gate list yet: `leaf-silhouette --selftest` is on mutation-sweep's offline list (and so in every
+row above), but the brief keeps the candidate's description out of CLAUDE.md until its blind review is back, and a gate
+line naming a silhouette instrument for #144 is one. It goes in with the review's result.
+
+**Not measured, and why.**
+- The street's own leaves. No published reflectance-and-transmittance spectrum or PROSPECT inversion exists for
+  Quercus virginiana, Sabal palmetto or Syagrus romanzoffiana that this round could find; every k is a stand-in's, and
+  the queen's is two leaves.
+- The instrument bias on half the stand-ins: a clip-measured k reads 1-23% high on the one species measured both ways
+  (n 3). Not corrected.
+- The hue (one scalar on the authored colour) and which reflectance rho is (hemispherical, with the surface part three
+  draws as its own GGX lobe, so tau / rho_body would be higher). Not priced.
+- The sun's transmitted half, left out by construction as in round 1.
+- The inner globe's own ring on the live page, and the globe probe's control arm: the probe hit its two-hour limit after
+  the outer globe's six arms (the identities that stand in for the control are above).
+- The species split of the term's lift round lamp 283: the leaves there are oaks by the offline replica's trunk
+  positions, which this round found wrong about crowns once already; the probe does not classify species.
+- The species split of the silhouette cost. The ID pass classifies leaf against everything else, not oak against palm,
+  so the instrument says what the three k together cost at the outline, not which tree pays it.
+- The reviewer's other two costs: the cards' texture reading harder (neighbour jumps over 16 levels) and the lit crown
+  standing out less (21x the canopy median against 33x). Not instrumented this round; the brief asked for the
+  silhouette and the near-black tiles.
+- The term's frame cost: one multiply and at most five compare-selects per point light per leaf fragment while it is
+  on, not timed (SwiftShader frame times are not a performance result).
+- A brighter canopy round lamp 283 than the term gives: its dark leaves are 8.6-8.9 m in front of the light. Moving a
+  lamp or a tree is a placement change and not this round's; the price is the inverse square, measured above.
+
+#### #144 round 1, the record as the working branch carried it at d930efa, kept verbatim (the heading above is round 2's)
 ### #144 MEASURED AND BLIND-REVIEWED; THE TERM SHIPS OFF AND A SPECIES ROUND IS OPEN (a slight preference for it in corridor, none at fivepoints, and a silhouette cost the reviewer measured) — a leaf a street lamp lit from behind read exactly 0; the corridor's dark ring is leaves IN FRONT of a globe with no light of its own, and fivepoints' lamp holds no light at all
 **In five lines.** The corridor's "lamp hidden in the canopy" is lamp 284's INNER globe, the pavement twin,
 which carries no light by design (#136/#140); the light is at the outer globe 3.2 m away. Every leaf pixel in
