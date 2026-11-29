@@ -3222,7 +3222,7 @@ selftest under a second), and `leaf-optics --selftest` (offline, under a second)
 `glare-shape` and `glare-shape --selftest` (#123: a purpose-built page, 9-21 s at load 19-20; the selftest about 3 s),
 `glare-profile --selftest` (#123's district probe, offline, milliseconds).
 `aa-resolve` and `aa-resolve --selftest` (#150: a geometry edge's displayed value against its own coverage, a
-purpose-built page through the real PostStack, 5-8 s; the selftest under a second), and `aa-district --selftest`
+purpose-built page through the real PostStack, 5-10 s; the selftest about 2 s), and `aa-district --selftest`
 (#150's district probe, offline, milliseconds).
 **Fifty-six entries in 241 s** on 2026-10-19, run alone; fifty-nine in 607 s on 2026-10-22 at load 12. **Add a new gate to BOTH lists** — this one
 and `mutation-sweep`'s offline list: `car-shapes` sat on this one and not the sweep's, so nothing it

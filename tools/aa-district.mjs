@@ -21,7 +21,7 @@
 // plateau over the darker, exposed, off the HDR target) with the bright side's exposed level beside it, binned,
 // so "the hard fraction against the linear contrast" is a table rather than a sentence.
 //
-//   AAD_PORT=8347 node tools/aa-district.mjs --capture <outdir>       browser; AAD_SHOTS, AAD_TIMES, AAD_ARMS
+//   node tools/aa-district.mjs --capture <outdir>       browser; AAD_PORT (else the tree's own), AAD_SHOTS, AAD_TIMES, AAD_ARMS
 //   node tools/aa-district.mjs --analyse <outdir> [--json]            offline, over whatever was captured
 //   node tools/aa-district.mjs --selftest                             known-bad inputs, offline
 //
@@ -104,16 +104,17 @@ export function readSidecar(file) {
 async function capture(outDir) {
   const { chromium } = await import('playwright');
   const { launchOptions } = await import('./browser.mjs');
-  const { ensureServer } = await import('./serve.mjs');
+  const { ensureServer, treePort } = await import('./serve.mjs');
   const { HERO_FRAMINGS, FRAME_SETTLE, settleFrames, placeHeroCam } = await import('./hero-cams.mjs');
   fs.mkdirSync(outDir, { recursive: true });
-  const PORT = Number(process.env.AAD_PORT ?? 8347);
+  const ROOT = new URL('..', import.meta.url).pathname.replace(/\/$/, '');
+  const PORT = Number(process.env.AAD_PORT ?? treePort(ROOT));
   const SHOTS = (process.env.AAD_SHOTS ?? 'corridor,fivepoints').split(',');
   const TIMES = (process.env.AAD_TIMES ?? 'noon,golden,dusk,night').split(',');
   const ARMS = (process.env.AAD_ARMS ?? 'off,msaa,msaa+fxaa').split(',');
   const SHOT_TIMEOUT = Number(process.env.AAD_SHOT_TIMEOUT ?? 1200000);
   if (!ARMS.includes('msaa')) throw new Error('the HDR sidecar is read off the msaa arm; AAD_ARMS must include it');
-  await ensureServer(PORT);
+  await ensureServer(PORT, 20000, { root: ROOT });
   const browser = await chromium.launch(launchOptions());
   const page = await browser.newPage({ viewport: { width: 1600, height: 900 } });
   const errors = [];

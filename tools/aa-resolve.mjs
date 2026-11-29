@@ -1,7 +1,8 @@
 // BACKLOG #150's gate: does an anti-aliased geometry edge reach the display as a ramp in DISPLAYED values,
 // and does src/msresolve.js's display resolve put it there without touching anything else?
 //
-//   node tools/aa-resolve.mjs              the page (tools/aa-resolve.html) through the real PostStack; AA_RESOLVE_PORT
+//   node tools/aa-resolve.mjs              the page (tools/aa-resolve.html) through the real PostStack; AA_RESOLVE_PORT,
+//                                          else the tree's own port (serve.mjs treePort), like every page gate
 //   node tools/aa-resolve.mjs --selftest   offline: the derivation, the chunk patch, and the verdict against known-bads
 //   node tools/aa-resolve.mjs --out <dir>  also writes each arm's frame as a PNG
 //
@@ -188,9 +189,12 @@ export function verdict(S) {
 async function runPage(outDir) {
   const { chromium } = await import('playwright');
   const { launchOptions } = await import('./browser.mjs');
-  const { ensureServer } = await import('./serve.mjs');
-  const PORT = Number(process.env.AA_RESOLVE_PORT ?? 8349);
-  await ensureServer(PORT);
+  const { ensureServer, treePort } = await import('./serve.mjs');
+  // The tree's own port and root, as its siblings take them: a fixed default would have two trees running this
+  // gate at once fight over one server, and a server rooted in the wrong tree renders the wrong commit perfectly.
+  const ROOT = new URL('..', import.meta.url).pathname.replace(/\/$/, '');
+  const PORT = Number(process.env.AA_RESOLVE_PORT ?? treePort(ROOT));
+  await ensureServer(PORT, 20000, { root: ROOT });
   const browser = await chromium.launch(launchOptions());
   const page = await browser.newPage({ viewport: { width: 800, height: 450 } });
   const errors = [];
