@@ -4500,14 +4500,14 @@ crosses a carriageway, and let the existing about-face catch a ped with nowhere 
 where the crowd goes once nobody crosses, and what `reaction-test`'s road-push bounds read, since their
 "46,957 road pushes in 60 s" is mostly these peds.
 
-### #123 OPEN, BUILT ON wip/bloom-123, NOT YET BLIND-REVIEWED — the night bloom was a Gaussian at 0.85 of the bright pass, which makes a plateau and a cliff out of any clipped source; at dusk and night it is now the CIE 135/1999 glare spread function, in shape and in amount
+### #123 FIXED AND PREFERRED BLIND 4 OF 4 (merged 883d195); TWO FOLLOW-UPS REMAIN — the night bloom was a Gaussian at 0.85 of the bright pass, which makes a plateau and a cliff out of any clipped source; at dusk and night it is now the CIE 135/1999 glare spread function, in shape and in amount
 
-**Built on `wip/bloom-123`, not merged.** The switch is `bloomGlare` in `src/post.js`, read off the hour's
+**Merged as 883d195 on 2026-11-29, from `wip/bloom-123`.** The switch is `bloomGlare` in `src/post.js`, read off the hour's
 preset (`GLARE_HOURS` in `src/daynight.js`). At 0 the bloom is the old two-pass blur, and that arm is the build
 before it byte for byte (below). The function and its fit are `src/glare.js`; the gate is `tools/glare-shape.mjs`
 on a purpose-built page; the district probe is `tools/glare-profile.mjs`. The blind set is `docs/shots/blind/`
 from `node tools/blind-compare.mjs g123 g123b --force`: four pairs, corridor and fivepoints at dusk and night, A
-and B assigned per pair. Its key, `docs/shots/blind-key-g123-g123b.json`, is untracked and was not read. The
+and B assigned per pair. Its key, `docs/shots/blind-key-g123-g123b.json`, was not read by the builder and is committed with the review. The
 `--force` is for fivepoints dusk, which carries 4.35% of facade samples over 4/255 against the tool's 8% bar. The
 arms there are proven different builds (`proveArmsDiffer` on `bloomGlare`; +11 passes in the audit; `arm-diff`
 upper mean 1.50, max 38, facade mean 1.19, max 75); the change at dusk is simply small. #136's and #140's sets were
@@ -4747,6 +4747,37 @@ port, wrote frames byte-identical to these at corridor dusk and night in both ar
 fivepoints night (no pixel over two levels, mean 3e-7). So the pairs are registered to the byte, and every
 number above about corridor is a number about the blind set's own frames.
 
+**The blind review (2026-11-29).** One fenced reviewer, the four pairs, told only that two builds differ.
+Decoded with `blind-compare --reveal g123 g123b`: the glare (g123b) is B in both dusk pairs and A in both night
+pairs.
+
+    pair               preferred    strength
+    corridor dusk      the glare    slight
+    fivepoints dusk    the glare    slight
+    corridor night     the glare    clear
+    fivepoints night   the glare    clear
+
+It linked the hours itself, from the one source lit at both: fivepoints' green signal (424,395), whose halo on the
+dark housing 12 px out over its face reads 0.033 and 0.031 in one build and 0.166 and 0.272 in the other. Its four
+preferences point at one build. At night, for the glare: the clipped core matches the globe's own silhouette,
+measured off the dusk frame of the same camera (corridor's near lamp at half maximum 14 px out, 1.1x its 12.5 px
+globe, against 23 px, 1.8x; fivepoints' upper-left lamp 24 px against 32, 1.9x), and beyond it the excess falls as
+a power law, r^-2.7 to r^-2.8 over 40-100 px. The old blur draws a flat-topped disc with a 10-12 px shoulder and no
+tail, five times the core around a small distant lamp, and merges the corridor's far end into a cream wash (luma
+200 or more on 4.9% of 690..1000 x 380..520, against 1.5%). At dusk nothing clips (0-2 px at luma 250 or more),
+and the old blur still puts a 4-10 px halo round everything as bright as the sky: a thin branch over the sky reads
+0.148 linear against 0.055, a gantry beam 0.114 against 0.050, so thin dark structures lose x2.3-2.7 of their
+contrast; the glare's own lift there is +0.3-0.6 levels at 12-48 px.
+
+One difference it could not explain from the images: at fivepoints night a sharp-sided band of shopfront pavement
+(about 970..1450 x 670..900, its left edge a straight line from (975,675) to (1130,900), 160 px or more below the
+nearest emitter) is 2.9% brighter in the OLD build, where control boxes on the same ground read 0.995-0.996. Not
+diagnosed; the old blur's 0.85 over lit pavement above the bright-pass threshold is a candidate, unmeasured.
+
+In both arms, and filed: aliased foliage edges, canopy pinholes, eleven isolated white single pixels at the
+corridor's far end, untextured limbs and straight-edged leaf cards (to #147, with the numbers); a lit window at
+night as a flat glowing panel (#151).
+
 **Wrong on the way, all of it caught by a check written to catch it, or by a clock:**
 
 - *The gate compared a point spread carrying the composite's gain against a unit Gaussian*, and read the old arm at
@@ -4788,9 +4819,10 @@ number above about corridor is a number about the blind set's own frames.
 - Noon and golden keep the old blur. That is a scope rather than a physical claim, because no review has judged the
   function there.
 
-**Follow-ups, inside #123 rather than new numbers.** (1) If the blind review prefers the glare at night, #136's
-glazing level (1/7.1) is no longer refused by the halo it now costs, and it is a second term to measure and review
-on its own. (2) If the dusk pairs go the other way, drop dusk from `GLARE_HOURS`. (3) Whether noon and golden take
+**Follow-ups, inside #123 rather than new numbers; two remain.** (1) The blind review preferred the glare at
+night, so #136's glazing level (1/7.1) is no longer refused by the halo it now costs (1.76x the globe's radius
+against a 3.0 bound, where the old blur gave 4.14); it is a second term to measure and review on its own. (2) The
+dusk pairs went the same way, slightly, so dusk stays in `GLARE_HOURS`. (3) Whether noon and golden take
 the glare needs its own capture. Their bloom sources sit under `sanitize()`'s ceiling, which the function's amount
 does not know about.
 
@@ -8339,6 +8371,13 @@ fivepoints at noon, golden and dusk. Coordinates are the 1600x900 hero frames; n
 - **Canopy pinholes, from #142 round 2's blind reviewer (2026-11-28, frames at 9672d00, which contains #145):**
   the corridor canopy shows 857 (golden) and 481 (dusk) isolated full-brightness single pixels - sky through a
   gap with no partial coverage at its edge - identical in both arms.
+- **And from #123's blind reviewer (2026-11-29, #123's dusk and night pairs), in both arms:** sky-to-foliage
+  transitions 0-1 px wide on 85.8% / 86.5% of corridor's box 100..1000 x 0..420 and 80.8% / 84.5% of fivepoints'
+  440..870 x 330..420; 25 and 28 single-pixel sky specks inside the corridor canopy (321-755, 243-365); eleven
+  isolated white single pixels at identical positions in both corridor-night arms, nine of them at the far end
+  (785-832, 485-500); the corridor's limbs as straight untextured cylinders leaning 31-45 degrees (the reviewer's
+  detail index 0.011, against a painted pillar's 0.014 and the brick pavement's 0.027); and a straight ~100 px
+  leaf-card edge from about (210,160) to (300,115).
 
 ### #148 FIXED — 23 street lamps had their pavement-side globe in a building; the fivepoints "lamp inside a building" that prompted the census is a specular glint
 
@@ -8430,3 +8469,10 @@ change for another reason (a reflection or a light), and the reading above is wr
 
 The check is offline and cheap: hold a vehicle.js car under the rest hold for a minute of sim, assert
 `restHeld` counted, and read every wheel's `spinAngle` before and after.
+
+### #151 OPEN — a lit window at night is a flat glowing panel with nothing behind it
+
+From #123's blind reviewer (2026-11-29), in both arms of fivepoints night: the upper window in box 1285..1340 x
+130..220 reads the reviewer's local-detail index at 0.006-0.0066, against 0.144-0.148 for the brick beside it and
+0.093-0.096 for the pavement: a smooth gradient with nothing inside it. A lit window in a photograph shows what is
+behind it (a ceiling, a blind, a frame, a lamp). Not diagnosed, and nothing here is measured beyond that box.

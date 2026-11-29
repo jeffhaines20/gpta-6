@@ -1,0 +1,30 @@
+{
+ "generated": "2026-11-29T02:32:46.179Z",
+ "left": "g123",
+ "right": "g123b",
+ "salt": "6bae0b00b783",
+ "unpairedLeft": [],
+ "unpairedRight": [],
+ "pairs": [
+  {
+   "id": "corridor-dusk",
+   "A": "g123",
+   "B": "g123b"
+  },
+  {
+   "id": "corridor-night",
+   "A": "g123b",
+   "B": "g123"
+  },
+  {
+   "id": "fivepoints-dusk",
+   "A": "g123",
+   "B": "g123b"
+  },
+  {
+   "id": "fivepoints-night",
+   "A": "g123b",
+   "B": "g123"
+  }
+ ]
+}
