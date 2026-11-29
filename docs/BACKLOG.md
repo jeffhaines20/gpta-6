@@ -4605,7 +4605,22 @@ can see a change, and 999,700 differ there (max 156). Passes 8, 8 and 19. Separa
 (the probe on one port, the capture on another) wrote byte-identical frames for both arms at corridor dusk and
 night, so the capture pairs are registered to the byte.
 
-**What the gate asserts** (`glare-shape`, 15 checks; its selftest 21, on the real run's numbers as fixture):
+**And the fix threw in the render path at one camera key in ten, which no gate saw and the district probe did.**
+The probe listens for page errors, and its page raised five: "fitGlareWeights: the fit found no weight". The fit's
+grid starts at exp(log(0.1 / pxDeg)), and that times the pixel size is 0.1 deg only to within a rounding: at 36,364
+of 350,468 camera keys (the cache's keys, fov 30-100 at heights 600-2160) the first of the grid's 115 samples, and
+only ever the first, lands one ulp under 0.1 deg. `glareTarget` calls it outside its domain and returns 0, that
+row of the fit divides by it, and NNLS returns nothing. The throw is in `PostStack.render`, so a camera that stays
+on such a key throws every frame: fov 48 at 720 px, fov 70 at 900 and fov 55 at 2160 are among them. The hero
+lenses at 900 px are not, which is why the gate page, the captures and boot-check all passed over it. The probe's
+page met it at some other lens its camera passed through; the probe does not timestamp its errors, so which lens is
+not recorded. Fixed in d2cd5a6 by clamping that sample's
+ANGLE into the domain for the fit's target. Dropping the sample instead also stops the throw, and steps the gain by
+up to 17% between two keys 0.02% apart, because the edge is where the function is steepest. Against the build
+before the fix over 150,380 keys: it threw on 15,235, the fix throws on 0, and where it fitted the fix is
+bit-identical on all 135,145, the hero lenses included. So every capture and number in this entry stands.
+
+**What the gate asserts** (`glare-shape`, 15 checks; its selftest 24, on the real run's numbers as fixture):
 - the page's globe is the module's night globe and clips in every arm;
 - each arm drew the path and the gain it names, and the pyramid drew the module's own fit at the page's lens;
 - the bloom target carries the bright pass's energy to 1% (worst 0.30%);
@@ -4619,9 +4634,14 @@ night, so the capture pairs are registered to the byte.
 - bloomStrength 0 is still no bloom (the pyramid drawn, nothing past 3R), and the hours that turn the glare on are
   the hours `daynight.js` names.
 
-`glare-profile --selftest` (9 checks) tests the probe's ring and crossing arithmetic on known planes.
+The selftest also walks 37,224 camera keys (every 0.01 deg of fov from 30 to 100 at seven heights, keyed as the
+cache keys them). It finds the 3,911 whose grid leaves the domain (a KNOWN-BAD, live), fits every one through the
+real function (THE FIX: none throws), and bounds the gain there to 0.5% of the key 0.02% above. The worst is 0.12%,
+which is the fit's own key-to-key step anywhere (p99 0.026% over 11,105 keys away from the edge); the dropped
+sample's 1-17% would fail it. `glare-profile --selftest` (9 checks) tests the probe's ring and crossing arithmetic
+on known planes.
 
-**Ten mutation rows, each run alone (`--only`) on the committed tree, all caught.** Each catcher's failing check:
+**Eleven mutation rows, each run alone (`--only`) on the committed tree, all caught.** Each catcher's failing check:
 
     glare-blur              the pyramid never drawn            glare-shape (each arm drew its path), globe-level (glazing)
     glare-authored-amount   the gain falls back to 0.85        glare-shape (each arm's gain)
@@ -4633,7 +4653,9 @@ night, so the capture pairs are registered to the byte.
     glare-domain-core       the domain from 0.01 deg           glare-shape (x2 band), glare-shape --selftest
     glare-cie-term          the second term x0.1               glare-shape --selftest (integral 0.513 vs 1.036), globe-level
     glare-variance-stage    the upsample's variance dropped    glare-shape (point spread), glare-shape --selftest
+    glare-fit-edge          the domain test back in the fit    glare-shape --selftest (3,911 of 3,911 keys threw)
 
+`glare-fit-edge` is behaviour-preserving at every lens a gate page uses, so only the selftest's census can see it.
 `glare-cie-term` is the one the gate's own band cannot see: the page fits the mutated function and then compares
 the result with the same mutated function. That is this file's "a self-validation that closes over the same
 quantity twice". What catches it is the selftest's fixed number: the function integrates to 1.036 of a unit point
@@ -4709,16 +4731,17 @@ its target exactly once.
   what says the halo reason would come back with it.
 
 **Gates.** The offline list (CLAUDE.md's, without daynight-sweep and the budget drive): 82 entries, 0 non-zero, at
-ccffac2 (471 s at load ~20), and again at 99c175a, which carries every change on the branch (329 s at load ~9).
-The commits between them change comments, captures and docs only. `boot-check` (port 8323) at 995248b: **PASS,
-129 checks in 1,775 s** at load ~24. It boots at dusk, a glare hour, so the pyramid ran in the live game for the
-whole half hour without a page error.
+ccffac2 (471 s at load ~20), at 99c175a (329 s at load ~9), and at d2cd5a6, the fit's fix (246 s on an idle box).
+`boot-check` (port 8323): PASS, 129 checks in 1,775 s at 995248b at load ~24, and PASS, 129 checks in 597 s on an
+idle box at d2cd5a6. It boots at dusk, a glare hour, so the pyramid runs in the live game for the whole of it
+without a page error.
 `glare-shape`, `glare-shape --selftest` and `glare-profile --selftest` are on both lists: CLAUDE.md's gates
 paragraph and `mutation-sweep`'s offline list.
 
 **Captures** (`hero-shots`, one page load, clouds frozen, no traffic or crowd, `HERO_ALTERNATE`, arms `glare0` and
 `glare1`, named by `HERO_ARM_TAGS`): `docs/shots/g123-{corridor,fivepoints}-{dusk,night}.png` (before) and
-`g123b-*` (after), with `docs/g123-audits.json`. Two independent page loads agree: the district probe, on its own
+`g123b-*` (after), with `docs/g123-audits.json`. The probe's own record is `docs/glare-profile.json`: four runs,
+every globe's profile in three arms, the prices, and the five page errors above. Two independent page loads agree: the district probe, on its own
 port, wrote frames byte-identical to these at corridor dusk and night in both arms, and within one level at
 fivepoints night (no pixel over two levels, mean 3e-7). So the pairs are registered to the byte, and every
 number above about corridor is a number about the blind set's own frames.
@@ -4747,6 +4770,9 @@ number above about corridor is a number about the blind set's own frames.
   trap in this file's "do not reason from a truncated diagnostic". It was stopped after two rows (the second,
   `glare-authored-amount`, had one catcher and lost nothing). The other eight ran with full output, and `glare-blur`
   was run again to read its third catcher.
+- *The fit's edge sample made the render path throw at one lens in ten* (above). The gate page, the captures and
+  boot-check all ran at lenses that are not such keys, and only the probe's page, which listens for errors, met
+  one. A function in the render path needs a census over its whole input, not three lenses.
 - *I read twenty minutes as thirty* while waiting on the probe, and nearly diagnosed a hang; `ps -o etimes` said
   824 s.
 
