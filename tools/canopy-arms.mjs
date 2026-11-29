@@ -10,6 +10,11 @@
 // PNG. Per arm: medians in the reviewer's screen annuli (3-20 px and 40-90 px about the PROJECTED globe) and in
 // 3D distance bins from the lamp's emitter, split by in-front/behind and by the sign of N.L.
 //
+// Round 2 (#144's two corridor globes): `G144_REV='corridor=973,297;1103,298'` puts several subjects in one framing,
+// each its own mask and arms off the same page load; 'othersOff' is every pool light but the subject lamp's; and
+// subject() reports the whole pool (which lamp holds each slot, at what distance) and checks that emitter i IS
+// lamp head i by position, which the slot test below assumes.
+//
 // Arms: base, lampOff (the subject lamp's light), poolOff (every pool light), aoOff, fixtureOff (heads and
 // arms hidden), globeNoDepth, normalsToLamp (leaf normals within 6 m turned to the emitter), translucent (a
 // hand-written k injection, G144_TAU), split (a second light at the inner globe, taking the farthest slot),
@@ -33,7 +38,11 @@ const TODS = (process.env.G144_TODS ?? 'night').split(',');
 const ARMS = (process.env.G144_ARMS ?? 'base,lampOff,poolOff,aoOff,fixtureOff,globeNoDepth,normalsToLamp,translucent,split,centroid,base2').split(',');
 const SETTLE = Number(process.env.G144_SETTLE ?? FRAME_SETTLE);
 const SHOOT = (process.env.G144_SHOOT ?? 'base,base2,translucent,split,centroid').split(',');
-const REV = { corridor: [665, 398], fivepoints: [745, 453] };
+const REV = { corridor: [[665, 398]], fivepoints: [[745, 453]] };
+for (const part of (process.env.G144_REV ?? '').split('|').filter(Boolean)) {
+  const [shot, pts] = part.split('=');
+  REV[shot] = pts.split(';').map((p) => p.split(',').map(Number));
+}
 const TAU_RHO = Number(process.env.G144_TAU ?? 0.9);
 
 await ensureServer(PORT);
@@ -69,6 +78,8 @@ await page.evaluate(async (tauRho) => {
       orig(...a);
       const off = window.__g144off;
       if (off) for (let s = 0; s < this.size; s++) if (off === 'all' || off.includes(this.assigned[s])) this.lights[s].intensity = 0;
+      const keep = window.__g144keep;
+      if (keep != null) for (let s = 0; s < this.size; s++) if (this.assigned[s] !== keep) this.lights[s].intensity = 0;
       // SPLIT: half the subject lamp's candela stays at its outer globe and half goes to its inner globe, on
       // the slot of the pool's farthest light (so the shader's light count does not change).
       // FORCE: the subject lamp gets a slot if the ranking gave it none (the slot of the light farthest from it).
@@ -165,6 +176,15 @@ await page.evaluate(async (tauRho) => {
       best.emitter = [outer.x, outer.y, outer.z];
       best.holdsSlot = P.assigned.includes(best.lamp);
       best.slot = P.assigned.indexOf(best.lamp);
+      // emitter i is lamp head i: the pool's emitter for this lamp stands at its outer globe
+      const em = P.emitters[best.lamp];
+      best.emitterOffset = em ? +Math.hypot(em.x - outer.x, em.y - outer.y, em.z - outer.z).toFixed(4) : null;
+      best.inner = [this.lamps()[best.lamp][1].x, this.lamps()[best.lamp][1].y, this.lamps()[best.lamp][1].z];
+      const cp = cam.position;
+      best.pool = P.assigned.map((a, s) => (a < 0 ? { slot: s, lamp: -1 } : { slot: s, lamp: a,
+        planar: +Math.hypot(P.emitters[a].x - cp.x, P.emitters[a].z - cp.z).toFixed(1), intensity: P.lights[s].intensity, reach: P.emitters[a].distance }));
+      // where this lamp stands in the queue: its planar distance and the nearest lamp the pool passed over for it
+      best.planar = em ? +Math.hypot(em.x - cp.x, em.z - cp.z).toFixed(1) : null;
       // pixels per metre at the subject's depth
       const fovY = (cam.fov * Math.PI) / 180;
       best.pxPerM = H / (2 * Math.tan(fovY / 2) * best.camDist);
@@ -265,6 +285,7 @@ await page.evaluate(async (tauRho) => {
     // ---------------- the arms
     setArm(arm, sub) {
       window.__g144off = null;
+      window.__g144keep = null;
       window.__g144split = null;
       window.__g144centroid = null;
       window.__g144force = null;
@@ -275,6 +296,7 @@ await page.evaluate(async (tauRho) => {
       if (transl.on && arm !== 'translucent' && arm !== 'forceSlotTransl') this.setTranslucent(false);
       if (arm === 'lampOff') window.__g144off = [sub.lamp];
       if (arm === 'poolOff') window.__g144off = 'all';
+      if (arm === 'othersOff' || arm === 'othersOffLeafOn') window.__g144keep = sub.lamp;
       if (arm === 'aoOff') D.postParams().aoEnabled = false;
       if (arm === 'fixtureOff') { F.heads.visible = false; F.arms.visible = false; }
       if (arm === 'globeNoDepth') F.headMat.depthWrite = false;
@@ -289,7 +311,7 @@ await page.evaluate(async (tauRho) => {
         window.__g144centroid = { lamp: sub.lamp, at: o.clone().multiplyScalar(wo / (wo + wi)).add(inn.clone().multiplyScalar(wi / (wo + wi))) };
       }
       // the MODULE's own switch (src/streetfurniture.js setLeafTransmit), alone and with the lamp's light split to both globes
-      const leafArm = arm === 'leafOn' || arm === 'splitLeafOn' || arm === 'forceSlotLeafOn';
+      const leafArm = arm === 'leafOn' || arm === 'splitLeafOn' || arm === 'forceSlotLeafOn' || arm === 'othersOffLeafOn';
       if (D.setLeafTransmit) D.setLeafTransmit(leafArm ? 'on' : 0);
       if (arm === 'splitLeafOn') window.__g144split = { lamp: sub.lamp, at: this.lamps()[sub.lamp][1] };
       if (arm === 'forceSlotLeafOn') window.__g144force = { lamp: sub.lamp };
@@ -374,13 +396,15 @@ for (const name of SHOTS) {
   for (const tod of TODS) {
     await page.evaluate((t) => __district.setTimeOfDay(t), tod);
     await settleFrames(page, SETTLE, `tod ${tod}`);
-    const sub = await page.evaluate((rev) => __g144.subject(rev), REV[name]);
-    console.log(`  subject: ${JSON.stringify(sub)}`);
+    for (const rev of REV[name]) {
+    const sub = await page.evaluate((rv) => __g144.subject(rv), rev);
+    console.log(`  subject at (${rev}): ${JSON.stringify(sub)}`);
     const m = await page.evaluate((s) => __g144.mask(s), sub);
     console.log(`  mask: ${JSON.stringify(m)}`);
     const { bins, info } = await page.evaluate(() => __g144.bins());
     console.log(`  bins: ${Object.entries(bins).map(([k, v]) => `${k} ${v.length}`).join(', ')}`);
-    results[`${name}/${tod}`] = { sub, mask: m, info, arms: {} };
+    const key = REV[name].length > 1 ? `${name}/${tod}/${rev.join(',')}` : `${name}/${tod}`;
+    results[key] = { sub, mask: m, info, arms: {} };
     const armsHere = process.env[`G144_ARMS_${name.toUpperCase()}`] ? process.env[`G144_ARMS_${name.toUpperCase()}`].split(',') : ARMS;
     for (const arm of armsHere) {
       const set = await page.evaluate(([a, s]) => __g144.setArm(a === 'base2' ? 'base' : a, s), [arm, sub]);
@@ -391,7 +415,7 @@ for (const name of SHOTS) {
       const splitInfo = await page.evaluate(() => window.__g144splitInfo ?? null);
       let disp = info.map(() => NaN);
       if (SHOOT.includes(arm)) {
-        const file = `${SCR}/g144-arm-${name}-${tod}-${arm}.png`;
+        const file = `${SCR}/g144-arm-${name}-${tod}-${REV[name].length > 1 ? rev.join('_') + '-' : ''}${arm}.png`;
         await page.screenshot({ path: file, timeout: 1200000 });
         const img = readPNG(file);
         const ch = img.channels, dec = (v) => { v /= 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
@@ -400,7 +424,7 @@ for (const name of SHOTS) {
       const med = (js, f) => { if (!js || !js.length) return null; const v = js.map(f); if (v.some((x) => !Number.isFinite(x))) return null; v.sort((p, q) => p - q); return v[Math.floor(v.length / 2)]; };
       const st = {};
       for (const [k, js] of Object.entries(bins)) st[k] = { n: js.length, S: med(js, (j) => S[j]), SA: med(js, (j) => S[j] * A[j]), A: med(js, (j) => A[j]), disp: med(js, (j) => disp[j]) };
-      results[`${name}/${tod}`].arms[arm] = { set, splitInfo, stats: st, S, A, disp };
+      results[key].arms[arm] = { set, splitInfo, stats: st, S, A, disp };
       const f = (v) => (v == null ? '   -   ' : v.toExponential(2));
       console.log(`  ${tod} ${arm.padEnd(14)} ${JSON.stringify(set)}${splitInfo && arm === 'split' ? ' split ' + JSON.stringify(splitInfo) : ''}`);
       for (const k of ['px3-20', 'px40-90', 'g<1', 'g1-2', 'g2-3', 'g3-5', 'g5-8', 'd<1', 'd1-2', 'd2-3', 'd3-5', 'd5-8', 'px3-20|front', 'px3-20|behind', 'px3-20|NL+', 'px3-20|NL-', 'g<1|front', 'g<1|behind', 'g<1|NL+', 'g<1|NL-', 'd<1|NL+', 'd<1|NL-', 'd1-2|NL+', 'd1-2|NL-']) {
@@ -412,6 +436,7 @@ for (const name of SHOTS) {
       fs.writeFileSync(`${SCR}/g144-arms-${TODS.join('_')}${process.env.G144_TAG ?? ''}.json`, JSON.stringify(results));
       const near = st['px3-20'], far = st['px40-90'];
       if (near && far) console.log(`     NEAR/FAR (reviewer annuli): display ${near.disp != null ? (near.disp / far.disp).toFixed(3) : '-'}  S*AO ${(near.SA / far.SA).toFixed(3)}  S ${(near.S / far.S).toFixed(3)}  AO ${(near.A / far.A).toFixed(3)}`);
+    }
     }
   }
 }
