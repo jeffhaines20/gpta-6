@@ -16,7 +16,12 @@
 //   display       msaa + #150's display resolve
 //   displayFxaa   both
 //   again         msaa after display: off, on, off again
-//   rawLinear / rawDisplay   a RawShaderMaterial added: the census refuses it and the display resolve stands down
+//   rawLinear / rawDisplay   a RawShaderMaterial arrives while the display resolve is applied: the census refuses
+//                            it and the display resolve stands down, the second attachment with it
+//
+// The blend panel's three strips - an additive glow, a normal overlay at 0.3, a multiply at 0.5, each over a bar's
+// edge - are judged against predictOverlay: the module's second output ATTENUATED by each overlay as its own blend
+// attenuates the surface, and the correction taking off that share of the surface's difference.
 //
 // Every numeric expectation is the module's own arithmetic, not a constant typed here: the linear arm against
 // src/msresolve.js displayChain (the composite's rolloff, ACES and encode) applied to the coverage-weighted
@@ -30,20 +35,37 @@ import { writePNG } from './crop.mjs';
 import { edgeStats } from './aa-edges.mjs';
 import {
   MS_KNEE, MS_SNAP, MS_PARS_GLSL, MS_WRITE_GLSL, MS_COMPOSITE_GLSL, ACES_FIT, ENCODE_POW, ROLLOFF_KNEE,
-  displayT, displayChain, msH, msHinv, toHalf, deriveMsKnee, deriveMsSnap, patchMsResolveChunks, writesMsLuma,
+  MS_OVERLAY_STACK, HALF_NORMAL, MS_ATTEN_EPS, MS_DEFINES,
+  displayT, displayChain, msH, msHinv, msRatioJS, toHalf, deriveMsKnee, deriveMsSnap, patchMsResolveChunks, writesMsLuma,
 } from '../src/msresolve.js';
 
 const LEVELS = [0.25, 0.5, 0.75];
 const SKY = ['sky005', 'sky020', 'sky039', 'sky150'];
 const SURFACES = [...SKY, 'lit', 'lamp', 'leaf'];
+const OVERLAYS = ['add', 'normal', 'multiply'];
 
 /** Where the linear resolve and the display resolve put f at bright coverage c, for a panel. */
 export function predict(P, c) {
+  return predictOverlay(P, { a: 1, u: 0 }, c);
+}
+
+/**
+ * The same under an overlay that leaves `a` of the surface and adds `u` of its own (exposed): final = a s + u.
+ * attachment 1 holds the surface attenuated by a, decoded by msRatioJS (the composite's rule, the snap included,
+ * in exposed units so k = 1), and the correction takes (1 - r) times the attenuated luma off the pixel. `identity`
+ * is the first version's second output - the surface unattenuated - kept so the selftest can show what it read.
+ */
+export function predictOverlay(P, ov, c, { identity = false } = {}) {
   const T = (x) => displayChain(x);
-  const B = P.bright, A = P.dark, tB = T(B), tA = T(A);
+  const fin = (s) => ov.a * s + ov.u;
+  const B = P.bright, A = P.dark, tB = T(fin(B)), tA = T(fin(A));
+  const L = c * fin(B) + (1 - c) * fin(A);
+  const a = identity ? 1 : ov.a;
+  const R = a * (c * msH(B) + (1 - c) * msH(A)), G = a * (c * B + (1 - c) * A);
+  const r = msRatioJS([R, G, a], 1);
   return {
-    linear: (T(c * B + (1 - c) * A) - tA) / (tB - tA),
-    display: (T(msHinv(c * msH(B) + (1 - c) * msH(A))) - tA) / (tB - tA),
+    linear: (T(L) - tA) / (tB - tA),
+    display: (T(Math.max(0, L - (1 - r) * G)) - tA) / (tB - tA),
   };
 }
 
@@ -54,6 +76,11 @@ export function verdict(S) {
   const P = Object.fromEntries(S.panels.map((p) => [p.name, p]));
   const arm = (n) => S.arms[n];
   const tolOf = (st) => 2.5 / Math.max(1e-9, st.dBright - st.dDark);
+  // names are panels, or blend_<overlay> strips, which are predicted through that overlay's published params
+  const expect = (name, c, which) => {
+    if (!name.startsWith('blend_')) return predict(P[name], c)[which];
+    return predictOverlay(P.blend, S.blendInfo.params[name.slice(6)], c)[which];
+  };
   const levelErr = (armName, which, names) => {
     let worst = 0, where = '', n = 0;
     for (const name of names) {
@@ -62,8 +89,9 @@ export function verdict(S) {
         const lv = st && st.levels[c.toFixed(3)];
         if (!lv || lv.n < 8) continue;
         n++;
-        const e = Math.abs(lv.mean - predict(P[name], c)[which]) / tolOf(st);
-        if (!(e <= worst)) { worst = e; where = `${name} c ${c}: ${lv.mean.toFixed(3)} against ${predict(P[name], c)[which].toFixed(3)}`; }
+        const want = expect(name, c, which);
+        const e = Math.abs(lv.mean - want) / tolOf(st);
+        if (!(e <= worst)) { worst = e; where = `${name} c ${c}: ${lv.mean.toFixed(3)} against ${want.toFixed(3)}`; }
       }
     }
     return { worst, where, n };
@@ -121,22 +149,29 @@ export function verdict(S) {
       dp.compositeDefine && ds.attachments === 2 && ds.msApplied === true,
     `of ${dp.materials}: define ${dp.compiledWithDefine}, declares ${dp.compiledDeclares}, writes ${dp.compiledWrites}; composite ${dp.compositeDefine}, attachments ${ds.attachments}, applied ${ds.msApplied}`);
 
-  // --- the blends
-  const bm = S.compare.blendMultiply, ba = S.compare.blendAdd;
-  check('a multiply over an edge keeps the edge under it: its identity (1) left the surface in the second output',
-    bm.edgeN > 10 && bm.edgeDarker > 0.5 * bm.edgeN, `${bm.edgeDarker} of ${bm.edgeN} edge pixels under the multiply corrected`);
-  check('and so does an additive glow (identity 0), whose own light stays where it was',
-    ba.edgeN > 10 && ba.edgeDarker > 0.5 * ba.edgeN && ba.plateauDiff === 0,
-    `${ba.edgeDarker} of ${ba.edgeN} edge pixels under the glow corrected, ${ba.plateauDiff} plateau pixels moved`);
+  // --- the blends: an overlay attenuates the second output as its own blend attenuates the surface
+  const strips = OVERLAYS.map((k) => `blend_${k}`);
+  const ov = levelErr('display', 'display', strips);
+  check('under an additive glow, a normal overlay at 0.3 and a multiply at 0.5, the display resolve lands where the module\'s attenuated second output puts it',
+    ov.n >= 6 && ov.worst <= 1, `${ov.n} level means, worst ${ov.worst.toFixed(2)} of the tolerance (${ov.where})`);
+  const nearer = strips.map((n) => [n, arm('msaa').panels[n]?.rms, arm('display').panels[n]?.rms]);
+  check('and under every one of them it is nearer the display ramp than the linear resolve (the identity version was not: it took the whole surface\'s difference off a pixel the overlay had mostly replaced)',
+    nearer.every(([, a, b]) => Number.isFinite(a) && Number.isFinite(b) && b < a),
+    nearer.map(([n, a, b]) => `${n.slice(6)} ${a?.toFixed(3)}->${b?.toFixed(3)}`).join(', '));
+  const bp = OVERLAYS.map((k) => [k, S.compare[`blend${k[0].toUpperCase()}${k.slice(1)}`]]);
+  check('and under each, a pixel whose samples agree is untouched - the overlay\'s own light included',
+    bp.every(([, c]) => c && c.plateauN > 1000 && c.plateauDiff === 0 && c.edgeN > 10),
+    bp.map(([k, c]) => `${k} ${c?.plateauDiff} of ${c?.plateauN} plateau pixels moved, ${c?.edgeN} edge pixels`).join('; '));
 
   // --- the refusal
   const rd = arm('rawDisplay'), rc = S.compare.rawDisplayVsRawLinear;
   // A GLSL ES 1.00 RawShaderMaterial is not DRAWN into a target with two attachments (WebGL 2 refuses the draw):
   // this page's first run lost its raw quad from the frame. So the refusal has to take the second attachment off the
   // target, not just skip the correction, and the frame has to be the linear one byte for byte, the quad in it.
-  check('a material the census cannot vouch for turns the whole resolve off: one attachment, the linear frame byte for byte',
-    rd.census.refused.length >= 1 && rd.state.msApplied === false && rd.state.attachments === 1 && rc.same === S.W * S.H,
-    `refused ${rd.census.refused.length} (${rd.census.refused[0] ?? ''}), applied ${rd.state.msApplied}, attachments ${rd.state.attachments}, ${S.W * S.H - rc.same} pixels differ from the linear frame`);
+  check('a material the census cannot vouch for, arriving while the resolve is applied, turns the whole of it off: one attachment, the linear frame byte for byte',
+    S.rawFrom?.attachments === 2 && S.rawFrom?.msApplied === true &&
+      rd.census.refused.length >= 1 && rd.state.msApplied === false && rd.state.attachments === 1 && rc.same === S.W * S.H,
+    `from attachments ${S.rawFrom?.attachments} applied ${S.rawFrom?.msApplied}: refused ${rd.census.refused.length} (${rd.census.refused[0] ?? ''}), applied ${rd.state.msApplied}, attachments ${rd.state.attachments}, ${S.W * S.H - rc.same} pixels differ from the linear frame`);
 
   // --- aa-edges, the instrument the backlog's numbers were first taken with
   if (S.aaEdges) {
@@ -193,6 +228,13 @@ function report(S) {
     console.log(`${n.padEnd(8)} ${String(p.bright).padStart(7)} ${String(Math.round(p.bright / p.dark)).padStart(5)} |${cells}   ` +
       `${pr.map((x) => x.linear.toFixed(3)).join('/')} ${pr.map((x) => x.display.toFixed(3)).join('/')}`);
   }
+  console.log('\nunder the blend panel\'s overlays (final = a surface + u, exposed), f at 0.25 / 0.5 / 0.75');
+  for (const k of OVERLAYS) {
+    const n = `blend_${k}`, prm = S.blendInfo.params[k];
+    const cells = ['msaa', 'display'].map((a) => `${a} ${LEVELS.map((c) => f3(S.arms[a].panels[n]?.levels[c.toFixed(3)]?.mean)).join('/')} rms ${f3(S.arms[a].panels[n]?.rms)}`);
+    const pr = LEVELS.map((c) => predictOverlay(P.blend, prm, c)), p1 = LEVELS.map((c) => predictOverlay(P.blend, prm, c, { identity: true }));
+    console.log(`${k.padEnd(8)} a ${prm.a} u ${prm.u}  ${cells.join('   ')}   predicted ${pr.map((x) => x.display.toFixed(3)).join('/')} (the identity version ${p1.map((x) => x.display.toFixed(3)).join('/')})`);
+  }
   console.log('\nrms(f - c) over each panel\'s edge pixels, and aa-edges\' hardFrac in the panel');
   for (const n of SURFACES) {
     console.log(`${n.padEnd(8)} ` + ['msaa', 'off', 'fxaa', 'display', 'displayFxaa'].map((a) =>
@@ -218,6 +260,16 @@ function goodSummary() {
     }
     return { dBright: 200, dDark: 20, edgePx: 150, rms: Math.sqrt(se / 3), bias: 0, midFrac: which === 'off' ? 0 : 0.8, levels };
   };
+  const blendP = panels.find((p) => p.name === 'blend');
+  const params = { add: { a: 1, u: 0.1 }, normal: { a: 0.7, u: 0.18 }, multiply: { a: 0.5, u: 0 } };
+  const stripFor = (k, which) => {
+    const levels = {}; let se = 0;
+    for (const c of LEVELS) {
+      const f = which === 'off' ? (c > 0.5 ? 1 : 0) : predictOverlay(blendP, params[k], c)[which];
+      levels[c.toFixed(3)] = { n: 30, mean: f }; se += (f - c) ** 2;
+    }
+    return { dBright: 180, dDark: 40, edgePx: 90, rms: Math.sqrt(se / 3), bias: 0, midFrac: 0.8, levels };
+  };
   const mkArm = (aa, resolve, which, extra = {}) => ({
     aa, resolve,
     state: { attachments: resolve === 'display' ? 2 : 1, msApplied: resolve === 'display' },
@@ -227,12 +279,16 @@ function goodSummary() {
     programs: resolve === 'display'
       ? { materials: 20, defined: 20, compiledWithDefine: 20, compiledWrites: 20, compiledDeclares: 20, compositeDefine: true }
       : { materials: 20, defined: 0, compiledWithDefine: 0, compiledWrites: 0, compiledDeclares: 0, compositeDefine: false },
-    panels: Object.fromEntries(panels.filter((p) => p.name !== 'blend').map((p) => [p.name, statFor(p, which)])),
+    panels: {
+      ...Object.fromEntries(panels.filter((p) => p.name !== 'blend').map((p) => [p.name, statFor(p, which)])),
+      ...Object.fromEntries(OVERLAYS.map((k) => [`blend_${k}`, stripFor(k, which)])),
+    },
     ...extra,
   });
   const W = 800, H = 450, N = W * H;
   const S = {
     W, H, panels, coverageLevels: { '0.2500': 900, '0.5000': 900, '0.7500': 900 },
+    blendInfo: { params }, rawFrom: { attachments: 2, msApplied: true },
     arms: {
       msaa: mkArm('msaa', 'linear', 'linear'), off: mkArm('off', 'linear', 'off'), fxaa: mkArm('msaa+fxaa', 'linear', 'linear'),
       display: mkArm('msaa', 'display', 'display'), displayFxaa: mkArm('msaa+fxaa', 'display', 'display'),
@@ -243,8 +299,9 @@ function goodSummary() {
     compare: {
       displayVsMsaa: { plateauN: N - 3000, plateauDiff: 0, edgeN: 3000, edgeDarker: 2400, edgeBrighter: 0, same: N - 2400 },
       againVsMsaa: { same: N }, rawDisplayVsRawLinear: { same: N },
-      blendAdd: { edgeN: 60, edgeDarker: 50, plateauDiff: 0 }, blendNormal: { edgeN: 60, edgeDarker: 50, plateauDiff: 0 },
-      blendMultiply: { edgeN: 60, edgeDarker: 50, plateauDiff: 0 },
+      blendAdd: { edgeN: 60, edgeDarker: 50, plateauDiff: 0, plateauN: 4000 },
+      blendNormal: { edgeN: 60, edgeDarker: 50, plateauDiff: 0, plateauN: 4000 },
+      blendMultiply: { edgeN: 60, edgeDarker: 50, plateauDiff: 0, plateauN: 4000 },
     },
     aaEdges: {
       msaa: { sky039: { hardFrac: 0.45 }, sky150: { hardFrac: 0.6 }, lamp: { hardFrac: 0.7 } },
@@ -285,11 +342,45 @@ function selftest() {
   for (let l = Math.log10(MS_SNAP.floor); l < 4; l += 0.01) { const x = 10 ** l; if (msHinv(toHalf(msH(x))) / x < 1 - 1e-12) rounds++; }
   check(rounds > 50, `KNOWN-BAD: without it, ${rounds} of ~${Math.round((4 - Math.log10(MS_SNAP.floor)) / 0.01)} uniform exposed values would read as an edge and be scaled`);
   check(Math.abs(displayChain(MS_SNAP.floor) * 255 - 0.5) < 0.01, `the floor is where the display reads half a level: ${(displayChain(MS_SNAP.floor) * 255).toFixed(4)}`);
+  // The overlay snap is a first-order BOUND. A sampled sweep of what it bounds - a uniform pixel under up to
+  // MS_OVERLAY_STACK attenuating blends, each rounding R, G and B to half, the attenuation itself either kept or
+  // rounded - must read under it everywhere, and the opaque snap alone must not be enough (or the second is idle).
+  check(sn.overlay === MS_SNAP.overlay && Math.abs(sn.gain - msH(65504) / MS_KNEE.s) < 1e-3 * sn.gain,
+    `the overlay bound re-derives (${sn.overlay}); H/(x H') peaks at the top of the range at H/s = ${sn.gain.toFixed(3)}`);
+  const qs = [0.002, 0.03, 0.2, 0.5, 0.68, 0.7, 0.9, 0.97, 0.999];
+  let sw = 0, swAt = null;
+  const half = (v) => toHalf(v);
+  for (let l = Math.log10(MS_SNAP.floor); l <= Math.log10(65504); l += 0.02) {
+    const x = 10 ** l, s0 = [half(msH(x)), half(x), 1];
+    const walk = (s, d) => {
+      for (const q0 of qs) for (const q of [q0, half(q0)]) {
+        const t = s.map((v) => half(v * q)), l = t[1] / t[2];
+        // the pixels the composite decodes at all: every channel a normal half, the luma between floor and ceiling
+        if (t.every((v) => v >= HALF_NORMAL) && l >= MS_SNAP.floor && l < 60000) {
+          const e = Math.abs(1 - msHinv(t[0] / t[2]) / l);
+          if (e > sw) { sw = e; swAt = { x: +x.toPrecision(4), depth: d, q }; }
+        }
+        if (d < MS_OVERLAY_STACK) walk(t, d + 1);
+      }
+    };
+    walk(s0, 1);
+  }
+  check(sw < MS_SNAP.overlay && sw > MS_SNAP.snap,
+    `a sampled sweep of uniform pixels under 1-${MS_OVERLAY_STACK} attenuating blends reads at most ${(100 * sw).toFixed(3)}% (at ${JSON.stringify(swAt)}): under the overlay bound ${(100 * MS_SNAP.overlay).toFixed(3)}%, and past the opaque snap ${(100 * MS_SNAP.snap).toFixed(3)}%, so that one alone would scale such a pixel by its rounding`);
+  check(msRatioJS([half(0.7 * half(msH(0.39))), half(0.7 * half(0.39)), half(0.7)], 1) === 1 &&
+    msRatioJS([0.7 * 0.5 * (msH(0.39) + msH(0.015)), 0.7 * 0.5 * (0.39 + 0.015), 0.7], 1) < 0.6 &&
+    msRatioJS([1e-6, 1e-6, 1e-6], 1) === 1 && msRatioJS([NaN, 0.39, 1], 1) === 1,
+    'msRatioJS: a uniform surface under an overlay reads 1, a mixed one its ratio, an attenuated-away or NaN one is left alone');
   // The GLSL carries the JS's numbers.
   const lits = [MS_KNEE.x0, MS_KNEE.t0, MS_KNEE.s].map((v) => v.toPrecision(9));
   check(lits.every((v) => MS_PARS_GLSL.includes(v) && MS_COMPOSITE_GLSL.includes(v)) &&
-    MS_PARS_GLSL.includes(String(ENCODE_POW)) && MS_PARS_GLSL.includes(String(ACES_FIT.a)) && MS_COMPOSITE_GLSL.includes((1 - MS_SNAP.snap).toPrecision(9)),
-    'the write and the composite carry the same knee, the same encode and ACES, and the snap');
+    MS_PARS_GLSL.includes(String(ENCODE_POW)) && MS_PARS_GLSL.includes(String(ACES_FIT.a)) &&
+    MS_COMPOSITE_GLSL.includes(`float snap = m.z == 1.0 ? ${MS_SNAP.snap.toPrecision(9)} : ${MS_SNAP.overlay.toPrecision(9)};`) &&
+    MS_COMPOSITE_GLSL.includes('float h = m.x / m.z, l = m.y / m.z;'),
+    'the write and the composite carry the same knee, the same encode and ACES, both snaps, and decode the surface as (R/B, G/B)');
+  check(MS_DEFINES.slice(1).every((d) => MS_PARS_GLSL.includes(`defined( ${d} )`)) &&
+    MS_PARS_GLSL.includes((1 - MS_ATTEN_EPS).toPrecision(9)) && MS_PARS_GLSL.includes(MS_ATTEN_EPS.toPrecision(9)),
+    `the write has a branch for each blend the census defines (${MS_DEFINES.slice(1).join(', ')}) and writes an attenuation within 2^-11 of none as none`);
   // The chunk patch, on a COPY of the table, without a GL context.
   const copy = { ...THREE_NS.ShaderChunk };
   const origPars = copy.colorspace_pars_fragment, origOut = copy.colorspace_fragment;
@@ -328,7 +419,15 @@ function selftest() {
   kb('the frame did not come back', (S) => { S.compare.againVsMsaa.same -= 12; }, 'off, on and off again');
   kb('the census refused a district material', (S) => { S.arms.display.census.refused = ['x']; }, 'none is refused');
   kb('a program compiled without the write', (S) => { S.arms.display.programs.compiledWrites = 19; }, 'every compiled program');
-  kb('the multiply lost its identity', (S) => { S.compare.blendMultiply.edgeDarker = 0; }, 'a multiply over an edge');
+  for (const k of ['normal', 'multiply']) {
+    kb(`the ${k} overlay writes the blend's identity (the first version)`, (S) => {
+      for (const c of LEVELS) S.arms.display.panels[`blend_${k}`].levels[c.toFixed(3)].mean = predictOverlay(S.panels.find((p) => p.name === 'blend'), S.blendInfo.params[k], c, { identity: true }).display;
+      const st = S.arms.display.panels[`blend_${k}`];
+      st.rms = Math.sqrt(LEVELS.reduce((a, c) => a + (st.levels[c.toFixed(3)].mean - c) ** 2, 0) / 3);
+    }, 'nearer the display ramp');
+  }
+  kb('an overlay\'s plateau moved (the attenuation not divided out)', (S) => { S.compare.blendNormal.plateauDiff = 40; }, 'a pixel whose samples agree is untouched');
+  kb('the refusal was only ever tested from a standing start', (S) => { S.rawFrom = { attachments: 1, msApplied: false }; }, 'cannot vouch for');
   kb('a raw material was not refused', (S) => { S.arms.rawDisplay.state.msApplied = true; }, 'cannot vouch for');
   kb('a refusal left the second attachment on (the raw draw is lost)', (S) => { S.arms.rawDisplay.state.attachments = 2; }, 'cannot vouch for');
   kb('the instrument is blind (the linear arm reads the ramp)', (S) => {

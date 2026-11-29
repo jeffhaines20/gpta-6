@@ -126,7 +126,19 @@ async function capture(outDir) {
   await page.evaluate(() => __district.setPedestrians(0));
   const base = await page.evaluate(() => ({ aa: __district.aaState(), resolve: __district.msResolve ? __district.msResolve() : null }));
   console.log('shipped state:', JSON.stringify(base));
-  const record = { port: PORT, base, frames: [] };
+  // The record is written after EVERY frame and merged into one already in the directory, so a capture split
+  // across runs (a background task has a two-hour budget, and four hours of four arms on a loaded box exceeds it)
+  // accumulates in one place, and a run that is killed keeps what it had. A frame captured again replaces the old
+  // one, by shot, hour and arm.
+  const recPath = path.join(outDir, 'capture.json');
+  const prior = fs.existsSync(recPath) ? JSON.parse(fs.readFileSync(recPath, 'utf8')) : null;
+  const record = { port: PORT, base, frames: prior?.frames ?? [], runs: [...(prior?.runs ?? []), { started: new Date().toISOString(), base }] };
+  const keep = (rec) => {
+    record.frames = record.frames.filter((f) => !(f.shot === rec.shot && f.tod === rec.tod && f.arm === rec.arm));
+    record.frames.push(rec);
+    record.errors = errors;
+    fs.writeFileSync(recPath, JSON.stringify(record, null, 1));
+  };
 
   const setArm = async (arm) => page.evaluate((arm) => {
     const D = __district;
@@ -210,7 +222,7 @@ async function capture(outDir) {
       await settleFrames(page, FRAME_SETTLE, `tod ${tod}`);
       for (const arm of ARMS) {
         const st = await setArm(arm);
-        if (st.refused) { console.log(`  ${arm}: REFUSED - ${st.refused}`); record.frames.push({ shot, tod, arm, refused: st.refused }); continue; }
+        if (st.refused) { console.log(`  ${arm}: REFUSED - ${st.refused}`); keep({ shot, tod, arm, refused: st.refused }); continue; }
         const f0 = await page.evaluate(() => __district.frames);
         await page.waitForFunction((f) => __district.frames > f + 4, f0, { timeout: 600000, polling: 100 });
         const file = path.join(outDir, `${shot}-${tod}-${arm.replace(/\+/g, '_')}.png`);
@@ -225,7 +237,7 @@ async function capture(outDir) {
           fs.writeFileSync(side, JSON.stringify(h));
           rec.hdr = path.basename(side); rec.hdrCounts = h.counts; rec.exposure = h.exposure;
         }
-        record.frames.push(rec);
+        keep(rec);
         console.log(`  ${shot}/${tod}/${arm}: samples ${st.samples} fxaa ${st.fxaaPass} resolve ${st.resolve ? JSON.stringify(st.resolve) : '-'}` +
           ` draw ${stats.sceneCalls}+${stats.postPasses} tris ${stats.triangles} render ${ms.toFixed(0)} ms${rec.hdr ? `  hdr classes ${rec.hdrCounts.join('/')}` : ''}`);
       }
@@ -234,8 +246,8 @@ async function capture(outDir) {
     }
   }
   record.errors = errors;
-  fs.writeFileSync(path.join(outDir, 'capture.json'), JSON.stringify(record, null, 1));
-  console.log(`wrote ${path.join(outDir, 'capture.json')} (${record.frames.length} frames, ${errors.length} page errors)`);
+  fs.writeFileSync(recPath, JSON.stringify(record, null, 1));
+  console.log(`wrote ${recPath} (${record.frames.length} frames, ${errors.length} page errors)`);
   await browser.close();
 }
 

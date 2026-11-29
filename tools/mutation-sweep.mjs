@@ -4149,7 +4149,12 @@ const MUTATIONS = [
   },
 
   // ---- #150: the display resolve (src/msresolve.js, src/post.js). Every row is caught by aa-resolve unless it says
-  // otherwise; each was run alone on a committed tree in the round that wrote it.
+  // otherwise; each was run alone on a committed tree in the round that wrote it. Two rows of the first version came
+  // back MISSED and both were right: `ms-multiply-zero` (a multiply writing 0 where its "identity" was 1) is the same
+  // frame, because three's premultiplied multiply is DST_COLOR, ONE_MINUS_SRC_ALPHA and zero is an identity of it
+  // too - the branch went, and the overlays now ATTENUATE the second output instead, which three rows below hold;
+  // and `ms-refusal-target` because the page only ever refused a material from a standing start, with no second
+  // attachment to drop - the page now refuses one that arrives while the resolve is applied.
   {
     id: 'ms-brighten', file: 'src/post.js',
     find: '      scene *= max(0.0, 1.0 - (1.0 - msR) * msM.y / max(msL, 1e-12));',
@@ -4158,8 +4163,8 @@ const MUTATIONS = [
   },
   {
     id: 'ms-snap-off', file: 'src/msresolve.js',
-    find: '  return ( r >= 0.0 && r < ${f9(1 - MS_SNAP.snap)} ) ? r : 1.0;',
-    to: '  return ( r >= 0.0 && r < 1.0 ) ? r : 1.0;',
+    find: '  float snap = m.z == 1.0 ? ${f9(MS_SNAP.snap)} : ${f9(MS_SNAP.overlay)};',
+    to: '  float snap = 0.0;',
     why: "no snap: a pixel whose samples agree comes back from half-float H a few thousandths off its own luma, so half of all uniform pixels read as edges and are scaled by their rounding",
   },
   {
@@ -4169,10 +4174,22 @@ const MUTATIONS = [
     why: "a blended draw writes its own H and luma instead of its blend's identity: an additive glow adds into the second output, and the uniform surface under it reads as an edge",
   },
   {
-    id: 'ms-multiply-zero', file: 'src/msresolve.js',
-    find: '\tpc_msLuma = vec4( 1.0 );',
+    id: 'ms-overlay-identity', file: 'src/msresolve.js',
+    find: '\tpc_msLuma = vec4( 0.0, 0.0, 0.0, msA < ${f9(MS_ATTEN_EPS)} ? 0.0 : msA );',
     to: '\tpc_msLuma = vec4( 0.0 );',
-    why: "a multiply writes 0 where its identity is 1: the second output under every contact shadow is zeroed, the guard reads no surface there, and an edge under a shadow is never corrected - correct-looking everywhere else",
+    why: "the first version: a normal overlay writes its blend's identity, so the second output keeps the whole surface and the correction takes the whole surface's difference off a pixel a shop window or a road marking has mostly replaced - 13 display levels off the ramp on the page's strip where the linear resolve is 8",
+  },
+  {
+    id: 'ms-multiply-identity', file: 'src/msresolve.js',
+    find: '\tpc_msLuma = vec4( 0.0, 0.0, 0.0, msKeep > ${f9(1 - MS_ATTEN_EPS)} ? 0.0 : 1.0 - msKeep );',
+    to: '\tpc_msLuma = vec4( 0.0 );',
+    why: "a multiply leaves the second output alone instead of attenuating it: under a contact shadow at 0.5 the correction takes twice the share the pixel shows and an edge goes darker than its own dark side (f -0.06 at a quarter on the page's strip)",
+  },
+  {
+    id: 'ms-attenuation-undivided', file: 'src/msresolve.js',
+    find: '  float h = m.x / m.z, l = m.y / m.z;',
+    to: '  float h = m.x, l = m.y;',
+    why: "the attenuation is not divided out: a uniform surface under an overlay decodes as H^-1(a H)/(a l), which is not 1, so every pixel under a shop window, a marking or a shadow is scaled by its overlay",
   },
   {
     id: 'ms-linear-filter', file: 'src/post.js',
@@ -4188,7 +4205,7 @@ const MUTATIONS = [
   },
   {
     id: 'ms-sync-leak', file: 'src/msresolve.js',
-    find: '          delete m.defines.HDR_MS_LUMA; delete m.defines.HDR_MS_MULTIPLY;',
+    find: '          for (const n of MS_DEFINES) delete m.defines[n];',
     to: '          // left on',
     why: "switching off leaves the define on every material: the frame is still the linear one (the target has one attachment) and the programs are not the build before, which is the brief's bit for bit",
   },

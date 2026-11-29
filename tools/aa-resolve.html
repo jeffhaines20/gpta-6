@@ -21,7 +21,8 @@
       lit                           a surface at 0.39 against one at a quarter of it: two lit surfaces
       lamp                          a disc at 40 on a backdrop at 0.002: a lamp at night, bright on dark
       blend                         a dark bar on 0.39 under three overlays - additive, normal at 0.3 and a
-                                    multiply at 0.5 - each straddling the bar's edge
+                                    multiply at 0.5 - each straddling the bar's edge, each judged against
+                                    where the module's attenuated second output puts it
       leaf                          an alpha-to-coverage disc (#145's foliage route) on 0.39
 
   Bloom, AO and fog are off and nothing is lit, so what reaches the display is the resolve and the display
@@ -130,16 +131,21 @@ try {
     backdrop(p, emit(0.39));
     add(new THREE.PlaneGeometry(14, PH * 0.9), emit(0.39 / 26), 'subject', p.cx, p.cy, -4, 7 * Math.PI / 180);
     // Three overlays straddling the bar, stacked down the panel. The multiply is three's own: premultiplied.
+    // Each one's effect on what is under it, in exposed units, is published as final = a * surface + u, so the
+    // runner predicts from the materials this page built rather than from a second copy of their numbers.
     const mk = (mat, yOff) => add(new THREE.PlaneGeometry(PW - 20, 50), mat, 'overlay', p.cx, p.y + yOff, -3);
-    mk(new THREE.MeshBasicMaterial({ color: new THREE.Color().setRGB(0.1 / STOP, 0.1 / STOP, 0.1 / STOP, THREE.LinearSRGBColorSpace),
+    const ADD = 0.1, NORM = 0.6, NORM_A = 0.3, MUL = 0.5;
+    mk(new THREE.MeshBasicMaterial({ color: new THREE.Color().setRGB(ADD / STOP, ADD / STOP, ADD / STOP, THREE.LinearSRGBColorSpace),
       blending: THREE.AdditiveBlending, transparent: true, depthWrite: false }), 35);
-    mk(new THREE.MeshBasicMaterial({ color: new THREE.Color().setRGB(0.6 / STOP, 0.6 / STOP, 0.6 / STOP, THREE.LinearSRGBColorSpace),
-      transparent: true, opacity: 0.3, depthWrite: false }), 100);
-    mk(new THREE.MeshBasicMaterial({ color: new THREE.Color().setRGB(0.5, 0.5, 0.5, THREE.LinearSRGBColorSpace),
+    mk(new THREE.MeshBasicMaterial({ color: new THREE.Color().setRGB(NORM / STOP, NORM / STOP, NORM / STOP, THREE.LinearSRGBColorSpace),
+      transparent: true, opacity: NORM_A, depthWrite: false }), 100);
+    mk(new THREE.MeshBasicMaterial({ color: new THREE.Color().setRGB(MUL, MUL, MUL, THREE.LinearSRGBColorSpace),
       blending: THREE.MultiplyBlending, premultipliedAlpha: true, transparent: true, depthWrite: false }), 165);
-    blendInfo.add = [p.x + 10, p.y + 10, p.x + PW - 10, p.y + 60];
-    blendInfo.normal = [p.x + 10, p.y + 75, p.x + PW - 10, p.y + 125];
-    blendInfo.multiply = [p.x + 10, p.y + 140, p.x + PW - 10, p.y + 190];
+    // The strips, 3 px inside each overlay so no pixel of an overlay's own border is read.
+    blendInfo.add = [p.x + 13, p.y + 13, p.x + PW - 13, p.y + 57];
+    blendInfo.normal = [p.x + 13, p.y + 78, p.x + PW - 13, p.y + 122];
+    blendInfo.multiply = [p.x + 13, p.y + 143, p.x + PW - 13, p.y + 187];
+    blendInfo.params = { add: { a: 1, u: ADD }, normal: { a: 1 - NORM_A, u: NORM_A * NORM }, multiply: { a: MUL, u: 0 } };
   }
   {
     const p = panel('leaf', 3, 1, { bright: 0.39, dark: 0.39 / 26, subjectIsBright: false });
@@ -247,14 +253,19 @@ try {
   A.displayFxaa = arm('msaa+fxaa', 'display');
   A.again = arm('msaa', 'linear');                       // off, on, off again: nothing may be left behind
   // A material the census cannot vouch for: a RawShaderMaterial gets no prefix. The frame must fall back to the
-  // linear resolve, not read an attachment that material left undefined.
+  // linear resolve, not read an attachment that material left undefined. It ARRIVES while the resolve is applied,
+  // with the second attachment on the target: refused from a standing start, the target never had a second
+  // attachment to drop, and a build that kept one on refusal passed every check here (the sweep's
+  // ms-refusal-target came back MISSED until this arm was ordered so).
+  post.setAA('msaa'); post.setMsResolve('display'); post.render(); post.render();
+  const rawFrom = { attachments: post.aaState().attachments, msApplied: post.aaState().msApplied };
   const raw = new THREE.RawShaderMaterial({
     vertexShader: 'precision highp float; attribute vec3 position; uniform mat4 modelViewMatrix; uniform mat4 projectionMatrix; void main() { gl_Position = projectionMatrix * modelViewMatrix * vec4( position, 1.0 ); }',
     fragmentShader: 'precision highp float; void main() { gl_FragColor = vec4( 0.2, 0.2, 0.2, 1.0 ); }',
   });
   add(new THREE.PlaneGeometry(40, 20), raw, 'raw', W - 40, H - 15, -2);
-  A.rawLinear = arm('msaa', 'linear');
   A.rawDisplay = arm('msaa', 'display');
+  A.rawLinear = arm('msaa', 'linear');
   post.setMsResolve('linear');
 
   // ---------------------------------------------------------------- summaries
@@ -296,11 +307,14 @@ try {
     for (const [k, a] of Object.entries(levels)) lv[k] = { n: a.length, mean: a.reduce((s, v) => s + v, 0) / a.length };
     return { dBright, dDark, edgePx: n, rms: n ? Math.sqrt(se / n) : NaN, bias: n ? sb / n : NaN, midFrac: n ? mid / n : NaN, levels: lv };
   };
-  const summary = { W, H, panels: PANELS, blendInfo, arms: {}, coverageLevels: {}, nonUniform: uni.reduce((s, v) => s + (v ? 0 : 1), 0) };
+  const summary = { W, H, panels: PANELS, blendInfo, rawFrom, arms: {}, coverageLevels: {}, nonUniform: uni.reduce((s, v) => s + (v ? 0 : 1), 0) };
   for (let i = 0; i < W * H; i++) if (edge[i]) { const k = cov[i].toFixed(4); summary.coverageLevels[k] = (summary.coverageLevels[k] ?? 0) + 1; }
   for (const [name, a] of Object.entries(A)) {
     const per = {};
     for (const P of PANELS) if (P.name !== 'blend') per[P.name] = panelStats(a.img, P);
+    // Under each overlay: the same statistic over its strip, against the strip's own plateaus.
+    const pb = PANELS.find((P) => P.name === 'blend');
+    for (const k of ['add', 'normal', 'multiply']) per[`blend_${k}`] = panelStats(a.img, pb, blendInfo[k]);
     summary.arms[name] = { aa: a.aa, resolve: a.resolve, state: a.state, census: a.census, programs: a.programs, panels: per };
   }
   // Pixel-level comparisons between arms, over the whole frame, by what the mask says each pixel is.

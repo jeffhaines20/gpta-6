@@ -16,15 +16,27 @@
 // compression's ceiling and decodes to infinity. So the compressed value is written BESIDE the HDR instead:
 //
 //   attachment 0   the HDR, exactly as before: what the bright pass, the AO and the alpha tags read
-//   attachment 1   RG half float, per sample: H(the fragment's exposed luma) and its linear luma
+//   attachment 1   RGBA half float, per sample: a H(the surface's exposed luma), a times its linear luma, and a,
+//                  where a is what the blended draws over that sample have left of the surface (1 if none)
 //
 // Both are resolved by the same blit. A pixel whose samples all agree reads back H^-1(mean H) = its own luma,
 // to within half-float rounding, and is left ALONE (not rounded, not rescaled: the composite's arithmetic does
 // not run on it). A pixel whose samples disagree reads back the luma whose DISPLAYED value is the mean of its
-// samples' displayed values, and the composite scales it down to that. A blended draw writes the identity of
-// its own blend function into attachment 1 (0 for normal, additive and subtractive, 1 for multiply), so the
-// glows, the shadows and the rings leave it holding the opaque surface under them, and their own light stays
-// exactly where it was in attachment 0.
+// samples' displayed values, and the composite takes the difference off the pixel.
+//
+// A BLENDED DRAW ATTENUATES ATTACHMENT 1 EXACTLY AS ITS OWN BLEND ATTENUATES THE SURFACE IN ATTACHMENT 0. It
+// writes zero colour, and an alpha chosen so that three's blend function, applied to attachment 1, multiplies
+// all three channels by the factor the draw leaves of what is under it: 1 - alpha for a normal blend, the
+// colour's luma for a multiply, 1 for an additive glow. So the surface stays readable as (R/B, G/B) - its own
+// H and luma, the attenuation cancelling - and B says how much of it reaches the pixel, so the correction takes
+// off a B-weighted share of the surface's own difference and leaves an overlay's own light where it was. The
+// first version wrote the blend's IDENTITY instead (0, or 1 for a multiply), which keeps the surface readable
+// and says nothing about how much of it the pixel still shows: it took the surface's whole difference off a
+// pixel a shop window, a road marking or a contact shadow had mostly replaced, and the page's normal and
+// multiply strips read 13 and 61 display levels off the display ramp where the linear resolve reads 8 and 23 -
+// worse than doing nothing. (A row also showed that the multiply branch it carried was the same program as
+// the one without it: three's premultiplied multiply is DST_COLOR, ONE_MINUS_SRC_ALPHA, for which zero is as
+// much an identity as one.)
 //
 // H IS THE COMPOSITE'S OWN DISPLAY CHAIN, NOT A STAND-IN FOR IT. Karis's c/(1+max c) is a Reinhard curve and is
 // nearly linear below an exposed value of 1, which is where this district's skies are (fivepoints noon 0.39), so
@@ -116,29 +128,67 @@ export function toHalf(v) {
   return r > 65504 ? Infinity : r;
 }
 
+/** The most attenuating blended draws the overlay snap is derived for, stacked over one sample. */
+export const MS_OVERLAY_STACK = 3;
+
 /**
- * Two derived numbers the composite applies the correction with.
+ * Three derived numbers the composite applies the correction with.
  *
- *   floor   the exposed luma under which the display reads byte 0 whatever is done to it: T(x) = 0.5/255. A
- *           pixel that dark is left alone, which also keeps H out of half float's subnormal range, where its
- *           rounding is no longer relative.
- *   snap    the largest relative error a pixel whose four samples AGREE comes back with: H rounded to half,
- *           decoded, against the luma half-rounded beside it, swept over every exposed value from the floor to
- *           65504. A pixel whose correction is under it is a pixel the resolve did not mix, and is not touched.
+ *   floor    the exposed luma under which the display reads byte 0 whatever is done to it: T(x) = 0.5/255. A
+ *            pixel that dark is left alone, which also keeps H out of half float's subnormal range, where its
+ *            rounding is no longer relative.
+ *   snap     the largest relative error a pixel whose four samples AGREE, and that no blended draw has
+ *            attenuated (B exactly 1), comes back with: H rounded to half, decoded, against the luma half-rounded
+ *            beside it, swept over every exposed value from the floor to 65504. A pixel whose correction is under
+ *            it is a pixel the resolve did not mix, and is not touched.
+ *   overlay  the same bound for a pixel under blended draws (B < 1), decoded as (R/B, G/B). Each attenuating
+ *            blend rounds R, G and B to half once more, so with N of them stacked and the resolve's own rounding
+ *            each quotient carries (2N + 3) half roundings to first order, and H^-1 multiplies the H quotient's
+ *            relative error by H / (x H'), whose largest value over the range is taken off the same sweep (the
+ *            top of the log continuation, where it is H / s). A BOUND, not a sample: a sampled sweep of stacked
+ *            roundings reads under it, which aa-resolve --selftest asserts. N is MS_OVERLAY_STACK.
  */
 export function deriveMsSnap(k = MS_KNEE) {
   const floor = acesInv(decode(0.5 / 255));
-  let worst = 0, at = 0;
+  let worst = 0, at = 0, gain = 0;
   for (let l = Math.log10(floor); l <= Math.log10(65504); l += 2e-5) {
     const x = 10 ** l;
     const err = Math.abs(msHinv(toHalf(msH(x, k)), k) / x - 1);
     if (err > worst) { worst = err; at = x; }
   }
+  // H / (x H'): what H^-1 multiplies a relative error in H by. Smooth, so a coarser scan of the same range.
+  const gainAt = (x) => msH(x, k) / (x * (msH(x * (1 + 1e-6), k) - msH(x * (1 - 1e-6), k)) / (2e-6 * x));
+  for (let l = Math.log10(floor); l < Math.log10(65504); l += 1e-3) gain = Math.max(gain, gainAt(10 ** l));
+  gain = Math.max(gain, gainAt(65504));
   // + the linear luma's own half rounding (2^-11 relative) + float32 arithmetic in the decode (2^-20).
   const snap = worst + 2 ** -11 + 2 ** -20;
-  return { floor: Number(floor.toPrecision(6)), snap: Number(snap.toPrecision(6)), worstH: worst, worstAt: at };
+  const overlay = (gain + 1) * (2 * MS_OVERLAY_STACK + 3) * 2 ** -11 + 2 ** -20;
+  return { floor: Number(floor.toPrecision(6)), snap: Number(snap.toPrecision(6)), overlay: Number(overlay.toPrecision(6)),
+    worstH: worst, worstAt: at, gain };
 }
 export const MS_SNAP = Object.freeze(deriveMsSnap());
+/** Smallest normal half: a stored channel under it was rounded absolutely, not relatively, and is not decoded. */
+export const HALF_NORMAL = 2 ** -14;
+/**
+ * An attenuation closer to 1 than this is written as none: B then stays exactly 1, and a pixel whose B reads 1 is
+ * a pixel no blend touched - so the opaque snap is never applied to a surface a rounding has moved.
+ */
+export const MS_ATTEN_EPS = 2 ** -11;
+
+/**
+ * The composite's msRatio, in JS: the luma the display's own average asks for over the luma the linear average
+ * gave, for a resolved attachment 1 m = [R, G, B] at exposure k; 1 where the pixel is left alone. Used by the
+ * gate's predictions, so the page is held to the same rule the shader applies rather than to a second copy of it.
+ */
+export function msRatioJS(m, k, snaps = MS_SNAP) {
+  const [R, G, B] = m;
+  if (!(R >= HALF_NORMAL) || !(G >= HALF_NORMAL) || !(B >= HALF_NORMAL)) return 1;
+  const h = R / B, l = G / B;
+  if (!(l * k >= snaps.floor) || !(l < 60000)) return 1;
+  const r = msHinv(h) / k / l;
+  const snap = B === 1 ? snaps.snap : snaps.overlay;
+  return r >= 0 && r < 1 - snap ? r : 1;
+}
 
 const f9 = (v) => v.toPrecision(9);
 
@@ -163,16 +213,23 @@ float msEncode( float v ) {
 float msH( float x ) {
 	return x <= ${f9(MS_KNEE.x0)} ? msEncode( msAces( x ) ) : ${f9(MS_KNEE.t0)} + ${f9(MS_KNEE.s)} * log( x / ${f9(MS_KNEE.x0)} );
 }
-// The second output, per sample. A surface writes H(exposed luma) and its linear luma; a blended draw writes the
-// identity of its blend function, so it leaves the surface under it in place.
+// The second output, per sample. A surface writes H(exposed luma), its linear luma and 1. A blended draw writes
+// zero colour and the alpha that makes its own blend multiply attachment 1 by what it leaves of the surface: c is
+// the fragment's colour BEFORE premultiplied_alpha_fragment, which three runs after this chunk.
 void msLumaWrite( vec4 c ) {
 #if defined( OPAQUE ) || defined( ALPHA_TO_COVERAGE )
 	float l = dot( max( c.rgb, vec3( 0.0 ) ), vec3( ${MS_LUMA.join(', ')} ) );
-	pc_msLuma = vec4( msH( l * toneMappingExposure ), l, 0.0, 1.0 );
-#elif defined( HDR_MS_MULTIPLY )
-	pc_msLuma = vec4( 1.0 );
-#else
+	pc_msLuma = vec4( msH( l * toneMappingExposure ), l, 1.0, 1.0 );
+#elif defined( HDR_MS_ADDITIVE )
 	pc_msLuma = vec4( 0.0 );
+#elif defined( HDR_MS_MULTIPLY )
+	// DST_COLOR, ONE_MINUS_SRC_ALPHA: the surface is multiplied by c.rgb * c.a + 1 - c.a, so attachment 1 by its luma.
+	float msKeep = clamp( dot( c.rgb, vec3( ${MS_LUMA.join(', ')} ) ) * c.a + 1.0 - c.a, 0.0, 1.0 );
+	pc_msLuma = vec4( 0.0, 0.0, 0.0, msKeep > ${f9(1 - MS_ATTEN_EPS)} ? 0.0 : 1.0 - msKeep );
+#else
+	// Normal, premultiplied or not: ONE or SRC_ALPHA on zero, ONE_MINUS_SRC_ALPHA on the surface.
+	float msA = clamp( c.a, 0.0, 1.0 );
+	pc_msLuma = vec4( 0.0, 0.0, 0.0, msA < ${f9(MS_ATTEN_EPS)} ? 0.0 : msA );
 #endif
 }
 #endif`;
@@ -185,7 +242,7 @@ ${WRITE_MARK}
 
 /**
  * The composite's half (src/post.js COMPOSITE_FRAG, under #ifdef MS_RESOLVE): the inverse of H, and the
- * correction. `m` is the resolved attachment 1, (mean H, mean linear luma), and k the frame's exposure.
+ * correction. `m` is the resolved attachment 1, (mean a H, mean a luma, mean a), and k the frame's exposure.
  */
 export const MS_COMPOSITE_GLSL = `
 float msHinv( float h ) {
@@ -196,12 +253,16 @@ float msHinv( float h ) {
   }
   return ${f9(MS_KNEE.x0)} * exp( ( h - ${f9(MS_KNEE.t0)} ) / ${f9(MS_KNEE.s)} );
 }
-// The luma the display's own average of the samples asks for, over the luma the linear average gave; 1 where the
-// samples agree. Every comparison is written so that a NaN fails it and leaves the pixel alone.
-float msRatio( vec2 m, float k ) {
-  if ( !( m.y * k >= ${f9(MS_SNAP.floor)} ) || !( m.y < 60000.0 ) || !( m.x >= 0.0 ) ) return 1.0;
-  float r = ( msHinv( m.x ) / k ) / m.y;
-  return ( r >= 0.0 && r < ${f9(1 - MS_SNAP.snap)} ) ? r : 1.0;
+// The luma the display's own average of the samples asks for, over the luma the linear average gave, for the
+// surface under every blended draw; 1 where the samples agree. m is the resolved attachment 1, (a H, a luma, a).
+// Every comparison is written so that a NaN fails it and leaves the pixel alone. msRatioJS is this, in JS.
+float msRatio( vec4 m, float k ) {
+  if ( !( m.x >= ${f9(HALF_NORMAL)} ) || !( m.y >= ${f9(HALF_NORMAL)} ) || !( m.z >= ${f9(HALF_NORMAL)} ) ) return 1.0;
+  float h = m.x / m.z, l = m.y / m.z;
+  if ( !( l * k >= ${f9(MS_SNAP.floor)} ) || !( l < 60000.0 ) ) return 1.0;
+  float r = ( msHinv( h ) / k ) / l;
+  float snap = m.z == 1.0 ? ${f9(MS_SNAP.snap)} : ${f9(MS_SNAP.overlay)};
+  return ( r >= 0.0 && r < 1.0 - snap ) ? r : 1.0;
 }`;
 
 /**
@@ -242,6 +303,8 @@ const BUILTIN_WRITES = (() => {
   for (const [name, lib] of Object.entries(THREE.ShaderLib)) if (writesMsLuma(lib.fragmentShader)) s.add(name);
   return s;
 })();
+/** Every define this module sets on a material: all of them come off together. */
+export const MS_DEFINES = Object.freeze(['HDR_MS_LUMA', 'HDR_MS_ADDITIVE', 'HDR_MS_MULTIPLY']);
 const LIB_OF = {
   MeshBasicMaterial: 'basic', MeshLambertMaterial: 'lambert', MeshPhongMaterial: 'phong',
   MeshStandardMaterial: 'standard', MeshPhysicalMaterial: 'physical', MeshToonMaterial: 'toon',
@@ -251,11 +314,12 @@ const LIB_OF = {
 };
 
 /**
- * The material half: sets HDR_MS_LUMA (and HDR_MS_MULTIPLY on a multiplying blend) on every material in the
- * scene while the display resolve is on, takes them off again when it goes off, and keeps a census of what it
- * found. A material it cannot vouch for - a RawShaderMaterial, which gets no prefix (and, GLSL ES 1.00, is not
+ * The material half: sets HDR_MS_LUMA (and HDR_MS_ADDITIVE or HDR_MS_MULTIPLY on those blends) on every material
+ * in the scene while the display resolve is on, takes them off again when it goes off, and keeps a census of what
+ * it found. A material it cannot vouch for - a RawShaderMaterial, which gets no prefix (and, GLSL ES 1.00, is not
  * drawn at all into a two-attachment target); a ShaderMaterial that never reaches the write; a built-in whose
- * shader does not; a custom blend, whose identity it cannot know - is REFUSED, and a refusal is all or nothing:
+ * shader does not; a custom blend, whose attenuation it cannot know; a subtractive one, which nothing in the build
+ * uses and the gate page does not exercise - is REFUSED, and a refusal is all or nothing:
  * `applied` is false, every define comes off, and src/post.js builds the target with one attachment, so that frame
  * is the linear build bit for bit rather than a frame with a material missing or an attachment read undefined.
  */
@@ -297,19 +361,21 @@ export class MsResolveMaterials {
     census.applied = on && census.refused.length === 0;
     if (census.applied) {
       for (const m of found) {
-        const multiply = m.blending === THREE.MultiplyBlending;
+        const blend = { [THREE.AdditiveBlending]: 'HDR_MS_ADDITIVE', [THREE.MultiplyBlending]: 'HDR_MS_MULTIPLY' }[m.blending] ?? null;
         const d = m.defines ?? (m.defines = {});
-        if (!('HDR_MS_LUMA' in d) || ('HDR_MS_MULTIPLY' in d) !== multiply) {
-          d.HDR_MS_LUMA = '';
-          if (multiply) d.HDR_MS_MULTIPLY = ''; else delete d.HDR_MS_MULTIPLY;
+        const has = MS_DEFINES.filter((n) => n in d);
+        const want = blend ? ['HDR_MS_LUMA', blend] : ['HDR_MS_LUMA'];
+        if (has.length !== want.length || !want.every((n) => n in d)) {
+          for (const n of MS_DEFINES) delete d[n];
+          for (const n of want) d[n] = '';
           m.needsUpdate = true;
         }
         this.touched.add(m);
       }
     } else {
       for (const m of this.touched) {
-        if (m.defines && ('HDR_MS_LUMA' in m.defines || 'HDR_MS_MULTIPLY' in m.defines)) {
-          delete m.defines.HDR_MS_LUMA; delete m.defines.HDR_MS_MULTIPLY;
+        if (m.defines && MS_DEFINES.some((n) => n in m.defines)) {
+          for (const n of MS_DEFINES) delete m.defines[n];
           m.needsUpdate = true;
         }
       }
@@ -321,7 +387,8 @@ export class MsResolveMaterials {
 
   _refuse(m) {
     if (m.isRawShaderMaterial) return 'a RawShaderMaterial gets no prefix and cannot declare the second output';
-    if (m.blending === THREE.CustomBlending) return 'a custom blend has no identity this module can write';
+    if (m.blending === THREE.CustomBlending) return 'a custom blend: its attenuation of the surface is not known here';
+    if (m.blending === THREE.SubtractiveBlending) return 'a subtractive blend: nothing in the build uses one and the gate page does not exercise it';
     if (m.blending === THREE.NoBlending && m.transparent) return 'an unblended transparent draw would overwrite the surface under it';
     if (m.isShaderMaterial) return writesMsLuma(m.fragmentShader) ? null : 'its fragment shader never reaches colorspace_fragment or msLumaWrite';
     const lib = LIB_OF[m.type];

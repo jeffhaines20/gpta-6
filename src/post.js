@@ -839,8 +839,8 @@ vec3 highlightRolloff(vec3 x) {
 uniform float debugSanitize;
 #ifdef MS_RESOLVE
 // #150, THE DISPLAY-SPACE RESOLVE (src/msresolve.js). Compiled in only while it is in effect, so the composite
-// with it off is the text it was. tMsLuma is the HDR target's second attachment, resolved: (mean H, mean linear
-// luma) of the opaque surfaces under the pixel's samples.
+// with it off is the text it was. tMsLuma is the HDR target's second attachment, resolved: (mean a H, mean a luma,
+// mean a) of the surfaces under the pixel's samples, a being what the blended draws over each left of it.
 uniform sampler2D tMsLuma;
 ${MS_COMPOSITE_GLSL}
 #endif
@@ -858,11 +858,13 @@ void main() {
   vec4 sceneTex = texture2D(tScene, vUv);
   vec3 scene = sanitize(sceneTex.rgb);
 #ifdef MS_RESOLVE
-  // A pixel whose samples disagree is scaled to the luma whose DISPLAYED value is the mean of its samples'
-  // displayed values; one whose samples agree reads a ratio of exactly 1 and is not touched at all. The scale
-  // moves only the opaque surfaces' share of the pixel (msM.y), so a glow drawn over it keeps its own light.
+  // A pixel whose samples disagree loses the difference between its linear luma and the luma whose DISPLAYED
+  // value is the mean of its samples' displayed values; one whose samples agree reads a ratio of exactly 1 and is
+  // not touched at all. The difference is the SURFACE's, weighted by what the blended draws over it left of it
+  // (msM.y is mean a luma), so a glow keeps its own light and a shop window takes off only the share of the edge
+  // behind it that the pixel still shows.
   {
-    vec2 msM = texture2D(tMsLuma, vUv).rg;
+    vec4 msM = texture2D(tMsLuma, vUv);
     float msR = msRatio(msM, exposure);
     if (msR < 1.0) {
       float msL = dot(scene, vec3(${MS_LUMA.join(', ')}));
@@ -1977,8 +1979,9 @@ export class PostStack {
       samples, ...(count > 1 ? { count } : {}),
     });
     if (count > 1) {
-      // (mean H, mean linear luma) per pixel: two half-float channels, resolved by the same blit as the HDR.
-      rt.textures[1].format = THREE.RGFormat;
+      // (a H, a luma, a) per sample, resolved by the same blit as the HDR: RGBA half float, because three channels
+      // are needed and RGB16F is not colour-renderable in WebGL 2. The fourth is unused.
+      rt.textures[1].format = THREE.RGBAFormat;
       rt.textures[1].type = THREE.HalfFloatType;
       rt.textures[1].name = 'msLuma';
       // NEAREST, and the reason is this file's bright-pass tolerance arriving through another channel. The
