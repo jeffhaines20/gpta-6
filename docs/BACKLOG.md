@@ -7460,6 +7460,184 @@ response by hour on its own page (`tools/car-detail.html` draws the fleet's lamp
 draws a parked car's headlamps at noon), and a photographed lamp in sun to set the target against, the way
 `glass-census` set the glazing's.
 
+### #144 MEASURED; THE PHYSICAL TERM BUILT, GATED AND SHIPPED OFF FOR ITS BLIND PAIR — a leaf a street lamp lit from behind read exactly 0; the corridor's dark ring is leaves IN FRONT of a globe with no light of its own, and fivepoints' lamp holds no light at all
+**In five lines.** The corridor's "lamp hidden in the canopy" is lamp 284's INNER globe, the pavement twin,
+which carries no light by design (#136/#140); the light is at the outer globe 3.2 m away. Every leaf pixel in
+the reviewer's near ring stands in front of that globe (1,046 of 1,046) and 91% are turned away from the
+emitter, so the lamp adds +0.004 to them against +0.23 to the far ring's lit leaves. A leaf turned from a lamp
+read EXACTLY 0 in its light — three's `saturate(N.L)` — which is the physical defect, and the derived
+transmission term (tau/rho 0.905, PROSPECT-D) removes it exactly and is gated; but it lifts the near and the
+far ring alike, so it does not remove the ring RATIO. Fivepoints' lamp is the same lamp 284, 125 m out and
+holding no LightPool slot: there is no light there to let through, and that half is the pool's.
+
+**The subjects** (district geometry, night):
+- corridor (665,398): lamp 284's inner globe, projected at (667.3, 403.2), 44.3 m out, between a sabal
+  (tree key 3943230085, crown 2.25 m, leaves 3.24-7.38 m up) and a queen palm (4072454156, crown 3.37 m); the
+  lamp's light holds pool slot 6. Its globes are 1.40 m (inner) and 2.19 m (outer) from the nearest sabal
+  leaf VERTEX, an upper bound on the distance to the leaf (a frond has vertices only at its rails).
+- fivepoints (745,453): the same lamp's OUTER globe at (746.1, 452.1), 125.0 m out, and it holds no slot —
+  the ten go to lamps 8.6-51.2 m from that camera. It glows and lights nothing.
+- across the district, nearest leaf vertex to each globe: 6 globes on 6 lamps within 1 m, 29 on 26 within
+  2 m, 60 on 45 within 3 m, and 43 of those 60 are inner globes, which never carry light.
+
+**The reviewer's numbers, on the build they reviewed.** #140's frames were never committed, so `baee14c`
+(#140's AFTER build) was exported with `git archive` and shot again, traffic and crowd as `hero-shots` sets
+them, clouds frozen: all pixels 3-20 px from the reviewer's point against 40-90 px, median linear luma.
+
+                 near      far       ratio    the record
+    fivepoints   0.00158   0.00391   0.405    0.0014-0.0016 against 0.0043   (0.35)
+    corridor     0.0191    0.0133    1.44     0.007-0.009 against 0.013-0.014 (0.5-0.69)
+
+Fivepoints reproduces, both figures, and at HEAD still reads 0.45-0.48 (0.39 over leaf pixels). At the corridor the FAR figure
+reproduces to the third decimal and the NEAR one only as the ring's darkest quarter (p25 0.0094-0.0111):
+every whole-ring statistic reads the near ring BRIGHTER in the displayed frame (1.44 about the reviewer's
+point, 1.20 about the projected globe; at HEAD 1.20 and 0.98, and 1.63 over leaf pixels alone), because the
+globe's own disc and bloom fill it — `canopy-lamp`'s page, with the lamp's light at 0, reads 0.457 there from
+the glow alone. So at the corridor the dark ring is in the LINEAR scene radiance, not in the displayed ring.
+
+**Isolated one term at a time** (corridor night, one page load, `tools/canopy-arms.mjs`: leaf pixels by a
+geometry ID pass against the district's own depth; S = the scene target before the AO, linear; medians per
+ring about the projected globe; a control arm at the end is equal to the first on all 11,677 sampled pixels):
+
+    arm                                     near S   far S   S near/far   S*AO near/far
+    base                                    0.1769   0.1993     0.888         0.945
+    lamp 284's light off                    0.1633   0.1437     1.137         1.180
+    every pool light off                    0.0253   0.0280     0.903         0.804
+    AO off                                  0.1769   0.1993     0.888         0.888
+    the fixture (heads, arms) hidden        0.1769   0.1993     0.888         0.945
+    the globe card writing no depth         0.1769   0.1993     0.888         0.945
+    leaf normals within 6 m turned to it    0.1795   0.2126     0.844         0.892
+    a second light at the inner globe       0.1770   0.1989     0.890         0.954
+    its one light at the globes' centroid   0.1760   0.1994     0.883         0.955
+    transmission, the module's switch 'on'  0.2212   0.2454     0.901         0.888
+    and a second light at the inner globe   0.2229   0.2487     0.896         0.908
+
+- **The term that carries it is that lamp's own N.L.** Without its light the near ring reads 1.137 of the far,
+  with it 0.888: it adds +0.0136 near and +0.056 far, because the near ring is 91% leaves turned away from it
+  (957 of 1,046) and the far ring 76% (7,570 of 9,986), and a lit far leaf takes +0.23 (0.080 -> 0.310) where
+  a turned near one takes +0.004 (0.166 -> 0.170). What lights the turned ones at all is the OTHER lamps.
+- **Not #138's leak, and not the AO**: the AO is 0.492 in the near ring against 0.567 far, a factor on all of
+  both, and the S*AO ratio is 0.945 with it against 0.888 without — the AO narrows this ring, it does not cut it.
+- **Not the fixture and not the globe card**: hiding the heads and arms, or the globe writing no depth, moves
+  the ratio by 0.0001-0.0002.
+- **Not the normals**: turning every leaf normal within 6 m to face the lamp makes it worse (0.844), because
+  the near leaves then turn away from the other lamps, which are what light them.
+- **Not where the light is**: a light at the inner globe too (0.890, taking a far lamp's slot) or the one light
+  at the globes' flux centroid (0.883) moves nothing, because the near-ring leaves stand in front of both
+  globes and are turned away from both.
+- **And not the transmission either, nor the transmission with a light at the inner globe** (0.901, 0.896):
+  every lighting term at this lamp lifts the far ring at least as much as the near one, so the ratio stays in
+  0.883-0.901 across all of them. The ring ratio is a statement about WHICH leaves each annulus holds — the
+  near one is the leaves between the camera and the lamp — and no term of the lighting model owns it.
+- **By distance from the light**, the reviewer's own sentence ("leaves within a metre of a street lamp glow"):
+  the 110 leaf pixels within 3 m of the emitter are all lit, at S 3.09, eighteen times the far ring — those DO
+  glow. It is the turned ones that do not: 3-5 m out 0.095 against 1.18 lit, 5-8 m 0.078 against 0.167.
+
+**The fix, and why it is the physical term and not a constant.** A leaf is a thin scattering lamina: what it
+does not absorb it sends out of both faces, so the face turned from a lamp sends tau E/pi where the lit face
+sends rho E/pi. `src/streetfurniture.js` adds k x three's own Lambert at the irradiance the far face would
+have had, after the POINT loop's RE_Direct only (the pool's lights cast no shadows, so the reflected and the
+transmitted half are one unoccluded interaction; the sun reaches a leaf through a shadow map that has no light
+through a leaf in it, so its half is left out and daylight cannot move), on the foliage column only (the weld
+draws oak limbs' bark fringe with the same material), behind a switch whose 0 leaves the shader source
+untouched. k = LEAF_TRANSMIT = 0.905 is tau/rho luminance-weighted for PROSPECT-D's own demonstration leaf
+(0.912 at 3000 K, 0.907 at 5500 K), with its spectra, the anchor the model's authors print (R 0.13359835 at
+550 nm against 0.13359667 here) and the re-derivation in `tools/leaf-optics.mjs`. What it does NOT know is the
+species: thick evergreens read 0.24-0.45 in the same model, so the gate runs at that end too. Shipped value:
+FOLIAGE_TRANSMIT_DEFAULT = 0, until the blind pair says otherwise.
+
+In the district, through the module's own switch: the turned leaves 3-5 m from the emitter go 0.095 -> 0.322
+(x3.4), 5-8 m 0.078 -> 0.308 (x4.0); the near ring +25%, the far +23% (a hand-written k 0.9 injection in the
+probe agrees to the third decimal: 0.2212 / 0.2455).
+The displayed frame (`hero-shots`, corridor night, one page load, leaf0 against leaf1): 113,645 pixels
+brighter by more than 4/255 and 0 darker, max 88/255, 15.88% of the upper band; the leaf rings' median linear
+luma near 0.01675 -> 0.02016 (+20%), far 0.01026 -> 0.01515 (+48%). At DUSK it is invisible: corridor max
+1/255, fivepoints 0 pixels brighter — the dusk exposure is 1/1947 and a lamp's light on a leaf is nothing to it.
+
+**Fivepoints** (one page load, the same instrument; lamp 284 holds no slot): S near/far 0.785 (display 0.39),
+and with every pool light off 0.991 — so the ring there is the OTHER lamps lighting the far ring while the lamp
+that glows in the near one lights nothing. The term cannot reach it: there is no light to let through. The
+night pair (traffic off) moves 675 pixels by more than 4/255 on any channel, max 22/255, 0.07% of the facade
+band and 0 of the upper, most of it one cluster just above the reviewer's lamp (x 720-759, y 320-439). Giving
+lamp 284 a slot (taking the farthest lamp's) and its leaves the term, at the merge, where the base arm reads
+the same to four places:
+
+    arm                          near S    far S    S near/far   display near/far
+    base                         0.0277    0.0352     0.785           0.387
+    lamp 284 given a slot        0.0293    0.0364     0.804           0.421
+    and the term                 0.0352    0.0469     0.751           0.455
+
+So the slot moves the near ring by +6%: 94% of its leaves are turned away from that lamp too (1,057 of 1,128),
+and the term then lifts the far ring's turned leaves as much as the near. Neither is the fivepoints fix, and a
+pool decision taken for this ring would buy +0.034 of display ratio at the price of a nearer lamp's light.
+
+**The gate: `tools/canopy-lamp.mjs` + `tools/canopy-lamp.html`** — the corridor's own lamp 284 and its two palms,
+built by the module's builders and its own weld, lit by that lamp alone through the real LightPool and
+PostStack, two cameras (the hero's and one 12 m out); 23 checks, 46.5 s at load 10, 67-75 s at load 20-25:
+- the build before leaves every back-lit interior leaf pixel EXACTLY 0 (111 of 111 at the hero camera, 2,209 of
+  2,209 at 12 m), and with the term every one is lit;
+- fix over the thick leaf is k_fix / k_thick to 0.03% at p10 and p90, so k reaches the program as a uniform;
+- THE LEVEL: two leaf cards, B the point reflection of A through the lamp, so every pixel of B sees the lamp at
+  the distance and |N.L| of its twin on A, from behind; B over A against three's own GGX for A's specular reads
+  0.9993 and 0.9999 of the expected (1,157 and 1,579 pairs): the back face sends exactly k x the diffuse the
+  front would at the same irradiance;
+- the lit face takes nothing (0 of 237 and 19 of 18,581 lit interior pixels move, under the 5% the gate allows
+  for a back-lit sample MSAA mixes into a pixel), no opaque-material pixel moves (0 of 1,113 and 30,815), and no bark on the coverage material moves (a constructed card, 3,107 and 15,114
+  back-lit pixels — these palms carry no fringe);
+- off, on, off restores the frame (0 pixels), the define, and the GL shader's own source;
+- under a sun with no point light compiled, 0 pixels move; with the lamp's light at 0, every leaf reads 0.
+`--selftest`: 26 checks, every known-bad failing only the check it names, the count fixed. `tools/leaf-optics.mjs
+--selftest` re-derives the constant (8 checks). `boot-check` (two checks): the page ships k 0 with no define, and
+`setLeafTransmit('on')` lands the derived k and the define on the material the district draws its leaves with.
+
+**Ten mutation rows, each run alone** on a committed tree (`--only`, a clone of c97af72), every one caught by
+the check written for it:
+
+    leaf-transmit-default-on    canopy-lamp  "the district builds the term OFF" (k 0.905)
+    leaf-transmit-bark          canopy-lamp  the coverage material's bark (3,107 of 3,107 moved)
+    leaf-transmit-both-faces    canopy-lamp  the face turned TO the lamp (237 of 237 moved)
+    leaf-transmit-every-loop    canopy-lamp  the POINT loop only (2,833 pixels moved under the sun)
+    leaf-transmit-no-lambert    canopy-lamp  the LEVEL (pi times)
+    leaf-transmit-uniform-copy  canopy-lamp  linear in k (fix/thick 1.00000)
+    leaf-transmit-k0-injects    canopy-lamp  bit for bit: 0 pixels moved and the program carries the term
+    leaf-transmit-no-recompile  canopy-lamp  every back-lit leaf lit (0 of 111)
+    leaf-transmit-tuned         leaf-optics --selftest (0.5 against 0.90523)
+    leaf-host-switch [browser]  boot-check  setLeafTransmit('on') lands nothing (k 0, no define), against a
+                                control boot-check green at HEAD in 1,741 s
+
+and #145's `bark-rim-off`, which #144's fourth `foliageMaterial` parameter made stale (`mutation-sweep
+--selftest` said so), repointed by intent and still caught by leaf-cover.
+
+**The blind pair.** `docs/shots/g144-*` is the build (leaf0), `g144b-*` the candidate (leaf1), each pair off ONE
+page load (`hero-shots`, `HERO_ARMS=leaf0,leaf1`, alternated, crowd 0, clouds frozen, at c97af72): corridor
+night and dusk, fivepoints night (recaptured with `?traffic=0`: the first capture had the fleet in frame and
+its pair moved 5,677 pixels DARKER, which the term cannot do; its frames are not kept, nor its fivepoints dusk
+pair). Corridor night moves 113,645 pixels brighter and 0 darker; dusk is invisible (corridor max 1/255, the
+traffic-on fivepoints dusk pair 0 pixels brighter). The build's corridor night frame is byte-identical to the
+district probe's traffic-off frame, which is the registration check. Blind set: `node tools/blind-compare.mjs
+g144 g144b --only night --force` (the fivepoints pair is near-null, which is the finding there) — two pairs in
+`docs/shots/blind/`, the key in `docs/shots/blind-key-g144-g144b.json`, not read. Not yet reviewed.
+
+**Gates.** mutation-sweep's offline list, run one by one: 62 of 62 at c97af72 in 456 s, and after
+merging the working branch (#142 round 2) 66 of 66 at eb4d549 in 563 s. `boot-check` (port 8303): PASS, 128
+checks in 1,634 s at c97af72 (load 22), and 131 checks in 1,716 s at the merge.
+
+**Not measured, and why.**
+- The species. k is the model's demonstration leaf; Sabal, Syagrus and Quercus virginiana are thick evergreens,
+  0.24-0.45 in the same model. The gate runs at 0.244 too, so the direction does not rest on the choice, but
+  the LEVEL a blind reviewer sees does.
+- The hue. Light through a leaf is more saturated than light off it (blue transmits almost nothing); the term
+  carries one scalar on the authored colour.
+- The sun's transmitted half (left out by construction, see the fix) and any time of day but night: at dusk
+  the term is below one 8-bit step.
+- A bigger pool. Giving this one lamp a slot is measured above and buys almost nothing for its ring; a slot
+  for every lamp in view is a per-fragment price (#142 read the pool's off the compiled shaders) and not this
+  round's.
+- The reviewer's corridor NEAR figure. Their far figure reproduces exactly and their near one only as the
+  darkest quarter of the ring; the selection that gave 0.007-0.009 is not recoverable from the record.
+
+#### The original record, kept verbatim
+
 ### #144 OPEN — a lamp inside a tree canopy leaves the leaves round it darker than the canopy further out
 From #140's blind reviewer (2026-11-04), in BOTH arms. At corridor night the lamp hidden in the canopy at
 (665,398): leaves 3-20 px from it read a median 0.007-0.009 linear, against 0.013-0.014 for the same canopy

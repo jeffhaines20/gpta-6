@@ -543,6 +543,14 @@ export const ARM_STATE = {
   // to the default, so a reader of the pair does not have to know which way round the build falls.
   glass0: { albedo: null, skyProxy: false, nightGlowLux: 0, facadeGlass: 'off' },
   glass1: { albedo: null, skyProxy: false, nightGlowLux: 0, facadeGlass: 'candidate' },
+
+  // #144, A LEAF LIT FROM BEHIND (src/streetfurniture.js LEAF_TRANSMIT): the street lamps' light a back-lit
+  // leaf sends out of the face turned away from them, pushed through __district.setLeafTransmit. leaf0 is
+  // the build before #144 bit for bit (no injection; tools/canopy-lamp.mjs renders the switch off, on and
+  // off again, max |d| 0) and is what ships; leaf1 is the derived tau / rho a blind pair compares. 'on'
+  // rather than the number, so the arm reads the module's constant and cannot drift from it.
+  leaf0: { albedo: null, skyProxy: false, nightGlowLux: 0, leafTransmit: 0 },
+  leaf1: { albedo: null, skyProxy: false, nightGlowLux: 0, leafTransmit: 'on' },
 };
 
 /**
@@ -794,6 +802,12 @@ export async function setArm(page, name) {
       const fg = s.facadeGlass ?? window.__armSavedFacadeGlass;
       facadeGlass = D.setFacadeGlass(typeof fg === 'string' ? fg : { room: fg.room, mirror: fg.mirror, rough: fg.rough, k: fg.k });
     }
+    // #144's leaf transmission, saved and restored off the APP like every term above.
+    let leafTransmit = null;
+    if (D && D.setLeafTransmit) {
+      if (window.__armSavedLeaf === undefined) window.__armSavedLeaf = D.leafTransmit().value;
+      leafTransmit = D.setLeafTransmit(s.leafTransmit ?? window.__armSavedLeaf);
+    }
     let carFinish = null;
     if (D && D.setCarLensFinish) {
       const fin = s.carFinish ?? [sv.finish.roughness, sv.finish.metalness];
@@ -880,6 +894,9 @@ export async function setArm(page, name) {
       // IN THE KEY: glass0 and glass1 differ in nothing else. Fourteenth time. Read back off the
       // shared uniforms the facade materials hold, which is what the shader reads.
       facadeGlass: facadeGlass ? [facadeGlass.room, facadeGlass.mirror, facadeGlass.rough, facadeGlass.k] : null,
+      // IN THE KEY: leaf0 and leaf1 differ in nothing else. Fifteenth time. Read back off the foliage
+      // material: the k it carries, its uniform, and whether the define (the injection) is there.
+      leafTransmit: leafTransmit ? [leafTransmit.value, leafTransmit.uniform, leafTransmit.define] : null,
       carTone: carTone ? [carTone.traffic ? +carTone.traffic.span.toFixed(3) : null,
         carTone.parked ? +carTone.parked.span.toFixed(3) : null] : null,
       carShells: (window.__district && window.__district.carShells)
@@ -921,7 +938,7 @@ export async function proveArmsDiffer(page, arms) {
   // a hash.
   const EXACT = ['albedo', 'skyIlluminance', 'msWhitenAnti', 'ao', 'carLens', 'carProfile', 'carGlass',
     'carFront', 'carTyre', 'carFinish', 'carHub', 'carAlbedo', 'carGlassAlbedo', 'carGlassEnv', 'carShells',
-    'carPaintTint', 'aoKernel', 'aoEmit', 'carCabin', 'carPlate', 'carLamp', 'bloomLit', 'facadeGlass'];
+    'carPaintTint', 'aoKernel', 'aoEmit', 'carCabin', 'carPlate', 'carLamp', 'bloomLit', 'facadeGlass', 'leafTransmit'];
   const toneClass = (t) => (Array.isArray(t) ? t.map((v) => (v === null ? null : v > 5 ? 'census' : 'legacy')) : t);
   const near = (a, b) => (Number.isFinite(a) && Number.isFinite(b)
     ? Math.abs(a - b) <= 0.05 * Math.max(Math.abs(a), Math.abs(b), 1e-9) : a === b);

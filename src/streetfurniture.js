@@ -751,10 +751,80 @@ const LIT_TAG_GLSL = `${LIT_TAG_SEAM}
 	if ( gl_FragColor.a >= 1.0 ) gl_FragColor.a = ${COVERAGE_LIT_TAG.toFixed(1)};
 #endif`;
 
+/**
+ * #144: A LEAF LIT FROM BEHIND SENDS OUT THE LIGHT IT LETS THROUGH, and a street lamp's leaves had none.
+ *
+ * three's direct term is `saturate( dot( N, L ) ) * light * albedo / pi`, so a leaf whose visible face
+ * points away from a lamp reads exactly black in that lamp's light. A real leaf is a thin scattering
+ * lamina: what it does not absorb it sends out of BOTH faces, about as much forwards as back, so the
+ * face turned away from the lamp sends tau E / pi where the lit face sends rho E / pi — and the term is
+ * exactly that, k x three's own Lambert at the irradiance the far face would have had (canopy-lamp's LEVEL
+ * check pairs a card lit from behind with its mirror image lit from the front: 0.9993-0.9999 of the
+ * expected over 1,157-1,579 pixel pairs, against three's own GGX for the front's specular). LEAF_TRANSMIT is
+ * tau / rho, luminance-weighted, for PROSPECT-D's own demonstration leaf (Feret et al. 2017): 0.905, and
+ * 0.912 / 0.907 under a 3000 K and a 5500 K light. tools/leaf-optics.mjs carries the spectra it comes
+ * from, the published anchor that says they are that model's leaf, and the selftest that re-derives it;
+ * its header says what it does not know (the species: thick evergreens read 0.24-0.45 in the same model,
+ * and the gate runs the fix at that end too).
+ *
+ * THE STREET LAMPS ONLY, BY CONSTRUCTION. The pool's PointLights cast no shadows, so a lamp's reflected
+ * light already reaches every leaf of a crown through every other leaf, and the transmitted half is the
+ * missing half of that same unoccluded interaction: the model is complete there. The sun reaches a leaf
+ * through a shadow map, which records the FIRST surface along its ray and nothing about the light that
+ * surface lets through to the leaves under it, so the transmitted half of the sun would be half a model
+ * — and the defect was never about the sun. So the term is in the POINT loop of `lights_fragment_begin`
+ * and nowhere else: at noon and golden hour the lamps are off, the pool holds no visible light, three
+ * compiles no point loop, and the frame cannot move (tools/canopy-lamp.mjs renders a sun with the term on
+ * and off and reads 0 pixels apart).
+ *
+ * Leaves only: the foliage palette column, which is how the bark rim above tells bark from leaf. And a
+ * switch: `setLeafTransmit(m, 0)` (the shipped default, see FOLIAGE_TRANSMIT_DEFAULT) leaves the shader
+ * source untouched, so the off arm IS the build before, bit for bit; any k > 0 injects the term with k as
+ * a uniform, so an arm at another k is a uniform write and not a recompile.
+ */
+export const LEAF_TRANSMIT = 0.905;
+/**
+ * OFF until a blind review prefers it. The off arm is the build before #144 bit for bit (canopy-lamp reads
+ * the frame AND the compiled program's source), so a pair shot off one page load compares exactly one
+ * term. district/main.js passes `?leaf=on` (or a number) through; boot-check reads the page's state back.
+ */
+export const FOLIAGE_TRANSMIT_DEFAULT = 0;
+const TRANSMIT_PARS_SEAM = '#include <lights_physical_pars_fragment>';
+const TRANSMIT_LOOP_SEAM = '#include <lights_fragment_begin>';
+const TRANSMIT_PARS = `${TRANSMIT_PARS_SEAM}
+uniform float leafTransmit;
+// #144: the light a leaf lets through, out of the face turned away from the lamp. See LEAF_TRANSMIT.
+void RE_Transmit_Leaf( const in IncidentLight directLight, const in vec3 geometryNormal, const in PhysicalMaterial material, inout ReflectedLight reflectedLight ) {
+	if ( floor( vAlphaMapUv.x * ${PAL_W}.0 ) != ${S.foliage}.0 ) return;
+	float dotNL = saturate( - dot( geometryNormal, directLight.direction ) );
+	reflectedLight.directDiffuse += dotNL * directLight.color * BRDF_Lambert( material.diffuseColor ) * leafTransmit;
+}`;
+const TRANSMIT_CALL = 'RE_Transmit_Leaf( directLight, geometryNormal, material, reflectedLight );';
+/**
+ * three's `lights_fragment_begin`, resolved here (CLAUDE.md: onBeforeCompile hands you UNRESOLVED
+ * includes) with the transmitted term after the POINT loop's own RE_Direct and in no other loop. Throws
+ * if the point loop is not where this expects it, rather than injecting into the wrong light.
+ */
+export function transmitLoopChunk(chunks = THREE.ShaderChunk) {
+  const c = chunks.lights_fragment_begin;
+  const call = 'RE_Direct( directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );';
+  const a = c.indexOf('getPointLightInfo( pointLight, geometryPosition, directLight );');
+  const b = a < 0 ? -1 : c.indexOf(call, a);
+  const spot = c.indexOf('#if ( NUM_SPOT_LIGHTS > 0 )');
+  if (a < 0 || b < 0 || spot < 0 || !(b < spot)) {
+    throw new Error('transmitLoopChunk: the point loop of lights_fragment_begin is not where #144 expects it');
+  }
+  const at = b + call.length;
+  return `${c.slice(0, at)}\n\t\t${TRANSMIT_CALL}${c.slice(at)}`;
+}
+
 /** The coverage material: `base` cloned, with alpha to coverage and the centred ramp. */
-function foliageMaterial(base, mode = 'centred', rim = true) {
+function foliageMaterial(base, mode = 'centred', rim = true, transmit = FOLIAGE_TRANSMIT_DEFAULT) {
   const m = base.clone();
   m.name = 'foliageCoverage';
+  // #144's k, one object shared with every program this material compiles, so a new k is a uniform write.
+  m.userData.leafTransmitU = { value: 0 };
+  m.userData.transmit = 0;
   // The clone shares base's Color for nothing: emissive is set on both by _applyEmissive, and this
   // material's palette texels (foliage, bark) are black, so what it emits is zero either way.
   m.onBeforeCompile = (shader) => {
@@ -765,8 +835,20 @@ function foliageMaterial(base, mode = 'centred', rim = true) {
       throw new Error(`foliageMaterial: no "${LIT_TAG_SEAM}" in the fragment shader; a covered leaf would bloom at the emitter's bar`);
     }
     shader.fragmentShader = shader.fragmentShader.replace(COVERAGE_SEAM, COVERAGE_GLSL).replace(LIT_TAG_SEAM, LIT_TAG_GLSL);
+    // #144: only when the switch is on, so the off arm's program is the build before's, character for character.
+    if (m.userData.transmit > 0) {
+      for (const seam of [TRANSMIT_PARS_SEAM, TRANSMIT_LOOP_SEAM]) {
+        if (!shader.fragmentShader.includes(seam)) {
+          throw new Error(`foliageMaterial: no "${seam}" in the fragment shader; a back-lit leaf would silently stay black`);
+        }
+      }
+      shader.fragmentShader = shader.fragmentShader.replace(TRANSMIT_PARS_SEAM, TRANSMIT_PARS)
+        .replace(TRANSMIT_LOOP_SEAM, transmitLoopChunk());
+      shader.uniforms.leafTransmit = m.userData.leafTransmitU;
+    }
   };
   setCoverageMode(m, mode ?? 'centred', rim);
+  setLeafTransmit(m, transmit ?? FOLIAGE_TRANSMIT_DEFAULT);
   return m;
 }
 function setCoverageMode(m, mode, rim = m.userData.rim ?? true, litTag = m.userData.litTag ?? true) {
@@ -776,11 +858,27 @@ function setCoverageMode(m, mode, rim = m.userData.rim ?? true, litTag = m.userD
   if (rim) m.defines.FOLIAGE_BARK_RIM = '';
   // The lit tag is switchable only so a gate can draw its known-bad: a covered leaf left untagged.
   if (!litTag) m.defines.FOLIAGE_NO_LIT_TAG = '';
-  m.customProgramCacheKey = () => `foliageCoverage:2:${mode}:${rim ? 'rim' : 'norim'}:${litTag ? 'tag' : 'notag'}`;
+  // #144: a define as well as the injection, so the program key cannot hand back the other arm's program.
+  const transmit = (m.userData.transmit ?? 0) > 0;
+  if (transmit) m.defines.FOLIAGE_TRANSMIT = '';
+  m.customProgramCacheKey = () => `foliageCoverage:2:${mode}:${rim ? 'rim' : 'norim'}:${litTag ? 'tag' : 'notag'}${transmit ? ':transmit' : ''}`;
   m.userData.coverage = mode;
   m.userData.rim = !!rim;
   m.userData.litTag = !!litTag;
   m.needsUpdate = true;
+}
+/**
+ * #144's switch. k = 0 is the build before (no injection); k > 0 injects the term with k as its uniform.
+ * Switching between 0 and > 0 recompiles; changing a non-zero k does not.
+ * @returns {number} the k the material now carries
+ */
+function setLeafTransmit(m, k) {
+  if (!(Number.isFinite(k) && k >= 0)) throw new Error(`leaf transmittance ${k} is not a finite number >= 0`);
+  const was = (m.userData.transmit ?? 0) > 0;
+  m.userData.transmit = k;
+  m.userData.leafTransmitU.value = k;
+  if (was !== (k > 0)) setCoverageMode(m, m.userData.coverage ?? 'centred', m.userData.rim, m.userData.litTag);
+  return k;
 }
 
 let _folDepth = null;
@@ -4718,7 +4816,7 @@ export class StreetFurniture {
     const mat = propMaterial();
     this.propMat = mat;
     // #145: the cut zones' own material. See foliageMaterial.
-    const fol = foliageMaterial(mat, opts.foliageCoverage);
+    const fol = foliageMaterial(mat, opts.foliageCoverage, true, opts.leafTransmit ?? FOLIAGE_TRANSMIT_DEFAULT);
     this.foliageMat = fol;
     this.coverageBuckets = 0;
     for (const t of tiers) {
@@ -6324,6 +6422,26 @@ export class StreetFurniture {
   }
 
   /**
+   * #144: how much light a leaf lets through from a street lamp behind it, as tau / rho. 0 is the build
+   * before (the shipped default, FOLIAGE_TRANSMIT_DEFAULT); LEAF_TRANSMIT is the derived value. One
+   * switch on one material, so an A/B comes off one page load.
+   * @returns {number|null} the k the material now carries, read back off it
+   */
+  setLeafTransmit(k) {
+    if (!this.foliageMat) return null;
+    setLeafTransmit(this.foliageMat, k);
+    return this.foliageMat.userData.transmit;
+  }
+
+  /** #144's state as the material carries it, for a gate to read back rather than trust. */
+  leafTransmit() {
+    const m = this.foliageMat;
+    if (!m) return null;
+    return { value: m.userData.transmit, uniform: m.userData.leafTransmitU.value, define: 'FOLIAGE_TRANSMIT' in (m.defines ?? {}),
+      derived: LEAF_TRANSMIT, defaultValue: FOLIAGE_TRANSMIT_DEFAULT };
+  }
+
+  /**
    * Hide prop buckets the streamer has already given up on.
    *
    * StreamingWorld keeps chunks out to farRadius * chunkSize = 640 m and unloads
@@ -6575,6 +6693,8 @@ export const __kit = {
   // #145's split, for tools/leaf-mask.mjs and tools/leaf-edge.html: the zone rule, the partition the
   // weld applies, the weld itself, and the two materials it draws with.
   CUT_ZONES, inCutZone, splitCutZones, weldBucket, foliageMaterial, foliageDepthMaterial, setCoverageMode,
+  // #144's term: the switch, the derived k, and the two pieces the injection is made of.
+  setLeafTransmit, LEAF_TRANSMIT, transmitLoopChunk, TRANSMIT_PARS, TRANSMIT_CALL,
   COVERAGE_SEAM, COVERAGE_GLSL, BARK_RIM, LIT_TAG_GLSL,
   OAK_STAMPS, STAMP_H, QUEEN_V0, SABAL_V0, COMB_H, BARK_V0, BARK_H,
   // The SHIPPED material, so a bench frame is lit and cut by the same object
