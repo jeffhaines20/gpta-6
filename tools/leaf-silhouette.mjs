@@ -445,15 +445,37 @@ if (IS_MAIN && !SELFTEST) {
         const cam = D.camera; cam.updateMatrixWorld();
         const W = innerWidth, H = innerHeight;
         const rt = new THREE.WebGLRenderTarget(W, H, { type: THREE.HalfFloatType, depthBuffer: true, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
-        const otherMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0, 0, 1), toneMapped: false, side: THREE.DoubleSide });
-        const zoneMat = new THREE.ShaderMaterial({
-          uniforms: { alphaMap: { value: F.propMat.alphaMap }, alphaTest: { value: K.ALPHA_TEST } },
-          vertexShader: 'varying vec2 vU; void main(){ vU = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-          fragmentShader: `uniform sampler2D alphaMap; uniform float alphaTest; varying vec2 vU;
-            void main(){ if (texture2D(alphaMap, vU).g < alphaTest) discard;
-              gl_FragColor = floor(vU.x * ${K.PAL_W}.0) == ${K.S.foliage}.0 ? vec4(1.0, 0.0, 0.0, 1.0) : vec4(0.0, 0.0, 1.0, 1.0); }`,
-          side: THREE.DoubleSide,
-        });
+        // EVERY SURFACE AS THE RENDER DRAWS IT. A flat stand-in per (side, polygon offset) of the material it replaces:
+        // the props and the foliage are single-sided, and a leaf clump or a frond is a closed pillow or wedge with
+        // holes cut through it, so drawing its inner faces fills holes the render shows the sky through. The first
+        // version drew everything DoubleSide, and read lamp 283's inner globe — plainly lit through a gap in the
+        // frame — as hidden. A material that writes no depth (an additive glow, a decal, the cloud deck) occludes
+        // nothing in the render, so it draws nothing here and the pixel takes whatever stands behind it.
+        const flats = new Map(), none = new THREE.MeshBasicMaterial({ visible: false });
+        const flatFor = (m) => {
+          const key = `${m.side}|${m.polygonOffset ? `${m.polygonOffsetFactor},${m.polygonOffsetUnits}` : '-'}`;
+          if (!flats.has(key)) {
+            flats.set(key, new THREE.MeshBasicMaterial({ color: new THREE.Color(0, 0, 1), toneMapped: false, fog: false, side: m.side,
+              polygonOffset: !!m.polygonOffset, polygonOffsetFactor: m.polygonOffsetFactor, polygonOffsetUnits: m.polygonOffsetUnits }));
+          }
+          return flats.get(key);
+        };
+        const occludes = (m) => !!m && m.visible !== false && m.depthWrite !== false && m.colorWrite !== false;
+        // THE LEAVES THROUGH THE MODULE'S OWN FOLIAGE MATERIAL: its stencil, its bark rim, its side and its offset,
+        // as the alpha test at the coverage ramp's centre (#145's 'centred' coverage is half a pixel each side of
+        // that test), with the colour replaced at the very end of the shader by the class of the palette column.
+        const folId = K.foliageMaterial(F.propMat, 'test', true, 0);
+        const fob = folId.onBeforeCompile;
+        const ID_SEAM = '#include <dithering_fragment>';
+        folId.onBeforeCompile = (sh, r) => {
+          fob(sh, r);
+          if (!sh.fragmentShader.includes(ID_SEAM)) throw new Error(`leaf-silhouette: no "${ID_SEAM}" in the foliage shader`);
+          sh.fragmentShader = sh.fragmentShader.replace(ID_SEAM, `${ID_SEAM}
+	gl_FragColor = floor( vAlphaMapUv.x * ${K.PAL_W}.0 ) == ${K.S.foliage}.0 ? vec4( 1.0, 0.0, 0.0, 1.0 ) : vec4( 0.0, 0.0, 1.0, 1.0 );`);
+        };
+        const fkey = folId.customProgramCacheKey.bind(folId);
+        folId.customProgramCacheKey = () => `${fkey()}:silhouette-id`;
+        const idFor = (m) => (m === F.foliageMat || m?.name === 'foliageCoverage' ? folId : occludes(m) ? flatFor(m) : none);
         const bg = scene.background, ac = R.autoClear, au = R.shadowMap.autoUpdate;
         scene.background = null; R.autoClear = false; R.shadowMap.autoUpdate = false;
         R.setRenderTarget(rt); R.setClearColor(0x000000, 0); R.clear(true, true, true);
@@ -461,14 +483,17 @@ if (IS_MAIN && !SELFTEST) {
         const t1 = [];
         scene.traverse((o) => {
           if (propSet.has(o) || o.name === 'sky' || o.isPoints || o.isLine || o.isSprite) { if (o.visible) { t1.push([o, 'visible', true]); o.visible = false; } return; }
-          if (o.isMesh) { t1.push([o, 'material', o.material]); o.material = otherMat; }
+          if (o.isMesh) {
+            t1.push([o, 'material', o.material]);
+            o.material = Array.isArray(o.material) ? o.material.map((m) => (occludes(m) ? flatFor(m) : none)) : occludes(o.material) ? flatFor(o.material) : none;
+          }
         });
         R.render(scene, cam);
         for (let i = t1.length - 1; i >= 0; i--) t1[i][0][t1[i][1]] = t1[i][2];
-        // pass 2: the props alone, through the stencil, against pass 1's depth
+        // pass 2: the props alone, the leaves through the foliage material and the rest flat, against pass 1's depth
         const t2 = [];
         scene.traverse((o) => {
-          if (propSet.has(o)) { t2.push([o, 'material', o.material]); o.material = zoneMat; return; }
+          if (propSet.has(o)) { t2.push([o, 'material', o.material]); o.material = Array.isArray(o.material) ? o.material.map(idFor) : idFor(o.material); return; }
           if ((o.isMesh || o.isPoints || o.isLine || o.isSprite) && o.visible) { t2.push([o, 'visible', true]); o.visible = false; }
         });
         R.render(scene, cam);
@@ -515,7 +540,8 @@ if (IS_MAIN && !SELFTEST) {
         R.readRenderTargetPixels(rt, 0, 0, W, H, buf);
         R.setRenderTarget(null);
         scene.background = bg; R.autoClear = ac; R.shadowMap.autoUpdate = au;
-        rt.dispose(); otherMat.dispose(); zoneMat.dispose();
+        rt.dispose(); folId.dispose(); none.dispose();
+        for (const m of flats.values()) m.dispose();
         // half floats: 0x3c00 is 1.0; the class is the channel that holds it, top-down (a surviving globe point first)
         const cls = new Uint8Array(W * H);
         const counts = [0, 0, 0, 0];
