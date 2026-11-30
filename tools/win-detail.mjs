@@ -648,9 +648,10 @@ export function summarise(res, minIn = Number(process.env.WD_MIN_IN ?? 40)) {
   // PAIRED: the same resolved lit windows in every arm, so a column is one term's move.
   const arms = Object.keys(res.arms ?? {});
   if (arms.length) {
-    const ids = new Set(resolved.map((w) => w.key));
-    const by = (arm) => new Map(res.arms[arm].windows.filter((w) => ids.has(w.key)).map((w) => [w.key, w]));
-    const A = Object.fromEntries(arms.map((a) => [a, by(a)]));
+    // PAIRED BY COMPONENT, not by cell key: one cell split by an occluder is two windows with one key. Every
+    // arm's windows come out of the same window map in the same order, so position is identity.
+    const idx = new Map(res.windows.map((w, i) => [w, i]));
+    const A = Object.fromEntries(arms.map((a) => [a, { get: (w) => res.arms[a].windows[idx.get(w)] }]));
     const groups = new Map([['all', resolved]]);
     for (const w of resolved) {
       const g = `${w.kind}${w.blind === 1 ? ' (half blind)' : ''}`;
@@ -660,9 +661,11 @@ export function summarise(res, minIn = Number(process.env.WD_MIN_IN ?? 40)) {
     console.log(`  PAIRED, median LDI over the same windows (frame | emissive as sampled):`);
     console.log(`    ${'group'.padEnd(26)} ${'n'.padStart(4)}  ${['shipped', ...arms].map((a) => a.padStart(20)).join('')}`);
     for (const [g, ws] of groups) {
-      const col = (get) => { const [, m] = quant(ws.map(get)); const [, me] = quant(ws.map((w) => get(w, true))); return `${m?.toFixed(4) ?? '-'} | ${me?.toFixed(4) ?? '-'}`.padStart(20); };
+      // get(w, false) and get(w, true) explicitly: Array.map hands its callback the INDEX second, which
+      // read the emissive column for every window after the first in this table's first version.
+      const col = (get) => { const [, m] = quant(ws.map((w) => get(w, false))); const [, me] = quant(ws.map((w) => get(w, true))); return `${m?.toFixed(4) ?? '-'} | ${me?.toFixed(4) ?? '-'}`.padStart(20); };
       console.log(`    ${g.padEnd(26)} ${String(ws.length).padStart(4)}  ${col((w, e) => (e ? w.ldiEm : w.ldi))}`
-        + arms.map((a) => col((w, e) => { const x = A[a].get(w.key); return x ? (e ? x.ldiEm : x.ldi) : null; })).join(''));
+        + arms.map((a) => col((w, e) => { const x = A[a].get(w); return x ? (e ? x.ldiEm : x.ldi) : null; })).join(''));
     }
     console.log(`    box: shipped ${res.boxLdi.ldi?.toFixed(5)}  ` + arms.map((a) => `${a} ${res.arms[a].boxLdi.ldi?.toFixed(5)}`).join('  '));
   }
