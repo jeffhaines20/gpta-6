@@ -4338,6 +4338,14 @@ over the paint beside it white 0.673 (n 4), silver 1.344 (n 4), dark grey 1.775 
 to salmon, hue 8-28 deg. No black or red car survived measurement. That is a target for a feature
 — side markers on about half the fleet, which instanceColor cannot gate per car — not a fix.
 
+**A located sighting, from #150's blind reviewer (2026-11-30), in both arms.** One pure-yellow pixel (blue 1-11)
+on fivepoints' white parked car at (1102,611), in all eight fivepoints frames of #150's pair, reading as a lit lamp
+at every hour including noon. The two resolves disagree on it by up to 221 levels: golden 24/17/8 under the
+display resolve against 245/249/8 shipped, and noon 207/207/11 against 240/240/11 beside a panel at 133-148.
+An encoded mean of 24 caps four display-range samples at a linear average of about 48, so one sample in that
+pixel is far outside display range, possibly non-finite. Not diagnosed. The first measurements are which mesh
+and palette texel draw that pixel, and the resolved HDR target's value there.
+
 #### THE ORIGINAL RECORD
 ### #120 OPEN — amber blocks on parked cars' front corners at dusk and night, "lit parking lamps"
 Same reviewer, both arms: at fivepoints "x720-724 y547-553 are 8.1x their surroundings at dusk and 8.6x
@@ -8763,7 +8771,9 @@ fivepoints at noon, golden and dusk. Coordinates are the 1600x900 hero frames; n
   priced against.
   **Taken up as #150 (2026-11-29):** those figures are a fixed-byte-threshold statistic and reproduce exactly; the step
   is three's blit averaging linear light before the display chain, and a display-space resolve is built, ships off,
-  and goes to blind review as g150 against g150b.
+  and goes to blind review as g150 against g150b. **Answered (2026-11-30): the blind review preferred the SHIPPED
+  linear resolve 8 of 8 - a ramp in display values is a dark rim in light - and the display resolve stays off;
+  see #150.**
 - **The trunks and limbs are long, straight, pale tubes.** The left limb crosses about 470 px of frame as one
   cylinder; the right upper trunk [1452,5,1474,60] has about 9% fine texture (high-pass RMS over mean, linear)
   and no bark structure. The reviewer had no reference photograph and recorded it as an observation; #145
@@ -8881,6 +8891,98 @@ change for another reason (a reflection or a light), and the reading above is wr
 The check is offline and cheap: hold a vehicle.js car under the rest hold for a minute of sim, assert
 `restHeld` counted, and read every wheel's `spinAngle` before and after.
 
+### #150 MEASURED AND REFUSED BY BLIND REVIEW, 8 OF 8 FOR THE SHIPPED LINEAR RESOLVE (the display resolve ships OFF behind `setMsResolve`; merged 00e446b) — a camera averages light, and so does three's blit: the display-space resolve drew a dark rim round every silhouette and dimmed every distant lamp
+
+**THE BLIND REVIEW (2026-11-30), its eight pairs decoded against the key afterwards.** One fenced reviewer,
+sixteen frames and no repository: the shipped linear resolve `g150` against the display resolve `g150b`,
+corridor and fivepoints at noon, golden, dusk and night. It found the change unaided and named its mechanism
+from the pixels alone:
+- Every pair differs only at pixels partly covered by two surfaces. Flat areas have at most 65 changed pixels
+  a frame, a road box's strong texture edges 0 of 887, and the pure pixels either side of every edge are
+  byte-identical.
+- One arm is at least as bright as the other in every channel of every changed pixel: 1,018,274 channel values
+  higher, 0 lower, over 392,131 changed pixels. Reproduced off the committed frames before quoting, to the unit.
+  That is any channel at all; the builder's 25,589-58,179 a frame below counts something narrower.
+- On clean mixed pixels (the middle of a 3-pixel line between two plateaus at least 40 levels apart), one arm's
+  fraction of the way between its plateaus in sRGB values peaks sharply at 1/4, 1/2 and 3/4: it averages
+  DISPLAY values. The other arm's fraction in LIGHT lands on 0.22-0.25, 0.47-0.51 and 0.75-0.77 by day, the
+  coverage to 0.035: it averages light.
+- It averages before the tone map. A night lamp core reads 248/244/233 where four display-range samples with
+  the other arm's mean could not average above about 188.
+
+Its instrument carries a selftest on synthetic frames of known coverage, with a known-bad case. Decoded, the
+light-averaging arm is `g150`, the shipped build, in all eight pairs:
+
+    pair               preferred  strength                     the reviewer's measurement
+    corridor noon      SHIPPED    slight                       light emitted at 1/4, 1/2, 3/4 coverage 0.22/0.51/0.77
+                                                               against 0.13/0.35/0.64; a 1-px lamp arm 1.70 px wide in
+                                                               light against 1.90
+    corridor golden    SHIPPED    slight, the largest by day   4,616 px differ by more than 32; a sunlit far-car rim
+                                                               (732,550) 235/231/169 against 122/109/51 beside a
+                                                               206-221 panel
+    corridor dusk      SHIPPED    slight                       an edge staircase's four steps, in light: max/min 1.32
+                                                               against 2.99
+    corridor night     SHIPPED    clear at the distant lights  18 px near-white in the shipped arm only, 0 in the other
+                                                               only; a red lens (812,497) 142/33/24 against 92/29/22,
+                                                               its light over its surround x2.9, a green lens's x7.2
+    fivepoints noon    SHIPPED    slight                       the gantry's top edge at 1/4 sky coverage emits 0.24-0.27
+                                                               of the sky's light against 0.08-0.09
+    fivepoints golden  SHIPPED    slight                       staircase max/min 1.19 against 2.29
+    fivepoints dusk    SHIPPED    slight                       staircase max/min 1.26 against 2.70
+    fivepoints night   SHIPPED    clear at the distant lights  6 px near-white in the shipped arm only; core over
+                                                               surround in light 3.27 against 2.70
+
+**So the premise was the statistic's, and the shipped resolve is the photographic one.** In the reviewer's
+words: "A sensor pixel half covered by sky records half the sky's light; the lin-AA arm does that." The display
+resolve does three things to the frame:
+- it gives every dark-on-bright silhouette a dark rim, 0.1-0.16 px heavier per edge in emitted light;
+- its error varies with coverage, so the steps of a slanted edge come out unequal (max/min 2.3-3.1 against
+  1.2-1.3) and read as ropey;
+- it turns sub-pixel lights into dull smudges.
+
+This round had measured the first half of that already, and drew the opposite conclusion from it. The page's f is
+the DISPLAYED fraction of the step, and the display resolve puts f on the coverage. That is a ramp in display
+values, and a ramp in display values is not a ramp in light: it is the dark rim. The fixed-threshold figures #147
+quoted (70.4% / 83.0% "hard") read the bright side's display level as much as the edge, as the record below shows.
+The question the bullet raised was whether a partial pixel sits in the wrong place on its step. The review
+answers no, so the display resolve ships off and stays off. What merges:
+- the switch;
+- `tools/aa-resolve`, the page that says the shipped resolve lands on its own chain's prediction to 0.14 of a
+  2.5-level tolerance, which is now that gate's job;
+- `tools/aa-district`;
+- the arms and the rows.
+
+**Measured in BOTH arms, and where each goes:**
+- **Only four coverage levels a pixel.** A shallow edge holds each level for about 50 px and then jumps; the
+  fivepoints gantry's top edge plateaus at x453-504 and x505-554 on y323, identically in both arms. That is the
+  sample count. 8 samples cannot be measured on SwiftShader (below), and the model says they halve the floor.
+- **An amber pixel on fivepoints' white parked car at (1102,611).** It is pure yellow (blue 1-11) in all eight
+  fivepoints frames and reads as a lit lamp at every hour:
+
+      hour     display arm   shipped
+      noon     207/207/11    240/240/11    beside a panel at 133-148
+      golden    24/17/8      245/249/8
+      dusk     233/232/6     252/252/6
+      night    105/128/1     193/210/1
+
+  Reproduced to the unit. An encoded mean of 24 caps four display-range samples at a linear average of about
+  48, so one sample in that pixel is far outside display range, possibly non-finite. Recorded under #120; not
+  diagnosed.
+- **Dense sub-pixel geometry at both vanishing points.** 20-38% of all changed (edge) pixels fall in a window
+  covering 5.6% of the frame (1-px poles, signal arms, foliage), which would shimmer in motion in both arms.
+- **Unmeasured impressions.** The corridor's trees read as smooth, straight, leaning cylinders (#147's fourth
+  bullet). The foreground parked car's headlamps read as cartoon "eyes"; #125's cartoon headlamps were fixed,
+  so this is a later sighting, not measured.
+
+The reviewer's caveats:
+- A still cannot show motion. In the shipped arm, a chain of sub-pixel very bright features becomes single hard
+  white pixels (corridor night, 797-806 x 488-500), which may sparkle when the camera moves.
+- The tone curve was inferred from the toe-and-shoulder pattern, not fitted.
+
+It disclosed that CLAUDE.md was loaded into its context and that it saw no description of a resolve change in
+it. The fence folder carried a neutral name this time.
+
+#### #150, the record as it stood on wip/aa-150 at 00e446b before its blind review, kept verbatim
 ### #150 OPEN, BUILT AND NOT YET BLIND-REVIEWED (the display resolve ships OFF, behind `setMsResolve`; the pair is g150 against g150b) — a geometry edge reaches the display as a step because three's blit averages LINEAR light: a pixel a quarter covered by fivepoints' noon sky displays at 0.49 of the step, not 0.25
 
 Split out of #147's third bullet (2026-11-29). #147 keeps the record as filed; this entry is the round. The blind
