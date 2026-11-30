@@ -7787,6 +7787,76 @@ response by hour on its own page (`tools/car-detail.html` draws the fleet's lamp
 draws a parked car's headlamps at noon), and a photographed lamp in sun to set the target against, the way
 `glass-census` set the glazing's.
 
+### #144 BLIND-REVIEWED TWICE; THE TERM SHIPS OFF AND STAYS OPEN — round 2, at each species' own k, a slight preference for the build WITHOUT it in corridor and none at fivepoints (round 1, at 0.905, a slight one FOR it); the light it adds peaks at the far side of a lit crown, where no lamp reaches, so a third round is the crown's own occlusion and not another k
+
+**THE BLIND REVIEW OF ROUND 2 (2026-11-29), its two pairs decoded against the key afterwards.** One fenced
+reviewer, four frames and no repository: the build `g144c` (k 0) against round 2's species k `g144d`, night
+only, because corridor dusk is byte-identical between the arms. It placed the change in both pairs from the
+pixels alone. Every differing pixel moved one way, only foliage moved, and the added light had one colour in
+both pairs (linear r 0.623 / g 0.335 in corridor, 0.602 / 0.350 at fivepoints). Decoded:
+
+    pair               preferred        strength   the reviewer's measurement (linear luma, within one frame)
+    corridor night     the BUILD (k 0)  slight     a leaf card [1252,100,1290,130] over its sky: 0.48 in the
+                                                   build, 0.72 at the species k; the lit crown's lamp-facing
+                                                   face [880,318,900,345] over its interior [785,345,830,372]:
+                                                   35.5 against 19.2, "halves the crown's modelling"; the light
+                                                   the term adds across that crown rises x70 from 60-70 px to
+                                                   190-210 px off its lamp at (973,296)
+    fivepoints night   none             -          not visible at 6x: the crown's dark side [718,352,745,405]
+                                                   0.00565 against 0.00526, about one sRGB level
+
+Reproduced off the same four frames before quoting: face over interior 35.5 / 19.2 (0.5088 over 0.0143, and
+0.5096 over 0.0266), the card 0.0244 / 0.0361 against a sky of 0.0504, and 261,123 corridor pixels brighter at
+the species k, none darker, max 86. That last is the builder's own count, from an independent read.
+
+**So the two rounds point opposite ways, and both are slight.** Round 1's reviewer, at k 0.905 on every
+species, slightly preferred the term in corridor. Round 2's, at the species k (oak 0.450, queen 0.637, sabal
+0.288), slightly preferred the build without it. Neither saw anything at fivepoints. With one reviewer a round,
+two slight preferences of opposite sign are no evidence that the term helps, and the lower k is the smaller
+change by construction. The term ships off, as it did. What merges is the per-species k behind the switch, the
+stand-in spectra, `leaf-silhouette` and its rows, and `canopy-lamp`'s per-species checks.
+
+**What the review adds is the reason, and it is not only the silhouette: "the added light does not follow the
+lamps."** Across the lit crown, the light the term adds is least beside its lamp and greatest at the crown's
+far edge, "the spot a real lamp reaches least". Within 50 px of the lamp heads the lift is x1.04, and at
+150-550 px it is x1.12-1.35. The light already in the frame falls off x12-20 with distance from the heads,
+while the added light falls off only about x2.5. That is the term's construction. `k * saturate(-N.L)` lights
+every leaf turned away from a lamp as though nothing stood between them, but a crown is many leaves deep. Its
+far side is turned away from the lamp AND sits behind every leaf that faces it, so it takes the most added
+light. The builder's own table says the same from inside the frame: round lamp 283 the turned-away leaves rise
++18% beside the globe and +32% at 40-90 px. **So a third round is the crown's own occlusion, the transmitted
+light attenuated by the depth of crown between a leaf and its lamp, and not another k.** Not priced. The pool
+lamps cast no shadows (`src/lightpool.js` has no shadow in it), so the attenuation would have to come from the
+tree's own geometry, a crown centre and radius per tree, which the module already builds. Whether that is one
+attribute or a new buffer is the first question.
+
+**Measured in BOTH arms, and where each goes:**
+- leaf cards with ruler-straight edges: near (1266..1344, 51..101), 60 of 65 sky-to-card transitions lie on
+  one line at 31.2 degrees, 0.24 px RMS over about 91 px, and the top-left card (190..310, 50..140) is the
+  same. #147's second bullet; recorded there.
+- thin 1-px LIGHT outlines tracing leaf shapes over darker foliage, e.g. (1213, 98) at 49,34,11 against
+  neighbours of 1-8. A 1-px ridge detector fires 91 times per 10k px in the overhead canopy and 72 in the
+  top-left, against 26 on the road and 13 on a facade (the reviewer's caveat: it fires on road texture too).
+  Not filed before; recorded under #147.
+- the left tree's leaning limb, a straight untapered pole: its centre stays -2.5 ± 0.9 px from a straight
+  line over 380 px, and its width narrows only with perspective (36 -> 20 px). #147's fourth bullet.
+- near-black blotches in the canopy, e.g. (930, 40) at 9,5,1 under the sky's 15,17,36. They move between the
+  arms, so they are leaves the lamps leave dark: this entry's own near-black tiles.
+- foliage brightness that does not follow the lamps. The leaves beside the two lamp heads are 1.50x (build)
+  and 1.46x the canopy far above. A card [200,62,225,92] with no visible lamp near it reads 0.066 in both arms:
+  2.8x the leaves beside the lamp heads and 11x its own sky. The reviewer's caveat is the likely answer: lamp
+  282 holds a pool light 3.8 m from the corridor camera, and none of its globes is among the 48 a viewer can
+  see (round 2's census), so it lights that card from out of frame. Not checked.
+
+The reviewer's caveats: no reference photographs in its folder, so "more like a photograph" rests on
+within-frame checks; screen distance is not world distance; the lamp-lit faces are too compressed by the tone
+curve to compare hue; and fivepoints' 1-10 level differences are quoted as box means. **It disclosed that
+CLAUDE.md was loaded into its context, naming `canopy-lamp` and `leaf-optics` under #144, and that the fence
+folder was called `rev144r2`.** So it knew the change likely concerned lamps and canopies, though not which
+arm, and it assigned the arms from the pixels. The folder name was mine and is the half of that leak that
+costs nothing to close: fence folders get neutral names from now on.
+
+#### #144 round 2, the record as it stood on wip/canopy-144r2 at 28b4f4f before its blind review, kept verbatim
 ### #144 OPEN, ROUND 2 BUILT, NOT YET BLIND-REVIEWED: THE BACK-LIT LEAF TERM AT EACH SPECIES' OWN k, OFF THE MEASURED LEAVES OF ITS NEAREST DOCUMENTED RELATIVE (oak 0.450, queen 0.637, sabal 0.288; round 1's was 0.905), STILL SHIPPING OFF — and the corridor's two nearest globes are one lamp that holds a light; the dark leaves round them are the ones turned away from it
 **In brief.** Round 1's k was PROSPECT-D's demonstration leaf, 0.905, the thin end; this street's trees are
 thick evergreens with no published leaf optics of their own, so each takes its nearest documented relative's MEASURED
@@ -8709,6 +8779,13 @@ fivepoints at noon, golden and dusk. Coordinates are the 1600x900 hero frames; n
   (785-832, 485-500); the corridor's limbs as straight untextured cylinders leaning 31-45 degrees (the reviewer's
   detail index 0.011, against a painted pillar's 0.014 and the brick pavement's 0.027); and a straight ~100 px
   leaf-card edge from about (210,160) to (300,115).
+- **And from #144 round 2's blind reviewer (2026-11-29, corridor night, both arms):** the triangular leaf card
+  near (1266..1344, 51..101) puts 60 of 65 sky-to-card transitions on one line at 31.2 degrees, 0.24 px RMS over
+  about 91 px, and the top-left card (190..310, 50..140) is the same; THIN 1-PX LIGHT OUTLINES trace leaf shapes
+  over darker foliage, e.g. (1213, 98) at 49,34,11 against neighbours of 1-8 (a 1-px ridge detector fires 91 times
+  per 10k px in the overhead canopy and 72 top-left, against 26 on the road and 13 on a facade; it fires on road
+  texture too), not filed before; and the left limb is an untapered pole, its centre -2.5 +/- 0.9 px off a straight
+  line over 380 px, its width narrowing only with perspective, 36 -> 20 px. Not diagnosed.
 
 ### #148 FIXED — 23 street lamps had their pavement-side globe in a building; the fivepoints "lamp inside a building" that prompted the census is a specular glint
 
