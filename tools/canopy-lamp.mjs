@@ -37,6 +37,9 @@ export function formatCam(name, c) {
 
 /** The two cameras the page reads, and the checks each one carries. */
 export const CAMS = ['corridor', 'near12'];
+/** The species the page's two palms are (lamp 284's sabal and queen), and the species whose LEVEL it shows. */
+export const SCENE_SPECIES = ['queen', 'sabal'];
+export const LEVEL_SPECIES = ['oak', 'queen', 'sabal'];
 const MIN_SUBJECT = 50;          // interior pixels: below this a check is about noise, not about the subject
 const LINEAR_TOL = 0.005;        // fix/thick against k_fix/k_thick: measured 0.03% at p10 and p90
 const LIT_SIDE_SHARE = 0.05;     // lit-side interior pixels a back-lit SAMPLE can reach: measured 0.14-1.0%
@@ -51,8 +54,24 @@ export function verdict(rep) {
   const out = [];
   const check = (name, ok, detail) => out.push({ name, ok: !!ok, detail });
   const r = rep && typeof rep === 'object' ? rep : {};
-  check('the district builds the term OFF: a foliage material made with no argument reads k = 0',
-    r.shippedTransmit === 0, `k ${r.shippedTransmit}`);
+  const sh = r.shippedTransmit;
+  check('the district builds the term OFF: a foliage material made with no argument reads k = 0 on every species',
+    !!sh && typeof sh === 'object' && LEVEL_SPECIES.every((sp) => sh[sp] === 0), `k ${JSON.stringify(sh)}`);
+  check('the page\'s two palms are the corridor\'s sabal and queen, so the per-species checks below have both subjects',
+    Array.isArray(r.species) && r.species.length === 2 && SCENE_SPECIES.every((sp) => r.species.includes(sp)), `${JSON.stringify(r.species)}`);
+  // PER SPECIES, OVER BOTH CAMERAS. Which k a leaf takes is a property of the shader, not of a camera, and
+  // the hero camera sees only 27 of the sabal's back-lit interior pixels (2026-11-29), so the subject is
+  // counted over the two and every camera's own reading must agree: no camera may hold a reading outside it.
+  for (const sp of SCENE_SPECIES) {
+    const Ls = CAMS.map((c) => r.cams && r.cams[c] && r.cams[c].cmp && r.cams[c].cmp.linear && r.cams[c].cmp.linear[sp]);
+    const within = (L) => !!L && L.n >= 1 && Number.isFinite(L.want) && L.want > 1
+      && Math.abs(L.p10 / L.want - 1) < LINEAR_TOL && Math.abs(L.p90 / L.want - 1) < LINEAR_TOL;
+    const nAll = Ls.reduce((a, L) => a + (L && Number.isFinite(L.n) ? L.n : 0), 0);
+    check(`the ${sp}'s leaves take the ${sp}'s own k, linearly: fix over the thick leaf is k_${sp} / k_thick on that tree's back-lit leaves, at every camera`,
+      Ls.every(within) && nAll >= MIN_SUBJECT,
+      CAMS.map((c, i) => { const L = Ls[i]; return L ? `${c} p10 ${L.p10?.toFixed(5)} p90 ${L.p90?.toFixed(5)} against ${L.want?.toFixed(5)}, n ${L.n}` : `${c} no reading`; }).join('; ')
+        + `; ${nAll} in all`);
+  }
   for (const name of CAMS) {
     const c = r.cams && r.cams[name];
     const m = (c && c.cmp) || {};
@@ -65,11 +84,9 @@ export function verdict(rep) {
       back >= MIN_SUBJECT && m.backLeafBeforeZero === back, `${m.backLeafBeforeZero} of ${m.backLeaf} read 0`);
     check(`${name}: with the term every one of them is lit`,
       back >= MIN_SUBJECT && m.backLeafFixLit === back, `${m.backLeafFixLit} of ${m.backLeaf} read > 0`);
-    const L = m.linear;
-    const lin = L && L.n >= MIN_SUBJECT && Number.isFinite(L.want) && L.want > 1
-      && Math.abs(L.p10 / L.want - 1) < LINEAR_TOL && Math.abs(L.p90 / L.want - 1) < LINEAR_TOL;
-    check(`${name}: the term is linear in k, so k reaches the shader as a uniform (fix over the thick leaf is k_fix / k_thick)`,
-      lin, L ? `p10 ${L.p10?.toFixed(5)} p50 ${L.p50?.toFixed(5)} p90 ${L.p90?.toFixed(5)} against ${L.want?.toFixed(5)}, n ${L.n}` : 'no reading');
+    check(`${name}: every interior leaf pixel belongs to one of the two trees (whose leaf it is comes from the geometry, not the stencil row)`,
+      Array.isArray(m.treePx) && m.treePx.length === 2 && m.treePx.every((v) => v >= MIN_SUBJECT) && m.leafNoTree === 0,
+      `${JSON.stringify(m.treePx)} per tree, ${m.leafNoTree} with none`);
     const litN = n(m.litLeaf);
     check(`${name}: the face turned TO the lamp does not take it (at most ${LIT_SIDE_SHARE * 100}% of its interior pixels, the back-lit samples MSAA mixes in)`,
       litN >= MIN_SUBJECT && m.litLeafMoved <= LIT_SIDE_SHARE * litN, `${m.litLeafMoved} of ${m.litLeaf} moved`);
@@ -86,13 +103,15 @@ export function verdict(rep) {
       n(m.sunBackLeaf) >= MIN_SUBJECT && m.sunMoved === 0 && arm('sunFix').pointLights === 0 && arm('sunFix').sun === true
         && m.sunLitLeafS > 0,
       `${m.sunMoved} moved over ${m.sunBackLeaf} leaf pixels turned from the sun; point lights ${arm('sunFix').pointLights}, sun-lit leaf S ${m.sunLitLeafS}`);
-    const C = m.cards || {};
-    check(`${name}: the LEVEL — lit from behind, a leaf sends k x the DIFFUSE the same leaf sends lit from the front at the same irradiance`
-      + ' (two cards paired by point reflection through the lamp, against three\'s own GGX for the front\'s specular)',
-      n(C.pairs) >= MIN_SUBJECT && Math.abs(C.p50 - 1) < LEVEL_P50 && Math.abs(C.p10 - 1) < LEVEL_SPREAD && Math.abs(C.p90 - 1) < LEVEL_SPREAD
-        && C.cosA > 0.5 && C.cosB < -0.5,
-      `${C.pairs} pairs, measured / expected p10 ${C.p10?.toFixed(4)} p50 ${C.p50?.toFixed(4)} p90 ${C.p90?.toFixed(4)}`
-        + ` (expected B/A ${C.expected50?.toFixed(4)}, measured ${C.measured50?.toFixed(4)}); N.L ${C.cosA?.toFixed(3)} / ${C.cosB?.toFixed(3)}`);
+    for (const sp of LEVEL_SPECIES) {
+      const C = (m.cards && m.cards[sp]) || {};
+      check(`${name}: the LEVEL, on the ${sp}'s own stencil rows — lit from behind, its leaf sends k_${sp} x the DIFFUSE it sends lit from the front`
+        + ' at the same irradiance (two cards paired by point reflection through the lamp, against three\'s own GGX for the front\'s specular)',
+        n(C.pairs) >= MIN_SUBJECT && Math.abs(C.p50 - 1) < LEVEL_P50 && Math.abs(C.p10 - 1) < LEVEL_SPREAD && Math.abs(C.p90 - 1) < LEVEL_SPREAD
+          && C.cosA > 0.5 && C.cosB < -0.5,
+        `${C.pairs} pairs, measured / expected p10 ${C.p10?.toFixed(4)} p50 ${C.p50?.toFixed(4)} p90 ${C.p90?.toFixed(4)}`
+          + ` (expected B/A ${C.expected50?.toFixed(4)}, measured ${C.measured50?.toFixed(4)}); N.L ${C.cosA?.toFixed(3)} / ${C.cosB?.toFixed(3)}`);
+    }
     check(`${name}: the page is lit by the lamp alone — with its light at 0 every leaf reads 0`,
       m.offLeafMax === 0 && arm('off').pointLights >= 1 && arm('off').intensity === 0,
       `max ${m.offLeafMax}; point lights ${arm('off').pointLights} at ${arm('off').intensity}`);
@@ -102,21 +121,24 @@ export function verdict(rep) {
 
 /** A report shaped like the page's, with the shipped build's numbers (2026-11-28, both cameras). */
 export function goodReport() {
-  const set = (k, define, o = {}) => ({ k, uniform: k, define, injected: define, ao: true, sun: false, pointLights: 1, intensity: 900, ...o });
+  const K = { oak: 0.45, queen: 0.637, sabal: 0.288 }, Z = { oak: 0, queen: 0, sabal: 0 }, T = { oak: 0.244, queen: 0.244, sabal: 0.244 };
+  const set = (k, define, o = {}) => ({ k, uniform: [k.oak, k.queen, k.sabal], define, injected: define, ao: true, sun: false, pointLights: 1, intensity: 900, ...o });
   const arms = {
-    off: { set: set(0, false, { intensity: 0 }) }, before: { set: set(0, false) }, fix: { set: set(0.905, true) },
-    thick: { set: set(0.244, true) }, fixNoAO: { set: set(0.905, true, { ao: false }) }, before2: { set: set(0, false) },
-    sunBefore: { set: set(0, false, { sun: true, pointLights: 0, intensity: 0 }) },
-    sunFix: { set: set(0.905, true, { sun: true, pointLights: 0, intensity: 0 }) },
+    off: { set: set(Z, false, { intensity: 0 }) }, before: { set: set(Z, false) }, fix: { set: set(K, true) },
+    thick: { set: set(T, true) }, fixNoAO: { set: set(K, true, { ao: false }) }, before2: { set: set(Z, false) },
+    sunBefore: { set: set(Z, false, { sun: true, pointLights: 0, intensity: 0 }) },
+    sunFix: { set: set(K, true, { sun: true, pointLights: 0, intensity: 0 }) },
   };
+  const card = (o = {}) => ({ a: 700, b: 900, pairs: 650, p10: 0.995, p50: 1.0, p90: 1.005, expected50: 0.85, measured50: 0.85, cosA: 0.707, cosB: -0.707, ...o });
+  const lin = (sp, n) => ({ n, p10: K[sp] / 0.244 * 0.9997, p50: K[sp] / 0.244, p90: K[sp] / 0.244 * 1.0003, want: K[sp] / 0.244 });
   const cmp = (o) => ({ litLeafMoved: 3, otherMoved: 45, moved: 2788, movedAwayFromBack: 38, opaque: 900, opaqueMoved: 0,
     barkCutBack: 120, barkCutBackMoved: 0, backLeaf: 111, backLeafBeforeZero: 111, backLeafFixLit: 111, litLeaf: 308,
-    linear: { n: 111, p10: 3.70786, p50: 3.70882, p90: 3.71015, want: 0.905 / 0.244 }, before2Moved: 0, sunMoved: 0,
+    treePx: [381, 748], leafNoTree: 0, linear: { queen: lin('queen', 485), sabal: lin('sabal', 27) }, before2Moved: 0, sunMoved: 0,
     sunBackLeaf: 400, sunBackMoved: 0, sunLitLeaf: 500, sunLitLeafS: 0.8, offLeafMax: 0,
-    cards: { a: 700, b: 900, pairs: 650, p10: 0.995, p50: 1.0, p90: 1.005, expected50: 0.85, measured50: 0.85, cosA: 0.707, cosB: -0.707 }, ...o });
-  return { shippedTransmit: 0, k: { fix: 0.905, thick: 0.244 },
+    cards: { oak: card(), queen: card(), sabal: card() }, ...o });
+  return { shippedTransmit: Z, species: ['sabal', 'queen'], k: { fix: K, thick: 0.244 },
     cams: { corridor: { arms, cmp: cmp({}) }, near12: { arms, cmp: cmp({ litLeafMoved: 28, litLeaf: 20333, backLeaf: 2566,
-      backLeafBeforeZero: 2566, backLeafFixLit: 2566, linear: { n: 2566, p10: 3.70786, p50: 3.70900, p90: 3.71015, want: 0.905 / 0.244 } }) } } };
+      backLeafBeforeZero: 2566, backLeafFixLit: 2566, treePx: [9000, 7000], linear: { queen: lin('queen', 1800), sabal: lin('sabal', 1500) } }) } } };
 }
 
 if (SELFTEST) {
@@ -125,7 +147,7 @@ if (SELFTEST) {
   const clone = (o) => JSON.parse(JSON.stringify(o));
   const good = goodReport();
   const vg = verdict(good);
-  const N = 1 + CAMS.length * 11;
+  const N = 2 + SCENE_SPECIES.length + CAMS.length * (10 + LEVEL_SPECIES.length);
   t('the shipped build\'s numbers pass every check', vg.every((c) => c.ok), vg.filter((c) => !c.ok).map((c) => c.name).join(' | '));
   t(`the verdict has ${N} checks on a good report`, vg.length === N, `${vg.length}`);
   t('and the same count on an EMPTY report, every one failing rather than vanishing', verdict({}).length === N && verdict({}).every((c) => !c.ok)
@@ -140,13 +162,34 @@ if (SELFTEST) {
     t(`KNOWN-BAD ${label}`, hit && v.length === N, `failed: ${failed.length ? failed.join(' | ') : 'nothing'}`);
   };
   const both = (f) => (r) => CAMS.forEach((c) => f(r.cams[c].cmp, r.cams[c].arms, r));
-  bad('the district ships the term ON', (r) => { r.shippedTransmit = 0.905; }, ['builds the term OFF']);
+  bad('the district ships the term ON', (r) => { r.shippedTransmit = { oak: 0.45, queen: 0.637, sabal: 0.288 }; }, ['builds the term OFF']);
+  bad('the district ships the term ON for ONE species', (r) => { r.shippedTransmit = { oak: 0, queen: 0, sabal: 0.288 }; }, ['builds the term OFF']);
+  bad('the page built the wrong palms (two queens: the sabal\'s checks would have no subject)', (r) => { r.species = ['queen', 'queen']; }, ['two palms']);
+  bad('a leaf pixel no tree claims (the ID pass lost a tree)', both((m) => { m.leafNoTree = 12; }), ['belongs to one of the two trees']);
+  bad('every species takes ONE k (the oak\'s, on the palms too)', both((m) => {
+    for (const sp of SCENE_SPECIES) m.linear[sp] = { ...m.linear[sp], p10: 0.45 / 0.244, p50: 0.45 / 0.244, p90: 0.45 / 0.244 };
+  }), ['queen\'s leaves take', 'sabal\'s leaves take']);
+  bad('one camera\'s sabal reads the queen\'s k (pooling must not hide a camera)', (r) => {
+    const L = r.cams.corridor.cmp.linear.sabal; r.cams.corridor.cmp.linear.sabal = { ...L, p10: 0.637 / 0.244, p50: 0.637 / 0.244, p90: 0.637 / 0.244 };
+  }, ['sabal\'s leaves take']);
+  bad('neither camera sees the sabal (an empty subject cannot pass)', (r) => {
+    for (const c of CAMS) r.cams[c].cmp.linear.sabal = null;
+  }, ['sabal\'s leaves take']);
+  bad('the queen and the sabal swapped (each reads the other\'s k)', both((m) => {
+    const q = m.linear.queen, sb = m.linear.sabal;
+    m.linear.queen = { ...q, p10: sb.want, p50: sb.want, p90: sb.want };
+    m.linear.sabal = { ...sb, p10: q.want, p50: q.want, p90: q.want };
+  }), ['queen\'s leaves take', 'sabal\'s leaves take']);
+  bad('the oak\'s rows read another species\' k (the oak is not in the scene: only its LEVEL card sees it)',
+    both((m) => { m.cards.oak = { ...m.cards.oak, p10: 0.637 / 0.45, p50: 0.637 / 0.45, p90: 0.637 / 0.45 }; }), ['on the oak\'s own stencil rows']);
   bad('the page sees no back-lit leaf at all (an empty subject cannot pass "every one is lit")',
     both((m) => { m.backLeaf = 0; m.backLeafBeforeZero = 0; m.backLeafFixLit = 0; }), ['the subject is in frame', 'EXACTLY black', 'with the term every one']);
   bad('the build before is NOT black (another light, or the off arm is not the old program)',
     both((m) => { m.backLeafBeforeZero = m.backLeaf - 7; }), ['EXACTLY black']);
   bad('the term reaches some back-lit leaves and not others', both((m) => { m.backLeafFixLit = m.backLeaf - 1; }), ['with the term every one']);
-  bad('k never reaches the shader (fix and thick render the same)', both((m) => { m.linear = { ...m.linear, p10: 1, p50: 1, p90: 1 }; }), ['linear in k']);
+  bad('k never reaches the shader (fix and thick render the same)', both((m) => {
+    for (const sp of SCENE_SPECIES) m.linear[sp] = { ...m.linear[sp], p10: 1, p50: 1, p90: 1 };
+  }), ['queen\'s leaves take', 'sabal\'s leaves take']);
   bad('the term lights the face turned TO the lamp as well (abs, or the sign flipped)', both((m) => { m.litLeafMoved = m.litLeaf; }), ['turned TO the lamp']);
   bad('the term went into the OPAQUE material too', both((m) => { m.opaqueMoved = 40; }), ['opaque material']);
   bad('the slot test is gone and the bark fringe takes it', both((m) => { m.barkCutBackMoved = m.barkCutBack; }), ['bark']);
@@ -158,11 +201,12 @@ if (SELFTEST) {
   bad('the term is in the sun\'s loop as well', both((m) => { m.sunMoved = 5000; m.sunBackMoved = 400; }), ['POINT loop only']);
   bad('the sun arms compiled a point light after all', both((m, a) => { a.sunFix = { set: { ...a.sunFix.set, pointLights: 1 } }; }), ['POINT loop only']);
   bad('another light reaches the page', both((m) => { m.offLeafMax = 0.004; }), ['lamp alone']);
-  bad('the term without BRDF_Lambert\'s 1/pi (pi times too bright)', both((m) => { m.cards = { ...m.cards, p10: 3.1, p50: 3.14, p90: 3.18 }; }), ['the LEVEL']);
-  bad('k applied twice (0.905 of the level)', both((m) => { m.cards = { ...m.cards, p10: 0.9, p50: 0.905, p90: 0.91 }; }), ['the LEVEL']);
-  bad('the cosine dropped (x1.41 at the cards\' 45 degrees)', both((m) => { m.cards = { ...m.cards, p10: 1.40, p50: 1.414, p90: 1.42 }; }), ['the LEVEL']);
-  bad('no card pixel pairs with its twin', both((m) => { m.cards = { ...m.cards, pairs: 0 }; }), ['the LEVEL']);
-  bad('card B is not lit from behind', both((m) => { m.cards = { ...m.cards, cosB: 0.707 }; }), ['the LEVEL']);
+  const allCards = (o) => both((m) => { for (const sp of LEVEL_SPECIES) m.cards[sp] = { ...m.cards[sp], ...o }; });
+  bad('the term without BRDF_Lambert\'s 1/pi (pi times too bright)', allCards({ p10: 3.1, p50: 3.14, p90: 3.18 }), ['the LEVEL']);
+  bad('k applied twice (the level reads k)', allCards({ p10: 0.44, p50: 0.45, p90: 0.46 }), ['the LEVEL']);
+  bad('the cosine dropped (x1.41 at the cards\' 45 degrees)', allCards({ p10: 1.40, p50: 1.414, p90: 1.42 }), ['the LEVEL']);
+  bad('no card pixel pairs with its twin', allCards({ pairs: 0 }), ['the LEVEL']);
+  bad('card B is not lit from behind', allCards({ cosB: 0.707 }), ['the LEVEL']);
   bad('the off arm never turned the lamp down', both((m, a) => { a.off = { set: { ...a.off.set, intensity: 900 } }; }), ['lamp alone']);
   bad('a non-finite reading in a count (NaN fails every comparison silently)', both((m) => { m.opaqueMoved = NaN; }), ['opaque material']);
   // and a check that fails must fail ONLY where it is planted: one camera's defect names that camera
@@ -197,7 +241,8 @@ if (IS_MAIN && !SELFTEST) {
   if (rep.error) { console.log(`PAGE ERROR: ${rep.error}`); process.exit(1); }
   if (errors.length) console.log(`page errors: ${errors.join(' | ')}`);
   console.log(`CANOPY LAMP — #144, the corridor's lamp 284 and its two palms (${rep.species.join(', ')}), lit by that lamp alone`);
-  console.log(`  k: fix ${rep.k.fix}, thick ${rep.k.thick}; the module ships ${rep.shippedTransmit}; built and read in ${((Date.now() - t0) / 1000).toFixed(1)} s`);
+  console.log(`  k: fix ${JSON.stringify(rep.k.fix)}, thick ${rep.k.thick} (round 1's demonstration leaf ${rep.k.demo}); the module ships ${JSON.stringify(rep.shippedTransmit)};`
+    + ` the cards' texels ${JSON.stringify(rep.zoneTexel)}; built and read in ${((Date.now() - t0) / 1000).toFixed(1)} s`);
   for (const [name, c] of Object.entries(rep.cams)) console.log(formatCam(name, c));
   const out = arg('json', null);
   if (out) fs.writeFileSync(out, JSON.stringify(rep, null, 1));

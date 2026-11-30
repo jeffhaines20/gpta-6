@@ -311,6 +311,10 @@ const OFFLINE = [
   'aa-resolve',
   'aa-resolve --selftest',
   'aa-district --selftest',
+  // Under a second: #144 round 2's instrument for the blind reviewer's two costs (the outline far from the lamps
+  // brighter than the sky, the near-black crown tiles), on synthetic frames. Its district mode loads the page and
+  // is run like boot-check, not from this list.
+  'leaf-silhouette --selftest',
 ];
 
 /**
@@ -4098,6 +4102,23 @@ const MUTATIONS = [
     find: '\tif ( floor( vAlphaMapUv.x * ${PAL_W}.0 ) != ${S.foliage}.0 ) return;\n',
     to: '',
     why: "the foliage-column test dropped: the weld draws the oak limbs' bark fringe with the coverage material, so every limb turned from a lamp glows like a leaf. The corridor's palms carry no fringe, so canopy-lamp builds a bark card on the coverage material to see it",
+    inert: "MEASURED INERT AT 7b658d9 (#144 round 2): swept alone it came back MISSED, all 70 offline gates green, because "
+      + "round 2's per-species select below the test gives every stencil row outside the three species zones k = 0, and "
+      + "the bark fringe samples the bark rows 448-511 - so the term misses the bark with either guard, and each covers "
+      + "the other. The column test stays because it does not lean on the atlas layout: bark rows moved inside a species "
+      + "zone's span would be lit through the select alone. leaf-transmit-bark-both breaks both guards and is the row "
+      + "that still has to see the bark lit.",
+  },
+  {
+    id: 'leaf-transmit-bark-both', file: 'src/streetfurniture.js',
+    find: "\tif ( floor( vAlphaMapUv.x * ${PAL_W}.0 ) != ${S.foliage}.0 ) return;\n\tfloat leafRow = vAlphaMapUv.y * ${AH}.0;\n"
+      + "\tfloat k = ${LEAF_SPECIES_GLSL('leafRow', 'leafTransmit')};",
+    to: "\tfloat leafRow = vAlphaMapUv.y * ${AH}.0;\n"
+      + "\tfloat k = leafRow >= ${BARK_V0}.0 ? leafTransmit.x : ${LEAF_SPECIES_GLSL('leafRow', 'leafTransmit')};",
+    why: "BOTH of the bark's guards gone - the foliage-column test, and the species select's 0 off the species rows - so the "
+      + "bark fringe takes the oak's k while every leaf keeps its own: each oak limb turned from a lamp glows like a leaf. "
+      + "Either guard alone is enough since round 2 (leaf-transmit-bark is inert), so this is the row that keeps canopy-lamp's "
+      + "bark card honest",
   },
   {
     id: 'leaf-transmit-both-faces', file: 'src/streetfurniture.js',
@@ -4113,37 +4134,37 @@ const MUTATIONS = [
   },
   {
     id: 'leaf-transmit-no-lambert', file: 'src/streetfurniture.js',
-    find: '\treflectedLight.directDiffuse += dotNL * directLight.color * BRDF_Lambert( material.diffuseColor ) * leafTransmit;',
-    to: '\treflectedLight.directDiffuse += dotNL * directLight.color * material.diffuseColor * leafTransmit;',
+    find: '\treflectedLight.directDiffuse += dotNL * directLight.color * BRDF_Lambert( material.diffuseColor ) * k;',
+    to: '\treflectedLight.directDiffuse += dotNL * directLight.color * material.diffuseColor * k;',
     why: "the 1/pi dropped: every back-lit leaf pi times what it lets through. Lit, linear in k and confined exactly as before, so only canopy-lamp's paired LEVEL check sees it",
   },
   {
     id: 'leaf-transmit-uniform-copy', file: 'src/streetfurniture.js',
     find: '      shader.uniforms.leafTransmit = m.userData.leafTransmitU;',
-    to: '      shader.uniforms.leafTransmit = { value: m.userData.leafTransmitU.value };',
-    why: 'the uniform copied at compile rather than shared: the first non-zero k is the only one any program sees, so an arm at another k is the same frame and a sweep of k measures nothing',
+    to: '      shader.uniforms.leafTransmit = { value: m.userData.leafTransmitU.value.clone() };',
+    why: 'the uniform copied at compile rather than shared: the first non-zero k is the only one any program sees, so an arm at another k is the same frame and a sweep of k measures nothing. (Round 2: the value is a Vector3 the switch writes IN PLACE, so copying the reference would still share it and the row would be inert; the clone is the defect)',
   },
   {
     id: 'leaf-transmit-k0-injects', file: 'src/streetfurniture.js',
-    find: '    if (m.userData.transmit > 0) {',
-    to: '    if (m.userData.transmit >= 0) {',
+    find: '    if (transmitOn(m.userData.transmit)) {',
+    to: '    if (m.userData.transmit) {',
     why: "the injection compiled in at k = 0: the frame is identical (it adds k x ... = 0) and the program is not the build before, which is the brief's bit for bit; canopy-lamp reads the GL shader's own source",
   },
   {
     id: 'leaf-transmit-no-recompile', file: 'src/streetfurniture.js',
-    find: "  if (was !== (k > 0)) setCoverageMode(m, m.userData.coverage ?? 'centred', m.userData.rim, m.userData.litTag);",
+    find: "  if (was !== transmitOn(t)) setCoverageMode(m, m.userData.coverage ?? 'centred', m.userData.rim, m.userData.litTag);",
     to: '',
     why: 'the switch writes k and never recompiles: whatever program the material first compiled is the one it keeps, so turning the term on from the shipped default does nothing at all',
   },
   {
     id: 'leaf-transmit-tuned', file: 'src/streetfurniture.js',
-    find: 'export const LEAF_TRANSMIT = 0.905;',
-    to: 'export const LEAF_TRANSMIT = 0.5;',
-    why: "k picked rather than derived: the page's checks are all ratios against the module's own constant and pass at any k, so only leaf-optics' re-derivation from PROSPECT-D's spectra sees it",
+    find: 'export const LEAF_TRANSMIT = Object.freeze({ oak: 0.450, queen: 0.637, sabal: 0.288 });',
+    to: 'export const LEAF_TRANSMIT = Object.freeze({ oak: 0.5, queen: 0.637, sabal: 0.288 });',
+    why: "a species' k picked rather than derived: the page's checks are all ratios against the module's own constant and pass at any k, so only leaf-optics' re-derivation off the measured stand-in leaves sees it",
   },
   {
     id: 'leaf-host-switch', file: 'district/main.js', browser: true,
-    find: "  setLeafTransmit: (k) => { furniture.setLeafTransmit(k === 'on' ? LEAF_TRANSMIT : k); return furniture.leafTransmit(); },",
+    find: '  setLeafTransmit: (k) => { furniture.setLeafTransmit(k); return furniture.leafTransmit(); },',
     to: '  setLeafTransmit: (k) => furniture.leafTransmit(),',
     why: "the host's switch reaches nothing and reports the material's state as if it had: every hero-shots arm leaf1 is leaf0, and proveArmsDiffer refuses the pair; boot-check's arm sets it and reads the material back",
   },
@@ -4239,6 +4260,106 @@ const MUTATIONS = [
     find: '  setMsResolve: (mode) => post.setMsResolve(mode),',
     to: '  setMsResolve: (mode) => post.aaState(),',
     why: "the host's switch reaches nothing and reports the stack's state as if it had: every hero-shots arm res1 is res0, and proveArmsDiffer refuses the pair; boot-check's arm switches it and reads the census back",
+  },
+  // ---- #144 round 2: one k per species, selected in the shader by the stencil row (LEAF_SPECIES_GLSL), and
+  // each k derived from measured stand-in leaves (tools/leaf-optics.mjs, reference/leaf-optics/). canopy-lamp
+  // reads whose leaf a pixel is off its own tree, not off the row, so a wrong row rule cannot agree with itself.
+  {
+    id: 'leaf-species-one-k', file: 'src/streetfurniture.js',
+    find: "  + `${row} < ${QUEEN_V0 + COMB_H}.0 ? ${u}.y : ${row} < ${SABAL_V0}.0 ? 0.0 : ${row} < ${SABAL_V0 + COMB_H}.0 ? ${u}.z : 0.0 )`;",
+    to: "  + `${row} < ${QUEEN_V0 + COMB_H}.0 ? ${u}.x : ${row} < ${SABAL_V0}.0 ? 0.0 : ${row} < ${SABAL_V0 + COMB_H}.0 ? ${u}.x : 0.0 )`;",
+    why: "every species takes the oak's k: the palms lit at 0.450 where the queen's is 0.637 and the sabal's 0.288, and still linear, confined and off at 0 — only canopy-lamp's per-tree linearity and its queen and sabal LEVEL cards see whose k reached the leaf",
+  },
+  {
+    id: 'leaf-species-swap', file: 'src/streetfurniture.js',
+    find: "  + `${row} < ${QUEEN_V0 + COMB_H}.0 ? ${u}.y : ${row} < ${SABAL_V0}.0 ? 0.0 : ${row} < ${SABAL_V0 + COMB_H}.0 ? ${u}.z : 0.0 )`;",
+    to: "  + `${row} < ${QUEEN_V0 + COMB_H}.0 ? ${u}.z : ${row} < ${SABAL_V0}.0 ? 0.0 : ${row} < ${SABAL_V0 + COMB_H}.0 ? ${u}.y : 0.0 )`;",
+    why: "the queen and the sabal swapped, each lit at the other's k: two adjacent comb zones, one component apart, and every check that reads one k for the whole tree passes; canopy-lamp's per-tree linearity reads each palm against its own species",
+  },
+  {
+    id: 'leaf-species-row-flip', file: 'src/streetfurniture.js',
+    find: '\tfloat leafRow = vAlphaMapUv.y * ${AH}.0;',
+    to: '\tfloat leafRow = ( 1.0 - vAlphaMapUv.y ) * ${AH}.0;',
+    why: "the stencil read upside down (a texture's v against its rows): the oak's stamps land in the sabal and bark rows and the palms' combs in the oak's, so every species takes another's k or none; canopy-lamp's LEVEL cards and per-tree linearity",
+  },
+  {
+    id: 'leaf-transmit-on-demo', file: 'src/streetfurniture.js',
+    find: "  const t = k === 'on' ? LEAF_TRANSMIT : k === 'demo' ? all(LEAF_TRANSMIT_DEMO) : typeof k === 'number' ? all(k) : k;",
+    to: "  const t = k === 'on' ? all(LEAF_TRANSMIT_DEMO) : k === 'demo' ? all(LEAF_TRANSMIT_DEMO) : typeof k === 'number' ? all(k) : k;",
+    why: "'on' still lands round 1's demonstration leaf: every arm and capture asking for the derived per-species k gets 0.905 on all three, and LEAF_TRANSMIT itself is right, so leaf-optics passes; canopy-lamp's fix arm asks for 'on' and reads it against the constant",
+  },
+  {
+    id: 'leaf-standin-deciduous', file: 'tools/leaf-optics.mjs',
+    find: "    standIn: 'Quercus chrysolepis', also: Object.freeze(['Quercus ilex', 'Quercus wislizeni']),",
+    to: "    standIn: 'Quercus pubescens', also: Object.freeze(['Quercus ilex', 'Quercus wislizeni']),",
+    why: "the oak's stand-in the deciduous downy oak (LOPEX93's sphere, 0.996) rather than an evergreen live oak: the derivation now says 0.996 for Quercus virginiana and the module still ships 0.450, which only leaf-optics' re-derivation compares",
+  },
+  {
+    id: 'leaf-standin-mean', file: 'tools/leaf-optics.mjs',
+    find: '  return n % 2 ? a[(n - 1) / 2] : (a[n / 2 - 1] + a[n / 2]) / 2;',
+    to: '  return a.reduce((x, y) => x + y, 0) / n;',
+    why: 'the stated median replaced by a mean: Quercus chrysolepis reads 0.460 and Chamaerops humilis 0.304 (one leaf of each pulls it), against 0.450 and 0.288 shipped; only leaf-optics re-derives the values',
+  },
+  {
+    id: 'leaf-transmit-demo-tuned', file: 'src/streetfurniture.js',
+    find: 'export const LEAF_TRANSMIT_DEMO = 0.905;',
+    to: 'export const LEAF_TRANSMIT_DEMO = 0.5;',
+    why: "round 1's constant, which the 'demo' arm and #144's first blind pair (g144b) stand on, drifted from the leaf it names: every page check reads it off the module, so only leaf-optics' re-derivation off PROSPECT-D's demonstration leaf sees it",
+  },
+  // ---- #144 round 2's instrument (tools/leaf-silhouette.mjs): the outline, the comparison, the tiles, the verdict.
+  {
+    id: 'silhouette-4-neighbours', file: 'tools/leaf-silhouette.mjs',
+    find: '      if ((dx || dy) && xx >= 0 && yy >= 0 && xx < W && yy < H && cls[yy * W + xx] === SKY) touches = true;',
+    to: '      if ((dx || dy) && !(dx && dy) && xx >= 0 && yy >= 0 && xx < W && yy < H && cls[yy * W + xx] === SKY) touches = true;',
+    why: "the outline taken over the 4-neighbourhood: a canopy's edge that meets the sky at a corner (every diagonal of a leaf's cut) drops out of the count, and a straight test edge cannot see it; the selftest's staircase can",
+  },
+  {
+    id: 'silhouette-ties-brighter', file: 'tools/leaf-silhouette.mjs',
+    find: '    if (L > sky + TIE_EPS) brighter++;',
+    to: '    if (L >= sky) brighter++;',
+    why: 'a leaf at the sky\'s own level counted as brighter than it: at night in 8 bits a dark leaf and a dark sky share bytes all the time, so every arm reads a silhouette cost it does not have; the selftest\'s staircase at the sky\'s level',
+  },
+  {
+    id: 'silhouette-near-black-inclusive', file: 'tools/leaf-silhouette.mjs',
+    find: '    if (sumMax / nLeaf < NEAR_BLACK) nearBlack++;',
+    to: '    if (sumMax / nLeaf <= NEAR_BLACK) nearBlack++;',
+    why: 'the near-black bound taken inclusive: "every channel under 8" becomes 8 and under, which the reviewer did not count; the selftest has a tile exactly at the bound',
+  },
+  {
+    id: 'silhouette-lamp-radius', file: 'tools/leaf-silhouette.mjs',
+    find: 'export const LAMP_FAR_PX = 450;',
+    to: 'export const LAMP_FAR_PX = 45;',
+    why: "the reviewer's 450 px from every lamp shrunk to 45: the outline next to the lamps, which the term is FOR, is counted as the far canopy whose silhouette it costs",
+  },
+  {
+    id: 'silhouette-stride-4', file: 'tools/leaf-silhouette.mjs',
+    find: '  const lum = (i) => 0.2126 * DEC[px[i * ch]] + 0.7152 * DEC[px[i * ch + 1]] + 0.0722 * DEC[px[i * ch + 2]];',
+    to: '  const lum = (i) => 0.2126 * DEC[px[i * 4]] + 0.7152 * DEC[px[i * 4 + 1]] + 0.0722 * DEC[px[i * 4 + 2]];',
+    why: "readPNG's 3-channel screenshots read at a hardcoded 4-byte stride (CLAUDE.md, readPNG): every sample misaligned and the bottom quarter off the end of the buffer, where the luma goes non-finite and the instrument throws rather than comparing NaN",
+  },
+  {
+    id: 'silhouette-control-free', file: 'tools/leaf-silhouette.mjs',
+    find: '      fr.control && fr.control.n === 0, `${fr.control?.n} pixels differ, max ${fr.control?.maxD}`);',
+    to: '      true, `${fr.control?.n} pixels differ, max ${fr.control?.maxD}`);',
+    why: 'the control arm read and never compared: a frame that moved between the build and its control (a streamed chunk, a car, a cloud) puts a difference into every arm that the term did not make, and the ordering checks would read it as the term',
+  },
+  {
+    id: 'silhouette-globes-all', file: 'tools/leaf-silhouette.mjs',
+    find: '        if (xx >= 0 && yy >= 0 && xx < W && yy < H && cls[yy * W + xx] === GLOBE) return true;',
+    to: '        if (xx >= 0 && yy >= 0 && xx < W && yy < H) return true;',
+    why: "every globe whose centre projects into the frame counted as one a viewer can see, which is what the first district run did: the corridor at night has 694 such centres, most behind buildings and crowns, 450 px round them is the whole frame, and a globe behind a crown - the light that lifts it - excludes exactly the canopy whose cost the reviewer measured",
+  },
+  {
+    id: 'silhouette-globes-every', file: 'tools/leaf-silhouette.mjs',
+    find: '    return g.samples.some(([x, y]) => {',
+    to: '    return g.samples.every(([x, y]) => {',
+    why: 'a globe in sight only if all five of its points survive: a lamp half behind a leaf, or with a bracket across its lower edge, reads hidden, and the canopy beside a lamp the viewer can plainly see is counted as far from every lamp',
+  },
+  {
+    id: 'silhouette-lamps-noop-passes', file: 'tools/leaf-silhouette.mjs',
+    find: '      fin(fr.lamps) && fin(fr.lampsAll) && fr.lamps >= 1 && fr.lamps < fr.lampsAll,',
+    to: '      fin(fr.lamps) && fin(fr.lampsAll) && fr.lamps >= 1,',
+    why: "the verdict stops asking whether the occlusion test did anything: a page whose points all survive (a depth pass that held nothing, the heads drawn as occluders of their own points' absence) reports every centre in frame as in sight and passes",
   },
 ];
 

@@ -3218,13 +3218,15 @@ each) and `pane-tint --selftest` (7 s).
 `photocell` and `photocell --selftest` (#142, offline, about 0.2 s each).
 `globe-glass` and `globe-glass --selftest` (#142 round 2: a purpose-built page, about 5 s; the selftest under a second).
 `canopy-lamp` and `canopy-lamp --selftest` (#144: a purpose-built page, 47 s at load 10 and 67 s at load 20; the
-selftest under a second), and `leaf-optics --selftest` (offline, under a second).
+selftest under a second), `leaf-optics --selftest` (offline, under a second), and `leaf-silhouette --selftest`
+(#144 round 2: the canopy's outline against the sky and its near-black crown tiles, on synthetic frames, under a
+second; its district mode loads the page and is run like boot-check, not from this list).
 `glare-shape` and `glare-shape --selftest` (#123: a purpose-built page, 9-21 s at load 19-20; the selftest about 3 s),
 `glare-profile --selftest` (#123's district probe, offline, milliseconds).
 `aa-resolve` and `aa-resolve --selftest` (#150: a geometry edge's displayed value against its own coverage, a
 purpose-built page through the real PostStack, 5-10 s; the selftest about 2 s), and `aa-district --selftest`
 (#150's district probe, offline, milliseconds).
-**Fifty-six entries in 241 s** on 2026-10-19, run alone; fifty-nine in 607 s on 2026-10-22 at load 12. **Add a new gate to BOTH lists** — this one
+**Fifty-six entries in 241 s** on 2026-10-19, run alone; fifty-nine in 607 s on 2026-10-22 at load 12; mutation-sweep's offline list, seventy entries, in 516 s on 2026-11-29 at load 14-18. **Add a new gate to BOTH lists** — this one
 and `mutation-sweep`'s offline list: `car-shapes` sat on this one and not the sweep's, so nothing it
 asserted had ever been swept, and a row written for a new car-shapes check came back MISSED against
 a check written to catch it. When a row misses a check you believe catches it, grep the sweep's
