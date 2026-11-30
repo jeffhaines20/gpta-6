@@ -4423,6 +4423,20 @@ const TIMING_LINE = /\b(under|over|below|within)\s+[\d.,]+\s*(us|ms|ns|\u00b5s)\
 function timingOnly(g) {
   return g.failed.length > 0 && g.failed.every((l) => TIMING_LINE.test(l));
 }
+/**
+ * A NON-ZERO EXIT THAT NAMES NOTHING IS THE FIFTH MOUTH. A gate that gives up before any of its checks
+ * runs (a page that never published its report, a browser that closed) exits non-zero with no FAIL
+ * line, no stack trace and no timeout, and the verdict below reads that as "caught". On 2026-11-29, at
+ * load 20-29, #144 round 2's sweep had glare-shape (and once car-cabin) exit that way on rows neither
+ * gate can reach, printing only "the page did not publish a report". On `leaf-transmit-bark` it was the
+ * ONLY catcher, so the row read "caught-but-noted-inert by glare-shape" over a mutation no check had
+ * failed; alone on the unmutated tree at load 20 the same gate passed 15 of 15. A mark, not a verdict,
+ * as the timing mark is: the catcher is labelled `(silent)` and a row caught by nothing stronger is
+ * listed, so its reader reruns that gate alone on the clean tree before counting it.
+ */
+function silentExit(g) {
+  return g.rc !== 0 && !g.timedOut && !g.threw && g.failed.length === 0;
+}
 
 function runGate(name) {
   const t0 = Date.now();
@@ -4711,6 +4725,17 @@ if (has('--selftest')) {
     && !timingOnly(gateOf([])),
     'and one real check failure beside them, or no FAIL line at all, does not');
 
+  // 7. A non-zero exit that names nothing is the gate giving up, on the shape that put glare-shape in
+  // this table as the only catcher of an inert row on 2026-11-29: rc 1 and one stderr line.
+  const exitOf = (o) => ({ rc: 1, threw: false, failed: [], timedOut: false, ...o });
+  say(silentExit(exitOf({})), 'a gate that exits non-zero with no FAIL line, no throw and no timeout reads as silent');
+  say(!silentExit(exitOf({ failed: ["FAIL the queen's leaves take the queen's own k, linearly"] }))
+    && !silentExit(exitOf({ threw: true })) && !silentExit(exitOf({ timedOut: true }))
+    && !silentExit(exitOf({ rc: 0 })),
+    'and a failed check, a throw, a timeout or a clean exit does not');
+  say(silentExit({ name: 'playtest', rc: 1, threw: false, failed: [] }),
+    "and playtest's record, which carries no timedOut field, is read the same way");
+
   console.log('MUTATION SWEEP SELFTEST');
   for (const c of checks) console.log(`  ${c.ok ? 'ok  ' : 'FAIL'} ${c.name}${c.detail ? ` — ${c.detail}` : ''}`);
   const bad2 = checks.filter((c) => !c.ok).length;
@@ -4816,12 +4841,13 @@ for (const m of list) {
   const verdict = caught.length ? (m.inert ? 'caught-but-noted-inert' : 'caught')
     : timed.length ? 'TIMED OUT' : (m.inert ? 'inert' : 'MISSED');
   rows.push({ m, verdict, gates: caught });
-  console.log(`${verdict}${caught.length ? ` by ${caught.map((g) => g.name + (g.threw ? '(threw)' : '')).join(', ')}` : ''}` +
+  console.log(`${verdict}${caught.length ? ` by ${caught.map((g) => g.name + (g.threw ? '(threw)' : '') + (silentExit(g) ? '(silent)' : '')).join(', ')}` : ''}` +
     `${timed.length ? `${caught.length ? ';' : ''} ${timed.map((g) => g.name).join(', ')} timed out` : ''}`);
   for (const g of caught) {
     const first = g.failed[0] ?? (g.threw ? '(threw before any FAIL line)' : '(non-zero exit, no FAIL line)');
     console.log(`    ${g.name}: ${first.slice(0, 160)}${g.failed.length > 1 ? `  (+${g.failed.length - 1} more)` : ''}` +
-      `${timingOnly(g) ? '   <- TIMING ONLY: a statement about the box' : ''}`);
+      `${timingOnly(g) ? '   <- TIMING ONLY: a statement about the box' : ''}` +
+      `${silentExit(g) ? '   <- SILENT: no check failed and nothing threw; rerun it alone on the clean tree' : ''}`);
   }
   if (!gitClean()) {
     console.error(`\nSTOPPING: the tree did not come back clean after ${m.id}. Inspect it by hand.`);
@@ -4847,11 +4873,23 @@ if (inert.length) {
   console.log('\nINERT — measured to change nothing at HEAD, so there is nothing for a gate to see:');
   for (const r of inert) console.log(`  ${r.m.id}  ${r.m.inert}`);
 }
-if (wrongNote.length) {
+// A note is falsified by a check that FAILED, not by a gate that gave up or timed the box. Without the
+// split, `leaf-transmit-bark` read "the note has stopped being true" off glare-shape(silent) alone.
+const weakCatch = (g) => silentExit(g) || timingOnly(g);
+const falsified = wrongNote.filter((r) => r.gates.some((g) => !weakCatch(g)));
+const unproven = wrongNote.filter((r) => r.gates.every(weakCatch));
+if (falsified.length) {
   console.log('\nNOTED INERT BUT CAUGHT — the note has stopped being true, which is a finding:');
-  for (const r of wrongNote) {
+  for (const r of falsified) {
     console.log(`  ${r.m.id}  caught by ${r.gates.map((g) => g.name).join(', ')}`);
     console.log(`      the note says: ${r.m.inert}`);
+  }
+}
+if (unproven.length) {
+  console.log('\nNOTED INERT, AND "CAUGHT" ONLY BY A GATE THAT GAVE UP OR TIMED THE BOX — no check failed, so the');
+  console.log('note stands until one does. Rerun those gates alone on the clean tree:');
+  for (const r of unproven) {
+    console.log(`  ${r.m.id}  ${r.gates.map((g) => `${g.name}${silentExit(g) ? '(silent)' : '(timing)'}`).join(', ')}`);
   }
 }
 
@@ -4884,9 +4922,20 @@ if (timingCaught.length) {
   console.log('which a loaded box does on its own. Rerun those gates on the clean tree before counting it:');
   for (const r of timingCaught) console.log(`  ${r.m.id}  ${r.gates.map((g) => g.name).join(', ')}`);
 }
+// And a row whose catchers all gave up, or gave up and timed a wall clock, has no check behind it.
+// Disjoint from the timing list: a silent catcher printed no FAIL line, a timing-only one did.
+const silentCaught = caught.filter((r) => r.gates.length && r.gates.some((g) => silentExit(g))
+  && r.gates.every((g) => silentExit(g) || timingOnly(g)));
+if (silentCaught.length) {
+  console.log('\nCAUGHT ONLY BY A SILENT EXIT — every catcher exited non-zero with no FAIL line and no stack');
+  console.log('trace (or failed a wall-clock bound beside one): a gate that gave up, not a check that noticed.');
+  console.log('Rerun those gates alone on the clean tree before counting it:');
+  for (const r of silentCaught) console.log(`  ${r.m.id}  ${r.gates.map((g) => g.name).join(', ')}`);
+}
 console.log('\nper mutation:');
 for (const r of rows) {
-  const by = r.gates.map((g) => `${g.name}${g.threw ? '(threw)' : ''}${timingOnly(g) ? '(timing)' : ''}`).join(' ');
+  const by = r.gates.map((g) => `${g.name}${g.threw ? '(threw)' : ''}${timingOnly(g) ? '(timing)' : ''}` +
+    `${silentExit(g) ? '(silent)' : ''}`).join(' ');
   console.log(`  ${r.verdict.padEnd(10)} ${r.m.id.padEnd(16)} ${by}`);
 }
 // The sweep is a report, not a gate: a MISS is information, and failing the command on one would
