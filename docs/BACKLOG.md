@@ -8761,6 +8761,9 @@ fivepoints at noon, golden and dusk. Coordinates are the 1600x900 hero frames; n
   poles' against the sky at fivepoints [0,160,160,300] + [990,220,1040,300]; identical in both arms, so it is
   the resolve and not the foliage. #145 left FXAA over the MSAA unmeasured; this is the measurement it would be
   priced against.
+  **Taken up as #150 (2026-11-29):** those figures are a fixed-byte-threshold statistic and reproduce exactly; the step
+  is three's blit averaging linear light before the display chain, and a display-space resolve is built, ships off,
+  and goes to blind review as g150 against g150b.
 - **The trunks and limbs are long, straight, pale tubes.** The left limb crosses about 470 px of frame as one
   cylinder; the right upper trunk [1452,5,1474,60] has about 9% fine texture (high-pass RMS over mean, linear)
   and no bark structure. The reviewer had no reference photograph and recorded it as an observation; #145
@@ -8877,6 +8880,255 @@ change for another reason (a reflection or a light), and the reading above is wr
 
 The check is offline and cheap: hold a vehicle.js car under the rest hold for a minute of sim, assert
 `restHeld` counted, and read every wheel's `spinAngle` before and after.
+
+### #150 OPEN, BUILT AND NOT YET BLIND-REVIEWED (the display resolve ships OFF, behind `setMsResolve`; the pair is g150 against g150b) — a geometry edge reaches the display as a step because three's blit averages LINEAR light: a pixel a quarter covered by fivepoints' noon sky displays at 0.49 of the step, not 0.25
+
+Split out of #147's third bullet (2026-11-29). #147 keeps the record as filed; this entry is the round. The blind
+pair is g150 (the shipped linear resolve) against g150b (the display resolve); nothing below says which a reviewer
+should prefer, and the set went out un-decoded.
+
+**The reviewer's numbers are their definition's, and they reproduce to the digit.** #145's blind reviewer left
+their scripts: the "geometry control" is `edgewidth2` at FIXED display-byte thresholds, an edge running from the
+last pixel at or under 60 to the first at or over 110 within 5 px, "intermediate" if a pixel sits inside the middle
+70% of the edge's own ends. On the f145 frames it gives 70.4 / 43.1 / 9.2% (the corridor roof [150,590,480,630], by
+column) and 83.0 / 78.5 / 87.2% (the fivepoints poles, by row) at noon / golden / dusk, in both arms - exactly the
+figures #147 quotes. A partial pixel the resolve put ABOVE 110 counts as "no intermediate pixel", so the statistic
+reads the bright side's display level as much as the edge: the roof is 190 bytes at noon and under 110 at dusk,
+which is most of why one roof reads 70% and then 9%. Through the composite's chain for a pole (1/26 of the sky)
+against fivepoints' noon sky (193 bytes), the linear resolve puts a quarter-, half- and three-quarter-sky pixel at
+105, 150 and 176 bytes, so two of the three read "hard"; a perfect display ramp puts them at 64, 109 and 153 and the
+statistic would still call the last one hard. The same frames through `tools/aa-edges.mjs` (an edge between two
+flat plateaus, its own ends, a 12% deadband) read 18.4 / 5.9 / 13.0% (roof) and 38.1-52.0% (poles), and through
+`tools/leaf-edge.mjs` (display-linear, 15%) 26.4 / 8.8 / 15.8% and 25.3-48.4%. Three definitions, three sets of
+numbers; what they share is the direction below.
+
+**The mechanism, measured where the coverage is known: `tools/aa-resolve.html`.** The district cannot say what a
+pixel's coverage was; this page draws its geometry three times - the frame through the real PostStack, a
+white-on-black coverage mask into a plain 4-sample target, and an ID mask - so every edge pixel's displayed value
+is read against its own coverage on this rasteriser's sample pattern. f is the displayed fraction of the step at
+bright coverage c; a resolve the display reads as a ramp puts f on c (0.25 / 0.50 / 0.75):
+
+    panel (exposed)           msaa, shipped         the chain predicts     msaa+fxaa             display resolve
+    sky 0.05, 26:1 (dusk)     0.283 0.555 0.794     0.286 0.555 0.790      0.388 0.519 0.666     0.246 0.499 0.754
+    sky 0.20, 26:1            0.398 0.664 0.856     0.401 0.666 0.857      0.430 0.562 0.725     0.247 0.498 0.748
+    sky 0.39, 26:1 (noon)     0.492 0.749 0.901     0.494 0.751 0.903      0.451 0.597 0.771     0.255 0.512 0.768
+    sky 1.5, 26:1 (shoulder)  0.754 0.910 0.970     0.754 0.910 0.969      0.493 0.669 0.867     0.331 0.652 0.885
+    two lit surfaces, 4:1     0.412 0.682 0.866     0.416 0.685 0.869      0.389 0.583 0.789     0.259 0.522 0.774
+    a lamp, 40 on 0.002       0.992 0.997 0.998     0.993 0.998 0.999      0.561 0.665 0.823     0.526 0.907 0.987
+    leaf, alpha to coverage   0.491 0.749 0.902     0.494 0.751 0.903      0.478 0.553 0.696     0.254 0.512 0.769
+
+The shipped resolve lands where the composite's own chain puts the coverage-weighted radiance, to 0.14 of a
+2.5-level tolerance at every level of every panel: the samples, the mask and the blit are right, and the defect is
+the order of operations. **And it does not start where the hypothesis put it.** The brief named ACES's shoulder;
+the excess is already 0.033 at a dusk sky of 0.05 exposed, which is the sRGB encode's 0.41666 power alone. The
+shoulder is the worst of it (0.754 at a quarter), not the start. A lamp at night is the extreme: a quarter-covered
+pixel at 0.992 of the step - the edge has one displayed level.
+
+**The district: same edges, same frame, every hour.** `tools/aa-district.mjs` captures each arm off one settled
+page with an HDR sidecar (the msaa arm's exposed luma, and each pixel's class from the depth and #114/#145's alpha
+tags), and its msaa and display frames are BYTE-IDENTICAL to all sixteen frames of the blind pair: these are the
+reviewer's frames. An edge counts below only where aa-edges finds it in ALL FOUR arms, on the same scan line with
+its centre within 2 px, so each row is one population. x is the linear contrast (p50, bright plateau over dark,
+exposed). hard is aa-edges' hard fraction; f the mean displayed fraction of the step at the edge's transition
+pixels, from its dark side - a ramp over a population of sub-pixel phases puts it at 0.5:
+
+    framing    hour    class      n      x   hard: off  msaa  fxaa  disp    f: msaa  fxaa  disp
+    corridor   noon    sky     3994    8.4        0.99  0.31  0.01  0.28       0.56  0.49  0.43
+    corridor   noon    lit     1957    5.1        0.28  0.09  0.03  0.08       0.54  0.51  0.53
+    corridor   noon    lamp     107    7.4        0.82  0.31  0.02  0.17       0.62  0.50  0.55
+    corridor   noon    leaf     791    3.3        0.85  0.32  0.01  0.30       0.56  0.51  0.53
+    corridor   golden  sky     5692    7.8        1.00  0.28  0.01  0.26       0.57  0.49  0.43
+    corridor   golden  lit     1465    5.3        0.26  0.09  0.02  0.08       0.55  0.52  0.54
+    corridor   golden  lamp      81    7.2        0.81  0.30  0.01  0.22       0.59  0.52  0.50
+    corridor   dusk    sky     3814    8.3        0.99  0.24  0.01  0.24       0.48  0.48  0.37
+    corridor   dusk    lit     1316    5.7        0.29  0.09  0.04  0.09       0.55  0.51  0.54
+    corridor   dusk    lamp     143    4.9        0.87  0.24  0.01  0.21       0.55  0.48  0.47
+    corridor   night   sky      545    4.9        0.95  0.24  0.01  0.23       0.55  0.49  0.46
+    corridor   night   lit     1026    4.5        0.19  0.06  0.01  0.06       0.55  0.52  0.55
+    corridor   night   lamp     254    5.7        0.70  0.20  0.02  0.19       0.40  0.44  0.37
+    fivepoints noon    sky     2345   25.8        0.83  0.39  0.23  0.21       0.55  0.50  0.43
+    fivepoints noon    lit     3996    5.0        0.33  0.12  0.07  0.11       0.55  0.52  0.54
+    fivepoints golden  sky     1887   49.2        0.89  0.42  0.25  0.23       0.58  0.50  0.43
+    fivepoints golden  lit     3157    5.5        0.33  0.14  0.08  0.13       0.54  0.51  0.53
+    fivepoints golden  lamp      99   10.4        0.66  0.19  0.00  0.05       0.53  0.49  0.45
+    fivepoints dusk    sky     1570   22.7        0.96  0.39  0.24  0.24       0.37  0.41  0.28
+    fivepoints dusk    lit     3305    6.5        0.43  0.13  0.06  0.13       0.55  0.52  0.53
+    fivepoints dusk    lamp     105    6.4        0.50  0.21  0.07  0.19       0.33  0.40  0.30
+    fivepoints night   sky      207    7.3        0.95  0.31  0.17  0.30       0.49  0.45  0.41
+    fivepoints night   lit     2613    6.7        0.24  0.07  0.02  0.07       0.54  0.51  0.53
+    fivepoints night   lamp     523    4.2        0.55  0.18  0.10  0.17       0.49  0.49  0.48
+
+    the reviewer's boxes, same edges         hard: off  msaa  fxaa  disp    f: msaa  fxaa  disp     their edgewidth2, msaa -> disp
+    corridor   noon    roof     112               0.92  0.18  0.10  0.16       0.62  0.50  0.54     0.704 -> 0.513
+    fivepoints noon    poles    402               0.90  0.52  0.20  0.25       0.51  0.49  0.40     0.802 -> 0.746
+    fivepoints golden  poles    358               0.98  0.45  0.25  0.20       0.75  0.55  0.54     0.732 -> 0.566
+    fivepoints dusk    poles    400               1.00  0.46  0.27  0.27       0.51  0.50  0.38     0.851 -> 0.616
+
+(Leaves at fivepoints are under 100 edges at every hour, and no row is shown under 50.) What the table says:
+
+- **'msaa' is not 'off'.** Off reads 0.83-1.00 hard against the sky; msaa 0.24-0.42. The resolve gave most edges a
+  partial pixel. What it did not do is put it on the ramp, and the hard fraction cannot see that: it asks whether a
+  pixel sits outside a 12% deadband, not where. f can, and the display resolve moves it 0.10-0.15 toward the dark
+  side at every sky row, every hour, both framings.
+- **FXAA over the MSAA is a blur and not a resolve.** It takes the hard fraction to 0.00-0.25 and f to 0.41-0.52
+  because it widens every edge symmetrically, and it charges the texture it crosses: high-pass RMS over mean in the
+  facade and lettering boxes falls to x0.62-0.88 of msaa's at every hour (corridor's brick x0.675-0.739, its TINSMITH
+  DELI lettering x0.767-0.778; fivepoints' MARROW & VINE x0.79-0.80), where the display resolve reads x0.93-1.03. On
+  the page its f is pulled toward the middle at every coverage rather than onto the ramp.
+- **The fix moves GEOMETRY edges and leaves texture edges alone, by construction.** MSAA shades once per pixel per
+  primitive, so a texture edge inside one surface has four agreeing samples and nothing to correct. The sky's
+  edges move by 0.10-0.15 of f and the two-lit-surfaces class by 0.01: most of what aa-edges finds between two lit
+  surfaces is painted (window frames, lettering, mortar), not geometry. And at night the "lamp" class in the district
+  is lit signage and windows at x4-6, not the page's 20000:1 globe, so it barely moves.
+- **The district's absolute f is not the page's.** Both arms sit under the page's prediction for their contrast (at
+  fivepoints dusk the shipped sky edges read 0.37, which no resolve of two plateaus produces): the composite's
+  depth-read terms act on edge pixels too, and the page has them off. So the arms' DIFFERENCE is the resolve's and
+  the absolute is not. Not diagnosed; recorded below.
+
+**8 samples: unmeasurable on this box, and three would not have said so.** SwiftShader's MAX_SAMPLES is 4 and
+three clamps a target's request to it silently (vendor three: `Math.min(maxSamples, e.samples)`), while
+`aaState().samples` reads the REQUEST back off the target - so an 8-sample arm here would print 8 and render 4.
+Modelled instead (aa-edges' own scan over a synthetic edge through the same chain): 8 linear samples take an edge
+against 0.39 from hardFrac 0.50 to 0.38 - the sampling floor halves - and leave the shoulder where it was (1.5
+exposed: 0.75 to 0.63). More samples refine the coverage; they do not change where the display puts it.
+
+**Karis's resolve, refused with its price.** The usual workaround writes c/(1+c) into the multisampled target and
+inverts it after the blit. Its curve is not the display's: a quarter-sky pixel on the pole moves from 0.494 to 0.414
+of the step at the noon sky (the display resolve: 0.257) and from 0.286 to 0.276 at the dusk sky (0.250); it helps a
+lamp (0.993 to 0.712) and barely touches the edges the reviewer measured. And it puts every reader of the HDR target
+- the bright pass, the AO, #114's alpha tags, every probe that reads `post.hdr` - on compressed values, and every
+blended draw on a blend in the wrong space: an additive glow over a bright surface sums past the compression's
+ceiling and decodes to infinity.
+
+**The fix: resolve where the display sees it, beside the HDR rather than in it** (`src/msresolve.js`). A second
+attachment on the 4-sample target carries, per sample, H(the surface's exposed luma), its linear luma, and how much
+of that surface the blended draws over it left (1 if none), and the same blit resolves it. H IS the composite's own
+display chain, encode(aces(x)), up to the knee x0 where x T'(x) is largest (0.168862 exposed, under the rolloff's
+0.5), and its logarithmic continuation above: the same value and slope at the join, and a decode error that is the
+same small fraction of x at every brightness half float holds. A pixel whose samples agree decodes to its own luma
+within half rounding and is left alone (the snap, 0.734%, is the worst half-float round trip over the whole range,
+derived and not picked); one whose samples disagree loses the difference between its linear luma and the luma whose
+displayed value is the mean of its samples' displayed values. Every material in the scene gets one define through
+two chunks three inlines into every non-raw fragment shader; a census that cannot vouch for a material (a
+RawShaderMaterial, a custom or subtractive blend, a shader that never reaches the write) turns the whole thing off;
+and with it off every shader, the target and the composite are the text they were: the default frame's SHA-256 is
+byte-identical at d930efa and with the fix, and the corridor's noon off and msaa frames are byte-identical across
+two capture sessions at two commits of it. Every pair in the blind set only DARKENS: 25,589-58,179 pixels a frame,
+none brighter.
+
+**Three defects the page found in the fix, and two rows that came back MISSED and were right.**
+
+- *A ratio is read per texel.* Through a LINEAR filter the composite's fetch picks up 1e-5 of the neighbouring
+  texel: invisible in a colour, but beside a lamp at 40 a uniform backdrop texel at 0.002 takes 5% on its mean luma
+  and nothing on its mean H, and 32 backdrop pixels above the lamp disc went a level darker. NEAREST.
+- *A GLSL ES 1.00 RawShaderMaterial is not drawn at all into a two-attachment target* - WebGL 2 refuses the draw,
+  and the page's raw quad vanished from the frame. So a refusal takes the second attachment off the target, not
+  just the correction, and the refused frame is the linear one byte for byte.
+- *A blended draw has to ATTENUATE the second output, not leave it alone.* The first version wrote each blend's
+  identity, so the second output kept the whole surface under a shop window, a road marking or a contact shadow,
+  and the correction took that surface's whole difference off a pixel the overlay had mostly replaced. The page
+  computed its blend strips and never asserted them; worked through the module, the identity version read 13 and
+  61 display levels off the ramp under its normal (0.3) and multiply (0.5) strips where the linear resolve reads 8
+  and 23 - worse than doing nothing - and up to 125 under grazing glass. Now a blended draw writes zero colour and
+  the alpha that makes its own blend multiply the second output by what it leaves of the surface (1 - alpha for a
+  normal blend, the colour's luma for three's premultiplied multiply, 1 for an additive one); the composite decodes
+  the surface as (R/B, G/B) and takes the B-weighted share. Under the three strips the GPU lands on the module's
+  prediction to 0.08 of the tolerance and nearer the ramp than the linear resolve under each: rms 0.192 -> 0.030
+  (additive), 0.133 -> 0.091 (normal), 0.148 -> 0.072 (multiply). A pixel under an overlay is judged by its own snap,
+  a first-order BOUND on three stacked attenuating blends' extra half roundings (6.92%; a sampled sweep reads 3.08% at
+  worst, and the opaque 0.73% alone would scale such pixels by their rounding). **And the corridor's noon frame
+  cannot tell the two versions apart: its display arm is byte-identical under both,** so no corrected pixel in it
+  sits under an attenuating overlay (traffic is off in every capture here, so no moving car's contact shadow is in
+  frame). The defect was real on the page and absent from the frame a reviewer sees; the version that ships is the
+  one that is right where it would show.
+- `ms-multiply-zero` (a multiply writing 0 where its "identity" was 1) came back MISSED because it is the same frame:
+  three's premultiplied multiply is DST_COLOR, ONE_MINUS_SRC_ALPHA, and zero is an identity of it too. A mechanism
+  is a claim about the call graph, and the blend function was one `grep` of the vendored build away.
+- `ms-refusal-target` (a refused census keeping the second attachment) came back MISSED because the page only ever
+  refused a material from a standing start, with no attachment to drop. The raw quad now arrives while the resolve
+  is applied with two attachments, and the row is caught.
+
+**What it costs a viewer.** A sub-pixel dark line on a bright ground gets its display-space weight: 410-1,011 pixels
+a frame (1.1-3.1% of the pixels the fix moves) land more than 3 levels darker than every pixel around them was in
+the shipped frame, nearly all at street level (rows 300-600: sign trim, awning edges, fascia lines). That is the box
+filter being right, and at four samples it is also more visibly aliased: the corridor's CASSAVA sign trim reads as
+a dotted line. #144 round 2's reviewer's isolated LIGHT pixels on leaf edges at corridor night are not the resolve's
+- a pixel brighter than both its sides is no average of them - and the fix only dims them: (1213, 98) reads
+49,34,11 in g150 and 45,31,10 in g150b, against neighbours of 5-10 in both.
+
+**The price.** No draw call, no pass and no triangle: the audits read the same draw calls and triangles for both arms
+at every hour of both framings (176/188/204/192 and 197/209/229/215 draws; the +11 passes at dusk and night are
+#123's glare, in both arms), and FXAA is one more pass. Memory: the second attachment is RGBA half float (three
+channels are needed and RGB16F is not colour-renderable in WebGL 2), 1600 x 900 x 4 samples x 8 B = 46.1 MB of
+multisampled renderbuffer and 11.5 MB resolved, only while the resolve is on. Time, on SwiftShader, as a RELATIVE cost
+between arms on one box and never a frame rate: the four arms alternated in one page load at fivepoints noon, four
+rounds of three fence-timed `post.render()` each (`g150/probe/price.mjs`, a one-pixel readback as the fence):
+
+    over msaa, per round     display x1.09 x0.73 x1.06 x1.14 (median x1.09)     off x0.86     fxaa x1.23, from x0.64 to x1.49
+
+The display resolve is about +9% of a frame here (the x0.73 round is the msaa arm caught in a load spike), from the
+second attachment's writes and blit and the composite's one extra fetch. A real GPU's figure is not measured.
+
+**Gates.** `aa-resolve` (18 checks, the page, 5-14 s) and `aa-resolve --selftest` (36 checks, 2 s: the knee, both
+snaps and the overlay bound against a sampled sweep, the chunk patch on a copy of the table and on the live one,
+msRatioJS, and the verdict against 16 known-bads), `aa-district --selftest` (6), and `boot-check`'s arm over the
+live district (on: applied, two attachments, nothing refused, every material carrying the define, the
+composite's; off: none of it). On both gate lists. At the final commit (d0f4cd8, merged with #144 round 2): the
+offline list 73 of 73 green in 457 s, `mutation-sweep --selftest` PASS (19), and `boot-check` on port 8343 PASS, 134
+checks in 1,139 s, the arm over 42 materials, none refused. (A boot-check at 2f1b262 on a box at load 25 failed one
+check, "frames keep coming 20 -> 20": it waits 6 s for a frame, and a frame took ~20 s there.)
+
+**The mutation rows**, each alone on a committed tree (2f1b262, a54ec1f and 7020d9e differ only in tools and
+prose; src/ is the same), and the check that failed in each catcher:
+
+    ms-brighten              the correction's sign turned       aa-resolve: lands where H and H^-1 put it (47.6 tol)
+    ms-snap-off              no snap                            aa-resolve: 4,378 plateau pixels moved; selftest
+    ms-blend-identity        blended draws write the surface    aa-resolve: 15,842 plateau pixels moved
+    ms-overlay-identity      a normal overlay writes identity   aa-resolve: the strips off the prediction; selftest
+    ms-multiply-identity     a multiply writes identity         aa-resolve: the strips; selftest
+    ms-attenuation-undivided the decode keeps a in it           aa-resolve: 14,521 plateau pixels moved; selftest
+    ms-linear-filter         the ratio read through LINEAR      aa-resolve: 27 plateau pixels moved
+    ms-refusal-target        a refusal keeps two attachments    aa-resolve: the refusal from an applied state
+    ms-sync-leak             off leaves the define on           aa-resolve: nothing left behind (19 defined)
+    ms-exposure-stale        H written at exposure 1            aa-resolve: lands where H and H^-1 put it (47.0)
+    ms-composite-off         the composite never reads it       aa-resolve: lands where H and H^-1 put it (47.1)
+    ms-chunk-seam            the write on dithering_fragment    aa-resolve: 126,288 plateau pixels; selftest (named)
+    ms-census-raw            a raw material vouched for         INERT, measured (below)
+    ms-host-switch           the host's switch reaches nothing  boot-check (--browser; its control at HEAD green)
+
+Five rows also read "caught by glare-shape", with a non-zero exit and no FAIL line. That is #123's page.goto timing
+out at its 30 s default at load 20-25: the same gate on the UNMUTATED capture tree failed the same way at 20:41
+("Timeout 30000ms exceeded"), and nothing it compiles carries #150's define. It is the box, not those rows - and
+ms-chunk-seam's first run had mission-test's wall-clock ratio (x2.13 against x2) for the same reason.
+
+ms-chunk-seam's first run was also caught by `aa-resolve --selftest` only by THROWING: a copy of the chunk table came
+out half patched and the second patch call threw inside a check's condition, before any FAIL line. The selftest
+names the seam now ("it THREW: ... half patched") and reads the live table the module patched at import; re-run
+alone at 7020d9e the row is two FAIL lines and no throw.
+
+ms-census-raw is INERT and the census's own order says why: a RawShaderMaterial IS a ShaderMaterial, the page's raw
+quad reaches neither colorspace_fragment nor msLumaWrite, and the next rule refuses it with its own reason, so every
+consequence the page asserts holds either way. The rule decides only a raw shader that reaches the write itself,
+which nothing draws and which could not compile with the define on; the row carries that measurement.
+
+**The captures.** g150 (res0) and g150b (res1), corridor and fivepoints, noon / golden / dusk / night, hero-shots at
+2f1b262 with clouds frozen, traffic and peds 0 and HERO_ALTERNATE; both arms of each hour off one page load, the
+hours off four (two runs stopped at their two-hour background budget, so docs/g150-audits.json carries the complete
+runs' audit records and the stopped runs' per-frame lines). proveArmsDiffer passed in all four, on aa
+["msaa",4,false,"linear",1] against ["msaa",4,false,"display",2]. Draw calls and triangles are identical between the
+arms at every hour. g150's fivepoints dusk came out byte-identical off two page loads, and g150's corridor dusk and
+night and fivepoints night are byte-identical to #144 round 2's g144c, another session on another branch.
+`blind-compare` refused all eight pairs at 1.01-2.64% in the best band - its 8% line is a facade threshold and this
+change lives on geometry edges, 0.60-1.90% of a frame's pixels by more than 4/255 - so the set was built with
+`--force`, as #123's, #136's and #140's were. The key (docs/shots/blind-key-g150-g150b.json) is not committed and
+was not read.
+
+**Not measured.** 8 samples (above). A real GPU's cost. A pixel under more than three stacked attenuating overlays.
+An edge that is alpha rather than geometry: a transparent texture's own cut-out is not in the samples' coverage, so
+the fix does not touch it (#145's leaves are alpha-to-coverage, and are). Frames with traffic on, where contact
+shadows under moving cars would put corrected pixels under a multiply. Why the district's edge pixels sit 0.1-0.2 of
+the step under the page's prediction in both arms (a depth-read term at an edge pixel reads one sample's depth;
+not isolated). #147's other bullets.
 
 ### #151 OPEN — a lit window at night is a flat glowing panel with nothing behind it
 
