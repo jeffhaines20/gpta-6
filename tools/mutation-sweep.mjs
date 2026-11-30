@@ -4059,8 +4059,9 @@ const MUTATIONS = [
   },
   {
     id: 'glass-room-world-height', file: 'src/materials.js',
-    find: '    float vP = vMapUv.y * uGlassRoomGeo.w;',
-    to: '    float vP = grWorld.y;',
+    // Anchored on #36's own comment: #151's applyLitRoom carries the same vP line, so the line alone is two matches.
+    find: "    // painted window's band is, whatever the building stands on.\n    float vP = vMapUv.y * uGlassRoomGeo.w;",
+    to: "    // painted window's band is, whatever the building stands on.\n    float vP = grWorld.y;",
     why: 'the room off world height instead of the texture: right on a building standing at y 0, a slab across the window on any other',
   },
   {
