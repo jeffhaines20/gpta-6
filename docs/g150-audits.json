@@ -1,0 +1,2753 @@
+{
+ "note": "hero-shots, HERO_ARMS res0,res1 named g150 / g150b by HERO_ARM_TAGS, traffic=0, peds 0, clouds frozen, HERO_ALTERNATE; both arms of each hour off one page load",
+ "runs": [
+  {
+   "log": "cap-corridor.log",
+   "started": "17:41:22",
+   "head": "2f1b262",
+   "note": "stopped at its two-hour background budget after corridor dusk",
+   "proveArmsDiffer": [
+    {
+     "arm": "res0",
+     "aa": [
+      "msaa",
+      4,
+      false,
+      "linear",
+      1
+     ]
+    },
+    {
+     "arm": "res1",
+     "aa": [
+      "msaa",
+      4,
+      false,
+      "display",
+      2
+     ]
+    }
+   ],
+   "completed": false
+  },
+  {
+   "log": "cap-fivepoints-noon-golden-dusk-night.log",
+   "started": "20:10:23",
+   "head": "2f1b262",
+   "note": "stopped at its two-hour background budget after fivepoints dusk res0",
+   "proveArmsDiffer": [
+    {
+     "arm": "res0",
+     "aa": [
+      "msaa",
+      4,
+      false,
+      "linear",
+      1
+     ]
+    },
+    {
+     "arm": "res1",
+     "aa": [
+      "msaa",
+      4,
+      false,
+      "display",
+      2
+     ]
+    }
+   ],
+   "completed": false
+  },
+  {
+   "log": "cap-fivepoints-dusk-night.log",
+   "audits": "g150-audits-fivepoints-dusk-night.json",
+   "head": "2f1b262",
+   "proveArmsDiffer": [
+    {
+     "arm": "res0",
+     "aa": [
+      "msaa",
+      4,
+      false,
+      "linear",
+      1
+     ]
+    },
+    {
+     "arm": "res1",
+     "aa": [
+      "msaa",
+      4,
+      false,
+      "display",
+      2
+     ]
+    }
+   ],
+   "completed": true
+  },
+  {
+   "log": "cap-corridor-night.log",
+   "audits": "g150-audits-corridor-night.json",
+   "head": "2f1b262",
+   "proveArmsDiffer": [
+    {
+     "arm": "res0",
+     "aa": [
+      "msaa",
+      4,
+      false,
+      "linear",
+      1
+     ]
+    },
+    {
+     "arm": "res1",
+     "aa": [
+      "msaa",
+      4,
+      false,
+      "display",
+      2
+     ]
+    }
+   ],
+   "completed": true
+  }
+ ],
+ "results": [
+  {
+   "shot": "corridor",
+   "tod": "noon",
+   "arm": "res0",
+   "armTag": "g150",
+   "file": "docs/shots/g150-corridor-noon.png",
+   "fromLog": true,
+   "run": "cap-corridor.log",
+   "audit": {
+    "drawCalls": 176,
+    "triangles": 559325,
+    "lightCount": 13,
+    "litPointLights": 0,
+    "exposureAsStop": "1/22100",
+    "implausible": 0,
+    "pedsInFrame": "0/0",
+    "trafficAlive": "null",
+    "parkedFilled": 30,
+    "trees": 245,
+    "propCount": 7385
+   }
+  },
+  {
+   "shot": "corridor",
+   "tod": "noon",
+   "arm": "res1",
+   "armTag": "g150b",
+   "file": "docs/shots/g150b-corridor-noon.png",
+   "fromLog": true,
+   "run": "cap-corridor.log",
+   "audit": {
+    "drawCalls": 176,
+    "triangles": 559325,
+    "lightCount": 13,
+    "litPointLights": 0,
+    "exposureAsStop": "1/22100",
+    "implausible": 0,
+    "pedsInFrame": "0/0",
+    "trafficAlive": "null",
+    "parkedFilled": 30,
+    "trees": 245,
+    "propCount": 7385
+   }
+  },
+  {
+   "shot": "corridor",
+   "tod": "golden",
+   "arm": "res0",
+   "armTag": "g150",
+   "file": "docs/shots/g150-corridor-golden.png",
+   "fromLog": true,
+   "run": "cap-corridor.log",
+   "audit": {
+    "drawCalls": 188,
+    "triangles": 573843,
+    "lightCount": 13,
+    "litPointLights": 0,
+    "exposureAsStop": "1/9649",
+    "implausible": 0,
+    "pedsInFrame": "0/0",
+    "trafficAlive": "null",
+    "parkedFilled": 30,
+    "trees": 245,
+    "propCount": 7385
+   }
+  },
+  {
+   "shot": "corridor",
+   "tod": "golden",
+   "arm": "res1",
+   "armTag": "g150b",
+   "file": "docs/shots/g150b-corridor-golden.png",
+   "fromLog": true,
+   "run": "cap-corridor.log",
+   "audit": {
+    "drawCalls": 188,
+    "triangles": 573843,
+    "lightCount": 13,
+    "litPointLights": 0,
+    "exposureAsStop": "1/9649",
+    "implausible": 0,
+    "pedsInFrame": "0/0",
+    "trafficAlive": "null",
+    "parkedFilled": 30,
+    "trees": 245,
+    "propCount": 7385
+   }
+  },
+  {
+   "shot": "corridor",
+   "tod": "dusk",
+   "arm": "res0",
+   "armTag": "g150",
+   "file": "docs/shots/g150-corridor-dusk.png",
+   "fromLog": true,
+   "run": "cap-corridor.log",
+   "audit": {
+    "drawCalls": 204,
+    "triangles": 573017,
+    "lightCount": 13,
+    "litPointLights": 0,
+    "exposureAsStop": "1/1947",
+    "implausible": 0,
+    "pedsInFrame": "0/0",
+    "trafficAlive": "null",
+    "parkedFilled": 30,
+    "trees": 245,
+    "propCount": 7385
+   }
+  },
+  {
+   "shot": "corridor",
+   "tod": "dusk",
+   "arm": "res1",
+   "armTag": "g150b",
+   "file": "docs/shots/g150b-corridor-dusk.png",
+   "fromLog": true,
+   "run": "cap-corridor.log",
+   "audit": {
+    "drawCalls": 204,
+    "triangles": 573017,
+    "lightCount": 13,
+    "litPointLights": 0,
+    "exposureAsStop": "1/1947",
+    "implausible": 0,
+    "pedsInFrame": "0/0",
+    "trafficAlive": "null",
+    "parkedFilled": 30,
+    "trees": 245,
+    "propCount": 7385
+   }
+  },
+  {
+   "shot": "corridor",
+   "tod": "night",
+   "arm": "res0",
+   "armTag": "g150",
+   "shotIndex": 0,
+   "uniforms": {
+    "albedo": [
+     0.2159,
+     0.1878,
+     0.1329
+    ],
+    "skyIlluminance": 0.2,
+    "msWhitenAnti": 0.25,
+    "bounceLux": 0.03,
+    "ao": [
+     0.6,
+     8.5,
+     1,
+     0.04
+    ],
+    "aoKernel": [
+     0,
+     12
+    ],
+    "aoEmit": [
+     1,
+     0
+    ],
+    "carLens": [
+     0,
+     0.16,
+     null
+    ],
+    "carProfile": [
+     0.16,
+     1.55,
+     2
+    ],
+    "carGlass": [
+     0.058823529411764705,
+     0
+    ],
+    "carFront": [
+     0,
+     0
+    ],
+    "carTyre": [
+     1,
+     null,
+     {
+      "shells": 3,
+      "verticesTouched": 444,
+      "perShell": [
+       148,
+       148,
+       148
+      ]
+     }
+    ],
+    "carFinish": [
+     0.07058823529411765,
+     0.03137254901960784
+    ],
+    "carHub": [
+     1,
+     {
+      "shells": 3,
+      "verticesTouched": 12,
+      "perShell": [
+       4,
+       4,
+       4
+      ]
+     }
+    ],
+    "carAlbedo": [
+     1,
+     {
+      "shells": 3,
+      "verticesTouched": 36,
+      "perShell": [
+       12,
+       12,
+       12
+      ]
+     }
+    ],
+    "carGlassEnv": [
+     5,
+     6
+    ],
+    "carGlassAlbedo": [
+     1,
+     102,
+     null
+    ],
+    "carPaintTint": [
+     1,
+     0
+    ],
+    "carCabin": [
+     1,
+     1,
+     0.15,
+     1,
+     0,
+     1
+    ],
+    "carPlate": 1,
+    "carLamp": 1,
+    "bloomLit": 1.331,
+    "bloomGlare": [
+     1,
+     null
+    ],
+    "facadeGlass": [
+     0,
+     1,
+     1,
+     0.3
+    ],
+    "leafTransmit": [
+     0,
+     0,
+     false
+    ],
+    "aa": [
+     "msaa",
+     4,
+     false,
+     "linear",
+     1
+    ],
+    "carTone": [
+     null,
+     21.017
+    ],
+    "carShells": 3,
+    "skyLuxUpper": 0.2
+   },
+   "file": "docs/shots/g150-corridor-night.png",
+   "audit": {
+    "timeOfDay": "night",
+    "exposure": 0.1859427296392711,
+    "exposureAsStop": "1/5",
+    "toneMapping": "ACESFilmic (post composite)",
+    "postProcessing": {
+     "bloomThreshold": 0.118,
+     "bloomThresholdLit": 1.331,
+     "bloomStrength": 0.85,
+     "bloomGlare": 1,
+     "fogDensity": 0.0009,
+     "fogHeightFalloff": 0.02,
+     "wetness": 0,
+     "aoEnabled": true,
+     "aoStrength": 1,
+     "aoRadiusM": 0.6,
+     "passes": 19
+    },
+    "shadowMapEnabled": true,
+    "shadowMap": {
+     "mapSize": 2048,
+     "extentM": 240,
+     "metresPerTexel": 0.1172,
+     "casterMeshes": 99,
+     "receiverMeshes": 288
+    },
+    "lightCount": 13,
+    "lightsByType": {
+     "DirectionalLight": 1,
+     "HemisphereLight": 2,
+     "PointLight": 10
+    },
+    "sunLux": 0.6,
+    "skyLux": 0,
+    "sunLuxDelivered": 0.277,
+    "skyLuxDelivered": 0,
+    "skyDelivery": {
+     "hemisphereLux": 0,
+     "environmentLux": 0.197,
+     "totalLux": 0.197,
+     "paths": 1
+    },
+    "bounceDelivery": {
+     "lux": 0.03,
+     "colour": [
+      0.8977,
+      0.9598,
+      1.699
+     ],
+     "blueOverRed": 1.893,
+     "wallLux": 0.1916,
+     "fromSunLux": 0.0549,
+     "fromSkyLux": 0.0985,
+     "fromGroundLux": 0.0382,
+     "viewFactor": 0.4908,
+     "sunlitWallFraction": 1,
+     "shareOfSky": 0.1522,
+     "lightIntensity": 0.03,
+     "lightDeliveredLux": 0.03
+    },
+    "litPointLights": 10,
+    "photocell": {
+     "lux": 0.414,
+     "sun": 0.217,
+     "sky": 0.197,
+     "onLux": 16.146,
+     "lit": true,
+     "r48": "on"
+    },
+    "streetLampsOn": true,
+    "lampsOn": true,
+    "lightPool": {
+     "emitters": 1222,
+     "poolSize": 10,
+     "active": 10,
+     "viewAware": true,
+     "illuminating": 10,
+     "swapMargin": 8
+    },
+    "environmentIntensity": 1,
+    "hasEnvironment": true,
+    "sky": {
+     "preset": "night",
+     "generationMs": 5312.1,
+     "generationMsByPhase": {
+      "setup": 15.7,
+      "cloudNoiseBake": 9.4,
+      "lutAndCompile": 761.1,
+      "probeReadback": 4504.3,
+      "environment": 30.8,
+      "total": 5312.1
+     },
+     "lut": "256x128 RGBA16F",
+     "envMap": "PMREM 336x256",
+     "refreshes": 8,
+     "lastRefreshMs": 177373.6,
+     "worstRefreshMs": 215302.8,
+     "envMs": 2.4,
+     "readbackMs": 177369,
+     "drawCalls": 1,
+     "triangles": 1,
+     "turbidity": 2.6,
+     "overcast": 0,
+     "cloud": {
+      "coverage": 0.52,
+      "baseM": 2200,
+      "litFaceNits": 0,
+      "underlitNits": 0.241,
+      "noiseBakeMs": 9.4,
+      "inLut": false
+     },
+     "msAniso": 0.6,
+     "msWhiten": {
+      "authored": 0.85,
+      "applied": 0,
+      "betaR": [
+       5.8,
+       13.5,
+       33.1
+      ],
+      "blueOverRed": 5.707,
+      "normalised": true,
+      "anti": 0.25
+     },
+     "groundBounce": {
+      "albedo": [
+       0.2159,
+       0.1878,
+       0.1329
+      ],
+      "albedoLuminance": 0.1898,
+      "albedoBlueOverRed": 0.616,
+      "groundLux": 0.197,
+      "fromSunLux": 0,
+      "fromSkyLux": 0.197,
+      "radianceNits": 0.012
+     },
+     "nightZenithNits": 0.045,
+     "nightHorizonNits": 0.21,
+     "msTransportRad": 0.1,
+     "zenithNits": 0.045,
+     "horizonNits": 0.176,
+     "zenithChroma": -0.713,
+     "horizonChroma": -0.002,
+     "ambientChroma": -0.497,
+     "skyLux": 0.197,
+     "sunLux": 0,
+     "fogColorNits": [
+      0.21,
+      0.16,
+      0.22
+     ],
+     "fogInscatterNits": [
+      0.21,
+      0.16,
+      0.22
+     ],
+     "hueRotation": 0.711,
+     "midSkyExposed": 0.017,
+     "fogClamp": 1,
+     "inscatterClamp": 1,
+     "fogDensity": 0.0013,
+     "fogHeightFalloff": 0.011,
+     "artisticMultiplier": 20.3,
+     "implausible": []
+    },
+    "weather": {
+     "state": "clear",
+     "target": "clear",
+     "transition": 1,
+     "queued": 0,
+     "rainIntensity": 0,
+     "wetness": 0,
+     "overcast": 0,
+     "fogBoost": 0,
+     "turbidity": 2.6,
+     "liveDrops": 0,
+     "liveSplashes": 0,
+     "maxDrops": 12000,
+     "drawCalls": 0,
+     "boundMaterials": 14,
+     "generationMs": 8
+    },
+    "samplePointLightCandela": 900,
+    "shadowCasters": 99,
+    "shadowReceivers": 288,
+    "implausible": [],
+    "frames": 130,
+    "drawCalls": 192,
+    "sceneCalls": 173,
+    "postPasses": 19,
+    "triangles": 566585,
+    "chunks": 83,
+    "lodNear": 16,
+    "lodFar": 67,
+    "plainMeshes": 346,
+    "instancedMeshes": 8,
+    "distinctMaterialsInScene": 37,
+    "materialLibrary": {
+     "materials": 17,
+     "textures": 19,
+     "textureLayers": 33,
+     "textureMemoryMB": 22.75,
+     "generationMs": 496.3,
+     "surfaceLayers": 8,
+     "timingsMs": {
+      "markings": 0,
+      "surfaces": 286.7,
+      "ground": 177.5,
+      "water": 17,
+      "trim": 15
+     },
+     "keys": [
+      "road",
+      "sidewalk",
+      "parkingLot",
+      "grass",
+      "dirt",
+      "sand",
+      "land",
+      "kerb",
+      "kerbPainted",
+      "concrete",
+      "water",
+      "glassStorefront",
+      "glassTinted",
+      "metalPainted",
+      "metalGalvanised",
+      "metalAnodised",
+      "buildingMerged"
+     ]
+    },
+    "population": {
+     "pedsAlive": 0,
+     "pedsInFrustum": 0,
+     "trafficFleet": null,
+     "trafficAlive": null,
+     "trafficInFrustum": 0,
+     "fleetGlow": null,
+     "parkedFilled": 30,
+     "parkedPool": 30,
+     "parkedPerShell": [
+      8,
+      9,
+      13
+     ],
+     "parkedShells": 3,
+     "parkedTrianglesDrawn": 36540,
+     "trees": 245,
+     "treeSpecies": {
+      "sabal": 130,
+      "queen": 104,
+      "oak": 11
+     },
+     "propCount": 7385,
+     "frustumWorks": true
+    }
+   },
+   "run": "cap-corridor-night.log"
+  },
+  {
+   "shot": "corridor",
+   "tod": "night",
+   "arm": "res1",
+   "armTag": "g150b",
+   "shotIndex": 1,
+   "uniforms": {
+    "albedo": [
+     0.2159,
+     0.1878,
+     0.1329
+    ],
+    "skyIlluminance": 0.2,
+    "msWhitenAnti": 0.25,
+    "bounceLux": 0.03,
+    "ao": [
+     0.6,
+     8.5,
+     1,
+     0.04
+    ],
+    "aoKernel": [
+     0,
+     12
+    ],
+    "aoEmit": [
+     1,
+     0
+    ],
+    "carLens": [
+     0,
+     0.16,
+     null
+    ],
+    "carProfile": [
+     0.16,
+     1.55,
+     2
+    ],
+    "carGlass": [
+     0.058823529411764705,
+     0
+    ],
+    "carFront": [
+     0,
+     0
+    ],
+    "carTyre": [
+     1,
+     null,
+     {
+      "shells": 3,
+      "verticesTouched": 444,
+      "perShell": [
+       148,
+       148,
+       148
+      ]
+     }
+    ],
+    "carFinish": [
+     0.07058823529411765,
+     0.03137254901960784
+    ],
+    "carHub": [
+     1,
+     {
+      "shells": 3,
+      "verticesTouched": 12,
+      "perShell": [
+       4,
+       4,
+       4
+      ]
+     }
+    ],
+    "carAlbedo": [
+     1,
+     {
+      "shells": 3,
+      "verticesTouched": 36,
+      "perShell": [
+       12,
+       12,
+       12
+      ]
+     }
+    ],
+    "carGlassEnv": [
+     5,
+     6
+    ],
+    "carGlassAlbedo": [
+     1,
+     102,
+     null
+    ],
+    "carPaintTint": [
+     1,
+     0
+    ],
+    "carCabin": [
+     1,
+     1,
+     0.15,
+     1,
+     0,
+     1
+    ],
+    "carPlate": 1,
+    "carLamp": 1,
+    "bloomLit": 1.331,
+    "bloomGlare": [
+     1,
+     null
+    ],
+    "facadeGlass": [
+     0,
+     1,
+     1,
+     0.3
+    ],
+    "leafTransmit": [
+     0,
+     0,
+     false
+    ],
+    "aa": [
+     "msaa",
+     4,
+     false,
+     "display",
+     2
+    ],
+    "carTone": [
+     null,
+     21.017
+    ],
+    "carShells": 3,
+    "skyLuxUpper": 0.2
+   },
+   "file": "docs/shots/g150b-corridor-night.png",
+   "audit": {
+    "timeOfDay": "night",
+    "exposure": 0.1859427296392711,
+    "exposureAsStop": "1/5",
+    "toneMapping": "ACESFilmic (post composite)",
+    "postProcessing": {
+     "bloomThreshold": 0.118,
+     "bloomThresholdLit": 1.331,
+     "bloomStrength": 0.85,
+     "bloomGlare": 1,
+     "fogDensity": 0.0009,
+     "fogHeightFalloff": 0.02,
+     "wetness": 0,
+     "aoEnabled": true,
+     "aoStrength": 1,
+     "aoRadiusM": 0.6,
+     "passes": 19
+    },
+    "shadowMapEnabled": true,
+    "shadowMap": {
+     "mapSize": 2048,
+     "extentM": 240,
+     "metresPerTexel": 0.1172,
+     "casterMeshes": 99,
+     "receiverMeshes": 288
+    },
+    "lightCount": 13,
+    "lightsByType": {
+     "DirectionalLight": 1,
+     "HemisphereLight": 2,
+     "PointLight": 10
+    },
+    "sunLux": 0.6,
+    "skyLux": 0,
+    "sunLuxDelivered": 0.277,
+    "skyLuxDelivered": 0,
+    "skyDelivery": {
+     "hemisphereLux": 0,
+     "environmentLux": 0.197,
+     "totalLux": 0.197,
+     "paths": 1
+    },
+    "bounceDelivery": {
+     "lux": 0.03,
+     "colour": [
+      0.8977,
+      0.9598,
+      1.699
+     ],
+     "blueOverRed": 1.893,
+     "wallLux": 0.1916,
+     "fromSunLux": 0.0549,
+     "fromSkyLux": 0.0985,
+     "fromGroundLux": 0.0382,
+     "viewFactor": 0.4908,
+     "sunlitWallFraction": 1,
+     "shareOfSky": 0.1522,
+     "lightIntensity": 0.03,
+     "lightDeliveredLux": 0.03
+    },
+    "litPointLights": 10,
+    "photocell": {
+     "lux": 0.414,
+     "sun": 0.217,
+     "sky": 0.197,
+     "onLux": 16.146,
+     "lit": true,
+     "r48": "on"
+    },
+    "streetLampsOn": true,
+    "lampsOn": true,
+    "lightPool": {
+     "emitters": 1222,
+     "poolSize": 10,
+     "active": 10,
+     "viewAware": true,
+     "illuminating": 10,
+     "swapMargin": 8
+    },
+    "environmentIntensity": 1,
+    "hasEnvironment": true,
+    "sky": {
+     "preset": "night",
+     "generationMs": 5312.1,
+     "generationMsByPhase": {
+      "setup": 15.7,
+      "cloudNoiseBake": 9.4,
+      "lutAndCompile": 761.1,
+      "probeReadback": 4504.3,
+      "environment": 30.8,
+      "total": 5312.1
+     },
+     "lut": "256x128 RGBA16F",
+     "envMap": "PMREM 336x256",
+     "refreshes": 9,
+     "lastRefreshMs": 110687.9,
+     "worstRefreshMs": 215302.8,
+     "envMs": 0.6,
+     "readbackMs": 110686.1,
+     "drawCalls": 1,
+     "triangles": 1,
+     "turbidity": 2.6,
+     "overcast": 0,
+     "cloud": {
+      "coverage": 0.52,
+      "baseM": 2200,
+      "litFaceNits": 0,
+      "underlitNits": 0.241,
+      "noiseBakeMs": 9.4,
+      "inLut": false
+     },
+     "msAniso": 0.6,
+     "msWhiten": {
+      "authored": 0.85,
+      "applied": 0,
+      "betaR": [
+       5.8,
+       13.5,
+       33.1
+      ],
+      "blueOverRed": 5.707,
+      "normalised": true,
+      "anti": 0.25
+     },
+     "groundBounce": {
+      "albedo": [
+       0.2159,
+       0.1878,
+       0.1329
+      ],
+      "albedoLuminance": 0.1898,
+      "albedoBlueOverRed": 0.616,
+      "groundLux": 0.197,
+      "fromSunLux": 0,
+      "fromSkyLux": 0.197,
+      "radianceNits": 0.012
+     },
+     "nightZenithNits": 0.045,
+     "nightHorizonNits": 0.21,
+     "msTransportRad": 0.1,
+     "zenithNits": 0.045,
+     "horizonNits": 0.176,
+     "zenithChroma": -0.713,
+     "horizonChroma": -0.002,
+     "ambientChroma": -0.497,
+     "skyLux": 0.197,
+     "sunLux": 0,
+     "fogColorNits": [
+      0.21,
+      0.16,
+      0.22
+     ],
+     "fogInscatterNits": [
+      0.21,
+      0.16,
+      0.22
+     ],
+     "hueRotation": 0.711,
+     "midSkyExposed": 0.017,
+     "fogClamp": 1,
+     "inscatterClamp": 1,
+     "fogDensity": 0.0013,
+     "fogHeightFalloff": 0.011,
+     "artisticMultiplier": 20.3,
+     "implausible": []
+    },
+    "weather": {
+     "state": "clear",
+     "target": "clear",
+     "transition": 1,
+     "queued": 0,
+     "rainIntensity": 0,
+     "wetness": 0,
+     "overcast": 0,
+     "fogBoost": 0,
+     "turbidity": 2.6,
+     "liveDrops": 0,
+     "liveSplashes": 0,
+     "maxDrops": 12000,
+     "drawCalls": 0,
+     "boundMaterials": 14,
+     "generationMs": 8
+    },
+    "samplePointLightCandela": 900,
+    "shadowCasters": 99,
+    "shadowReceivers": 288,
+    "implausible": [],
+    "frames": 158,
+    "drawCalls": 192,
+    "sceneCalls": 173,
+    "postPasses": 19,
+    "triangles": 566585,
+    "chunks": 83,
+    "lodNear": 16,
+    "lodFar": 67,
+    "plainMeshes": 346,
+    "instancedMeshes": 8,
+    "distinctMaterialsInScene": 37,
+    "materialLibrary": {
+     "materials": 17,
+     "textures": 19,
+     "textureLayers": 33,
+     "textureMemoryMB": 22.75,
+     "generationMs": 496.3,
+     "surfaceLayers": 8,
+     "timingsMs": {
+      "markings": 0,
+      "surfaces": 286.7,
+      "ground": 177.5,
+      "water": 17,
+      "trim": 15
+     },
+     "keys": [
+      "road",
+      "sidewalk",
+      "parkingLot",
+      "grass",
+      "dirt",
+      "sand",
+      "land",
+      "kerb",
+      "kerbPainted",
+      "concrete",
+      "water",
+      "glassStorefront",
+      "glassTinted",
+      "metalPainted",
+      "metalGalvanised",
+      "metalAnodised",
+      "buildingMerged"
+     ]
+    },
+    "population": {
+     "pedsAlive": 0,
+     "pedsInFrustum": 0,
+     "trafficFleet": null,
+     "trafficAlive": null,
+     "trafficInFrustum": 0,
+     "fleetGlow": null,
+     "parkedFilled": 30,
+     "parkedPool": 30,
+     "parkedPerShell": [
+      8,
+      9,
+      13
+     ],
+     "parkedShells": 3,
+     "parkedTrianglesDrawn": 36540,
+     "trees": 245,
+     "treeSpecies": {
+      "sabal": 130,
+      "queen": 104,
+      "oak": 11
+     },
+     "propCount": 7385,
+     "frustumWorks": true
+    }
+   },
+   "run": "cap-corridor-night.log"
+  },
+  {
+   "shot": "fivepoints",
+   "tod": "noon",
+   "arm": "res0",
+   "armTag": "g150",
+   "file": "docs/shots/g150-fivepoints-noon.png",
+   "fromLog": true,
+   "run": "cap-fivepoints-noon-golden-dusk-night.log",
+   "audit": {
+    "drawCalls": 197,
+    "triangles": 591856,
+    "lightCount": 13,
+    "litPointLights": 0,
+    "exposureAsStop": "1/22100",
+    "implausible": 0,
+    "pedsInFrame": "0/0",
+    "trafficAlive": "null",
+    "parkedFilled": 30,
+    "trees": 245,
+    "propCount": 7385
+   }
+  },
+  {
+   "shot": "fivepoints",
+   "tod": "noon",
+   "arm": "res1",
+   "armTag": "g150b",
+   "file": "docs/shots/g150b-fivepoints-noon.png",
+   "fromLog": true,
+   "run": "cap-fivepoints-noon-golden-dusk-night.log",
+   "audit": {
+    "drawCalls": 197,
+    "triangles": 591856,
+    "lightCount": 13,
+    "litPointLights": 0,
+    "exposureAsStop": "1/22100",
+    "implausible": 0,
+    "pedsInFrame": "0/0",
+    "trafficAlive": "null",
+    "parkedFilled": 30,
+    "trees": 245,
+    "propCount": 7385
+   }
+  },
+  {
+   "shot": "fivepoints",
+   "tod": "golden",
+   "arm": "res0",
+   "armTag": "g150",
+   "file": "docs/shots/g150-fivepoints-golden.png",
+   "fromLog": true,
+   "run": "cap-fivepoints-noon-golden-dusk-night.log",
+   "audit": {
+    "drawCalls": 209,
+    "triangles": 606374,
+    "lightCount": 13,
+    "litPointLights": 0,
+    "exposureAsStop": "1/9649",
+    "implausible": 0,
+    "pedsInFrame": "0/0",
+    "trafficAlive": "null",
+    "parkedFilled": 30,
+    "trees": 245,
+    "propCount": 7385
+   }
+  },
+  {
+   "shot": "fivepoints",
+   "tod": "golden",
+   "arm": "res1",
+   "armTag": "g150b",
+   "file": "docs/shots/g150b-fivepoints-golden.png",
+   "fromLog": true,
+   "run": "cap-fivepoints-noon-golden-dusk-night.log",
+   "audit": {
+    "drawCalls": 209,
+    "triangles": 606374,
+    "lightCount": 13,
+    "litPointLights": 0,
+    "exposureAsStop": "1/9649",
+    "implausible": 0,
+    "pedsInFrame": "0/0",
+    "trafficAlive": "null",
+    "parkedFilled": 30,
+    "trees": 245,
+    "propCount": 7385
+   }
+  },
+  {
+   "shot": "fivepoints",
+   "tod": "dusk",
+   "arm": "res0",
+   "armTag": "g150",
+   "shotIndex": 0,
+   "uniforms": {
+    "albedo": [
+     0.2159,
+     0.1878,
+     0.1329
+    ],
+    "skyIlluminance": 1596.5,
+    "msWhitenAnti": 0.25,
+    "bounceLux": 154.6,
+    "ao": [
+     0.6,
+     8.5,
+     1,
+     0.04
+    ],
+    "aoKernel": [
+     0,
+     12
+    ],
+    "aoEmit": [
+     1,
+     0
+    ],
+    "carLens": [
+     0,
+     0.16,
+     null
+    ],
+    "carProfile": [
+     0.16,
+     1.55,
+     2
+    ],
+    "carGlass": [
+     0.058823529411764705,
+     0
+    ],
+    "carFront": [
+     0,
+     0
+    ],
+    "carTyre": [
+     1,
+     null,
+     {
+      "shells": 3,
+      "verticesTouched": 444,
+      "perShell": [
+       148,
+       148,
+       148
+      ]
+     }
+    ],
+    "carFinish": [
+     0.07058823529411765,
+     0.03137254901960784
+    ],
+    "carHub": [
+     1,
+     {
+      "shells": 3,
+      "verticesTouched": 12,
+      "perShell": [
+       4,
+       4,
+       4
+      ]
+     }
+    ],
+    "carAlbedo": [
+     1,
+     {
+      "shells": 3,
+      "verticesTouched": 36,
+      "perShell": [
+       12,
+       12,
+       12
+      ]
+     }
+    ],
+    "carGlassEnv": [
+     5,
+     6
+    ],
+    "carGlassAlbedo": [
+     1,
+     102,
+     null
+    ],
+    "carPaintTint": [
+     1,
+     0
+    ],
+    "carCabin": [
+     1,
+     1,
+     0.15,
+     1,
+     0,
+     1
+    ],
+    "carPlate": 1,
+    "carLamp": 1,
+    "bloomLit": 1.331,
+    "bloomGlare": [
+     1,
+     null
+    ],
+    "facadeGlass": [
+     0,
+     1,
+     1,
+     0.3
+    ],
+    "leafTransmit": [
+     0,
+     0,
+     false
+    ],
+    "aa": [
+     "msaa",
+     4,
+     false,
+     "linear",
+     1
+    ],
+    "carTone": [
+     null,
+     20.932
+    ],
+    "carShells": 3,
+    "skyLuxUpper": 1596
+   },
+   "file": "docs/shots/g150-fivepoints-dusk.png",
+   "audit": {
+    "timeOfDay": "dusk",
+    "exposure": 0.0005136106831022085,
+    "exposureAsStop": "1/1947",
+    "toneMapping": "ACESFilmic (post composite)",
+    "postProcessing": {
+     "bloomThreshold": 0.314,
+     "bloomThresholdLit": 1.331,
+     "bloomStrength": 0.62,
+     "bloomGlare": 1,
+     "fogDensity": 0.0009,
+     "fogHeightFalloff": 0.02,
+     "wetness": 0,
+     "aoEnabled": true,
+     "aoStrength": 1,
+     "aoRadiusM": 0.6,
+     "passes": 19
+    },
+    "shadowMapEnabled": true,
+    "shadowMap": {
+     "mapSize": 2048,
+     "extentM": 240,
+     "metresPerTexel": 0.1172,
+     "casterMeshes": 100,
+     "receiverMeshes": 288
+    },
+    "lightCount": 13,
+    "lightsByType": {
+     "DirectionalLight": 1,
+     "HemisphereLight": 2,
+     "PointLight": 10
+    },
+    "sunLux": 1200,
+    "skyLux": 0,
+    "sunLuxDelivered": 500.093,
+    "skyLuxDelivered": 0,
+    "skyDelivery": {
+     "hemisphereLux": 0,
+     "environmentLux": 1596.45,
+     "totalLux": 1596.45,
+     "paths": 1
+    },
+    "bounceDelivery": {
+     "lux": 154.6,
+     "colour": [
+      1.319,
+      0.904,
+      1.0121
+     ],
+     "blueOverRed": 0.767,
+     "wallLux": 970.8,
+     "fromSunLux": 18.4,
+     "fromSkyLux": 798.2,
+     "fromGroundLux": 154.1,
+     "viewFactor": 0.4908,
+     "sunlitWallFraction": 0.116,
+     "shareOfSky": 0.0969,
+     "lightIntensity": 154.6,
+     "lightDeliveredLux": 154.6052
+    },
+    "litPointLights": 0,
+    "photocell": {
+     "lux": 1623.941,
+     "sun": 27.491,
+     "sky": 1596.45,
+     "onLux": 16.146,
+     "lit": false,
+     "r48": "either"
+    },
+    "streetLampsOn": false,
+    "lampsOn": true,
+    "lightPool": {
+     "emitters": 1222,
+     "poolSize": 10,
+     "active": 0,
+     "viewAware": true,
+     "illuminating": 0,
+     "swapMargin": 8
+    },
+    "environmentIntensity": 1,
+    "hasEnvironment": true,
+    "sky": {
+     "preset": "dusk",
+     "generationMs": 561.2,
+     "generationMsByPhase": {
+      "setup": 23.9,
+      "cloudNoiseBake": 8.8,
+      "lutAndCompile": 165.2,
+      "probeReadback": 338,
+      "environment": 34,
+      "total": 561.2
+     },
+     "lut": "256x128 RGBA16F",
+     "envMap": "PMREM 336x256",
+     "refreshes": 8,
+     "lastRefreshMs": 335782.8,
+     "worstRefreshMs": 350619.6,
+     "envMs": 0.6,
+     "readbackMs": 335781.9,
+     "drawCalls": 1,
+     "triangles": 1,
+     "turbidity": 2.6,
+     "overcast": 0,
+     "cloud": {
+      "coverage": 0.52,
+      "baseM": 2200,
+      "litFaceNits": 1149,
+      "underlitNits": 0.165,
+      "noiseBakeMs": 8.8,
+      "inLut": false
+     },
+     "msAniso": 0.6,
+     "msWhiten": {
+      "authored": 0.85,
+      "applied": 0.1328,
+      "betaR": [
+       6.793,
+       13.471,
+       30.467
+      ],
+      "blueOverRed": 4.485,
+      "normalised": true,
+      "anti": 0.25
+     },
+     "groundBounce": {
+      "albedo": [
+       0.2159,
+       0.1878,
+       0.1329
+      ],
+      "albedoLuminance": 0.1898,
+      "albedoBlueOverRed": 0.616,
+      "groundLux": 1596,
+      "fromSunLux": 0,
+      "fromSkyLux": 1596,
+      "radianceNits": 96.457
+     },
+     "nightZenithNits": 0.045,
+     "nightHorizonNits": 0.21,
+     "msTransportRad": 0.1,
+     "zenithNits": 279,
+     "horizonNits": 1203,
+     "zenithChroma": -0.244,
+     "horizonChroma": 0.582,
+     "ambientChroma": -0.05,
+     "skyLux": 1596,
+     "sunLux": 337,
+     "fogColorNits": [
+      970.95,
+      593,
+      558.31
+     ],
+     "fogInscatterNits": [
+      5870.52,
+      1755.07,
+      489
+     ],
+     "hueRotation": 0.826,
+     "midSkyExposed": 0.298,
+     "fogClamp": 1,
+     "inscatterClamp": 1,
+     "fogDensity": 0.0013,
+     "fogHeightFalloff": 0.011,
+     "artisticMultiplier": 20.3,
+     "implausible": []
+    },
+    "weather": {
+     "state": "clear",
+     "target": "clear",
+     "transition": 1,
+     "queued": 0,
+     "rainIntensity": 0,
+     "wetness": 0,
+     "overcast": 0,
+     "fogBoost": 0,
+     "turbidity": 2.6,
+     "liveDrops": 0,
+     "liveSplashes": 0,
+     "maxDrops": 12000,
+     "drawCalls": 0,
+     "boundMaterials": 14,
+     "generationMs": 2.4
+    },
+    "samplePointLightCandela": 0,
+    "shadowCasters": 100,
+    "shadowReceivers": 288,
+    "implausible": [],
+    "frames": 135,
+    "drawCalls": 229,
+    "sceneCalls": 210,
+    "postPasses": 19,
+    "triangles": 621173,
+    "chunks": 83,
+    "lodNear": 16,
+    "lodFar": 67,
+    "plainMeshes": 346,
+    "instancedMeshes": 8,
+    "distinctMaterialsInScene": 37,
+    "materialLibrary": {
+     "materials": 17,
+     "textures": 19,
+     "textureLayers": 33,
+     "textureMemoryMB": 22.75,
+     "generationMs": 521.8,
+     "surfaceLayers": 8,
+     "timingsMs": {
+      "markings": 0,
+      "surfaces": 326,
+      "ground": 178.1,
+      "water": 9.7,
+      "trim": 7.7
+     },
+     "keys": [
+      "road",
+      "sidewalk",
+      "parkingLot",
+      "grass",
+      "dirt",
+      "sand",
+      "land",
+      "kerb",
+      "kerbPainted",
+      "concrete",
+      "water",
+      "glassStorefront",
+      "glassTinted",
+      "metalPainted",
+      "metalGalvanised",
+      "metalAnodised",
+      "buildingMerged"
+     ]
+    },
+    "population": {
+     "pedsAlive": 0,
+     "pedsInFrustum": 0,
+     "trafficFleet": null,
+     "trafficAlive": null,
+     "trafficInFrustum": 0,
+     "fleetGlow": null,
+     "parkedFilled": 30,
+     "parkedPool": 30,
+     "parkedPerShell": [
+      8,
+      7,
+      15
+     ],
+     "parkedShells": 3,
+     "parkedTrianglesDrawn": 36540,
+     "trees": 245,
+     "treeSpecies": {
+      "sabal": 130,
+      "queen": 104,
+      "oak": 11
+     },
+     "propCount": 7385,
+     "frustumWorks": true
+    }
+   },
+   "run": "cap-fivepoints-dusk-night.log"
+  },
+  {
+   "shot": "fivepoints",
+   "tod": "dusk",
+   "arm": "res1",
+   "armTag": "g150b",
+   "shotIndex": 1,
+   "uniforms": {
+    "albedo": [
+     0.2159,
+     0.1878,
+     0.1329
+    ],
+    "skyIlluminance": 1596.5,
+    "msWhitenAnti": 0.25,
+    "bounceLux": 154.6,
+    "ao": [
+     0.6,
+     8.5,
+     1,
+     0.04
+    ],
+    "aoKernel": [
+     0,
+     12
+    ],
+    "aoEmit": [
+     1,
+     0
+    ],
+    "carLens": [
+     0,
+     0.16,
+     null
+    ],
+    "carProfile": [
+     0.16,
+     1.55,
+     2
+    ],
+    "carGlass": [
+     0.058823529411764705,
+     0
+    ],
+    "carFront": [
+     0,
+     0
+    ],
+    "carTyre": [
+     1,
+     null,
+     {
+      "shells": 3,
+      "verticesTouched": 444,
+      "perShell": [
+       148,
+       148,
+       148
+      ]
+     }
+    ],
+    "carFinish": [
+     0.07058823529411765,
+     0.03137254901960784
+    ],
+    "carHub": [
+     1,
+     {
+      "shells": 3,
+      "verticesTouched": 12,
+      "perShell": [
+       4,
+       4,
+       4
+      ]
+     }
+    ],
+    "carAlbedo": [
+     1,
+     {
+      "shells": 3,
+      "verticesTouched": 36,
+      "perShell": [
+       12,
+       12,
+       12
+      ]
+     }
+    ],
+    "carGlassEnv": [
+     5,
+     6
+    ],
+    "carGlassAlbedo": [
+     1,
+     102,
+     null
+    ],
+    "carPaintTint": [
+     1,
+     0
+    ],
+    "carCabin": [
+     1,
+     1,
+     0.15,
+     1,
+     0,
+     1
+    ],
+    "carPlate": 1,
+    "carLamp": 1,
+    "bloomLit": 1.331,
+    "bloomGlare": [
+     1,
+     null
+    ],
+    "facadeGlass": [
+     0,
+     1,
+     1,
+     0.3
+    ],
+    "leafTransmit": [
+     0,
+     0,
+     false
+    ],
+    "aa": [
+     "msaa",
+     4,
+     false,
+     "display",
+     2
+    ],
+    "carTone": [
+     null,
+     20.932
+    ],
+    "carShells": 3,
+    "skyLuxUpper": 1596
+   },
+   "file": "docs/shots/g150b-fivepoints-dusk.png",
+   "audit": {
+    "timeOfDay": "dusk",
+    "exposure": 0.0005136106831022085,
+    "exposureAsStop": "1/1947",
+    "toneMapping": "ACESFilmic (post composite)",
+    "postProcessing": {
+     "bloomThreshold": 0.314,
+     "bloomThresholdLit": 1.331,
+     "bloomStrength": 0.62,
+     "bloomGlare": 1,
+     "fogDensity": 0.0009,
+     "fogHeightFalloff": 0.02,
+     "wetness": 0,
+     "aoEnabled": true,
+     "aoStrength": 1,
+     "aoRadiusM": 0.6,
+     "passes": 19
+    },
+    "shadowMapEnabled": true,
+    "shadowMap": {
+     "mapSize": 2048,
+     "extentM": 240,
+     "metresPerTexel": 0.1172,
+     "casterMeshes": 100,
+     "receiverMeshes": 288
+    },
+    "lightCount": 13,
+    "lightsByType": {
+     "DirectionalLight": 1,
+     "HemisphereLight": 2,
+     "PointLight": 10
+    },
+    "sunLux": 1200,
+    "skyLux": 0,
+    "sunLuxDelivered": 500.093,
+    "skyLuxDelivered": 0,
+    "skyDelivery": {
+     "hemisphereLux": 0,
+     "environmentLux": 1596.45,
+     "totalLux": 1596.45,
+     "paths": 1
+    },
+    "bounceDelivery": {
+     "lux": 154.6,
+     "colour": [
+      1.319,
+      0.904,
+      1.0121
+     ],
+     "blueOverRed": 0.767,
+     "wallLux": 970.8,
+     "fromSunLux": 18.4,
+     "fromSkyLux": 798.2,
+     "fromGroundLux": 154.1,
+     "viewFactor": 0.4908,
+     "sunlitWallFraction": 0.116,
+     "shareOfSky": 0.0969,
+     "lightIntensity": 154.6,
+     "lightDeliveredLux": 154.6052
+    },
+    "litPointLights": 0,
+    "photocell": {
+     "lux": 1623.941,
+     "sun": 27.491,
+     "sky": 1596.45,
+     "onLux": 16.146,
+     "lit": false,
+     "r48": "either"
+    },
+    "streetLampsOn": false,
+    "lampsOn": true,
+    "lightPool": {
+     "emitters": 1222,
+     "poolSize": 10,
+     "active": 0,
+     "viewAware": true,
+     "illuminating": 0,
+     "swapMargin": 8
+    },
+    "environmentIntensity": 1,
+    "hasEnvironment": true,
+    "sky": {
+     "preset": "dusk",
+     "generationMs": 561.2,
+     "generationMsByPhase": {
+      "setup": 23.9,
+      "cloudNoiseBake": 8.8,
+      "lutAndCompile": 165.2,
+      "probeReadback": 338,
+      "environment": 34,
+      "total": 561.2
+     },
+     "lut": "256x128 RGBA16F",
+     "envMap": "PMREM 336x256",
+     "refreshes": 9,
+     "lastRefreshMs": 192954.6,
+     "worstRefreshMs": 350619.6,
+     "envMs": 3.7,
+     "readbackMs": 192950.3,
+     "drawCalls": 1,
+     "triangles": 1,
+     "turbidity": 2.6,
+     "overcast": 0,
+     "cloud": {
+      "coverage": 0.52,
+      "baseM": 2200,
+      "litFaceNits": 1149,
+      "underlitNits": 0.165,
+      "noiseBakeMs": 8.8,
+      "inLut": false
+     },
+     "msAniso": 0.6,
+     "msWhiten": {
+      "authored": 0.85,
+      "applied": 0.1328,
+      "betaR": [
+       6.793,
+       13.471,
+       30.467
+      ],
+      "blueOverRed": 4.485,
+      "normalised": true,
+      "anti": 0.25
+     },
+     "groundBounce": {
+      "albedo": [
+       0.2159,
+       0.1878,
+       0.1329
+      ],
+      "albedoLuminance": 0.1898,
+      "albedoBlueOverRed": 0.616,
+      "groundLux": 1596,
+      "fromSunLux": 0,
+      "fromSkyLux": 1596,
+      "radianceNits": 96.457
+     },
+     "nightZenithNits": 0.045,
+     "nightHorizonNits": 0.21,
+     "msTransportRad": 0.1,
+     "zenithNits": 279,
+     "horizonNits": 1203,
+     "zenithChroma": -0.244,
+     "horizonChroma": 0.582,
+     "ambientChroma": -0.05,
+     "skyLux": 1596,
+     "sunLux": 337,
+     "fogColorNits": [
+      970.95,
+      593,
+      558.31
+     ],
+     "fogInscatterNits": [
+      5870.52,
+      1755.07,
+      489
+     ],
+     "hueRotation": 0.826,
+     "midSkyExposed": 0.298,
+     "fogClamp": 1,
+     "inscatterClamp": 1,
+     "fogDensity": 0.0013,
+     "fogHeightFalloff": 0.011,
+     "artisticMultiplier": 20.3,
+     "implausible": []
+    },
+    "weather": {
+     "state": "clear",
+     "target": "clear",
+     "transition": 1,
+     "queued": 0,
+     "rainIntensity": 0,
+     "wetness": 0,
+     "overcast": 0,
+     "fogBoost": 0,
+     "turbidity": 2.6,
+     "liveDrops": 0,
+     "liveSplashes": 0,
+     "maxDrops": 12000,
+     "drawCalls": 0,
+     "boundMaterials": 14,
+     "generationMs": 2.4
+    },
+    "samplePointLightCandela": 0,
+    "shadowCasters": 100,
+    "shadowReceivers": 288,
+    "implausible": [],
+    "frames": 165,
+    "drawCalls": 229,
+    "sceneCalls": 210,
+    "postPasses": 19,
+    "triangles": 621173,
+    "chunks": 83,
+    "lodNear": 16,
+    "lodFar": 67,
+    "plainMeshes": 346,
+    "instancedMeshes": 8,
+    "distinctMaterialsInScene": 37,
+    "materialLibrary": {
+     "materials": 17,
+     "textures": 19,
+     "textureLayers": 33,
+     "textureMemoryMB": 22.75,
+     "generationMs": 521.8,
+     "surfaceLayers": 8,
+     "timingsMs": {
+      "markings": 0,
+      "surfaces": 326,
+      "ground": 178.1,
+      "water": 9.7,
+      "trim": 7.7
+     },
+     "keys": [
+      "road",
+      "sidewalk",
+      "parkingLot",
+      "grass",
+      "dirt",
+      "sand",
+      "land",
+      "kerb",
+      "kerbPainted",
+      "concrete",
+      "water",
+      "glassStorefront",
+      "glassTinted",
+      "metalPainted",
+      "metalGalvanised",
+      "metalAnodised",
+      "buildingMerged"
+     ]
+    },
+    "population": {
+     "pedsAlive": 0,
+     "pedsInFrustum": 0,
+     "trafficFleet": null,
+     "trafficAlive": null,
+     "trafficInFrustum": 0,
+     "fleetGlow": null,
+     "parkedFilled": 30,
+     "parkedPool": 30,
+     "parkedPerShell": [
+      8,
+      7,
+      15
+     ],
+     "parkedShells": 3,
+     "parkedTrianglesDrawn": 36540,
+     "trees": 245,
+     "treeSpecies": {
+      "sabal": 130,
+      "queen": 104,
+      "oak": 11
+     },
+     "propCount": 7385,
+     "frustumWorks": true
+    }
+   },
+   "run": "cap-fivepoints-dusk-night.log"
+  },
+  {
+   "shot": "fivepoints",
+   "tod": "night",
+   "arm": "res0",
+   "armTag": "g150",
+   "shotIndex": 1,
+   "uniforms": {
+    "albedo": [
+     0.2159,
+     0.1878,
+     0.1329
+    ],
+    "skyIlluminance": 0.2,
+    "msWhitenAnti": 0.25,
+    "bounceLux": 0.03,
+    "ao": [
+     0.6,
+     8.5,
+     1,
+     0.04
+    ],
+    "aoKernel": [
+     0,
+     12
+    ],
+    "aoEmit": [
+     1,
+     0
+    ],
+    "carLens": [
+     0,
+     0.16,
+     null
+    ],
+    "carProfile": [
+     0.16,
+     1.55,
+     2
+    ],
+    "carGlass": [
+     0.058823529411764705,
+     0
+    ],
+    "carFront": [
+     0,
+     0
+    ],
+    "carTyre": [
+     1,
+     null,
+     {
+      "shells": 3,
+      "verticesTouched": 444,
+      "perShell": [
+       148,
+       148,
+       148
+      ]
+     }
+    ],
+    "carFinish": [
+     0.07058823529411765,
+     0.03137254901960784
+    ],
+    "carHub": [
+     1,
+     {
+      "shells": 3,
+      "verticesTouched": 12,
+      "perShell": [
+       4,
+       4,
+       4
+      ]
+     }
+    ],
+    "carAlbedo": [
+     1,
+     {
+      "shells": 3,
+      "verticesTouched": 36,
+      "perShell": [
+       12,
+       12,
+       12
+      ]
+     }
+    ],
+    "carGlassEnv": [
+     5,
+     6
+    ],
+    "carGlassAlbedo": [
+     1,
+     102,
+     null
+    ],
+    "carPaintTint": [
+     1,
+     0
+    ],
+    "carCabin": [
+     1,
+     1,
+     0.15,
+     1,
+     0,
+     1
+    ],
+    "carPlate": 1,
+    "carLamp": 1,
+    "bloomLit": 1.331,
+    "bloomGlare": [
+     1,
+     null
+    ],
+    "facadeGlass": [
+     0,
+     1,
+     1,
+     0.3
+    ],
+    "leafTransmit": [
+     0,
+     0,
+     false
+    ],
+    "aa": [
+     "msaa",
+     4,
+     false,
+     "linear",
+     1
+    ],
+    "carTone": [
+     null,
+     20.932
+    ],
+    "carShells": 3,
+    "skyLuxUpper": 0.2
+   },
+   "file": "docs/shots/g150-fivepoints-night.png",
+   "audit": {
+    "timeOfDay": "night",
+    "exposure": 0.1859427296392711,
+    "exposureAsStop": "1/5",
+    "toneMapping": "ACESFilmic (post composite)",
+    "postProcessing": {
+     "bloomThreshold": 0.118,
+     "bloomThresholdLit": 1.331,
+     "bloomStrength": 0.85,
+     "bloomGlare": 1,
+     "fogDensity": 0.0009,
+     "fogHeightFalloff": 0.02,
+     "wetness": 0,
+     "aoEnabled": true,
+     "aoStrength": 1,
+     "aoRadiusM": 0.6,
+     "passes": 19
+    },
+    "shadowMapEnabled": true,
+    "shadowMap": {
+     "mapSize": 2048,
+     "extentM": 240,
+     "metresPerTexel": 0.1172,
+     "casterMeshes": 100,
+     "receiverMeshes": 288
+    },
+    "lightCount": 13,
+    "lightsByType": {
+     "DirectionalLight": 1,
+     "HemisphereLight": 2,
+     "PointLight": 10
+    },
+    "sunLux": 0.6,
+    "skyLux": 0,
+    "sunLuxDelivered": 0.277,
+    "skyLuxDelivered": 0,
+    "skyDelivery": {
+     "hemisphereLux": 0,
+     "environmentLux": 0.197,
+     "totalLux": 0.197,
+     "paths": 1
+    },
+    "bounceDelivery": {
+     "lux": 0.03,
+     "colour": [
+      0.8977,
+      0.9598,
+      1.699
+     ],
+     "blueOverRed": 1.893,
+     "wallLux": 0.1916,
+     "fromSunLux": 0.0549,
+     "fromSkyLux": 0.0985,
+     "fromGroundLux": 0.0382,
+     "viewFactor": 0.4908,
+     "sunlitWallFraction": 1,
+     "shareOfSky": 0.1522,
+     "lightIntensity": 0.03,
+     "lightDeliveredLux": 0.03
+    },
+    "litPointLights": 10,
+    "photocell": {
+     "lux": 0.414,
+     "sun": 0.217,
+     "sky": 0.197,
+     "onLux": 16.146,
+     "lit": true,
+     "r48": "on"
+    },
+    "streetLampsOn": true,
+    "lampsOn": true,
+    "lightPool": {
+     "emitters": 1222,
+     "poolSize": 10,
+     "active": 10,
+     "viewAware": true,
+     "illuminating": 10,
+     "swapMargin": 8
+    },
+    "environmentIntensity": 1,
+    "hasEnvironment": true,
+    "sky": {
+     "preset": "night",
+     "generationMs": 561.2,
+     "generationMsByPhase": {
+      "setup": 23.9,
+      "cloudNoiseBake": 8.8,
+      "lutAndCompile": 165.2,
+      "probeReadback": 338,
+      "environment": 34,
+      "total": 561.2
+     },
+     "lut": "256x128 RGBA16F",
+     "envMap": "PMREM 336x256",
+     "refreshes": 12,
+     "lastRefreshMs": 344401.8,
+     "worstRefreshMs": 519698.9,
+     "envMs": 0.4,
+     "readbackMs": 344401.2,
+     "drawCalls": 1,
+     "triangles": 1,
+     "turbidity": 2.6,
+     "overcast": 0,
+     "cloud": {
+      "coverage": 0.52,
+      "baseM": 2200,
+      "litFaceNits": 0,
+      "underlitNits": 0.241,
+      "noiseBakeMs": 8.8,
+      "inLut": false
+     },
+     "msAniso": 0.6,
+     "msWhiten": {
+      "authored": 0.85,
+      "applied": 0,
+      "betaR": [
+       5.8,
+       13.5,
+       33.1
+      ],
+      "blueOverRed": 5.707,
+      "normalised": true,
+      "anti": 0.25
+     },
+     "groundBounce": {
+      "albedo": [
+       0.2159,
+       0.1878,
+       0.1329
+      ],
+      "albedoLuminance": 0.1898,
+      "albedoBlueOverRed": 0.616,
+      "groundLux": 0.197,
+      "fromSunLux": 0,
+      "fromSkyLux": 0.197,
+      "radianceNits": 0.012
+     },
+     "nightZenithNits": 0.045,
+     "nightHorizonNits": 0.21,
+     "msTransportRad": 0.1,
+     "zenithNits": 0.045,
+     "horizonNits": 0.176,
+     "zenithChroma": -0.713,
+     "horizonChroma": -0.002,
+     "ambientChroma": -0.497,
+     "skyLux": 0.197,
+     "sunLux": 0,
+     "fogColorNits": [
+      0.21,
+      0.16,
+      0.22
+     ],
+     "fogInscatterNits": [
+      0.21,
+      0.16,
+      0.22
+     ],
+     "hueRotation": 0.711,
+     "midSkyExposed": 0.017,
+     "fogClamp": 1,
+     "inscatterClamp": 1,
+     "fogDensity": 0.0013,
+     "fogHeightFalloff": 0.011,
+     "artisticMultiplier": 20.3,
+     "implausible": []
+    },
+    "weather": {
+     "state": "clear",
+     "target": "clear",
+     "transition": 1,
+     "queued": 0,
+     "rainIntensity": 0,
+     "wetness": 0,
+     "overcast": 0,
+     "fogBoost": 0,
+     "turbidity": 2.6,
+     "liveDrops": 0,
+     "liveSplashes": 0,
+     "maxDrops": 12000,
+     "drawCalls": 0,
+     "boundMaterials": 14,
+     "generationMs": 2.4
+    },
+    "samplePointLightCandela": 900,
+    "shadowCasters": 100,
+    "shadowReceivers": 288,
+    "implausible": [],
+    "frames": 268,
+    "drawCalls": 215,
+    "sceneCalls": 196,
+    "postPasses": 19,
+    "triangles": 599180,
+    "chunks": 83,
+    "lodNear": 16,
+    "lodFar": 67,
+    "plainMeshes": 346,
+    "instancedMeshes": 8,
+    "distinctMaterialsInScene": 37,
+    "materialLibrary": {
+     "materials": 17,
+     "textures": 19,
+     "textureLayers": 33,
+     "textureMemoryMB": 22.75,
+     "generationMs": 521.8,
+     "surfaceLayers": 8,
+     "timingsMs": {
+      "markings": 0,
+      "surfaces": 326,
+      "ground": 178.1,
+      "water": 9.7,
+      "trim": 7.7
+     },
+     "keys": [
+      "road",
+      "sidewalk",
+      "parkingLot",
+      "grass",
+      "dirt",
+      "sand",
+      "land",
+      "kerb",
+      "kerbPainted",
+      "concrete",
+      "water",
+      "glassStorefront",
+      "glassTinted",
+      "metalPainted",
+      "metalGalvanised",
+      "metalAnodised",
+      "buildingMerged"
+     ]
+    },
+    "population": {
+     "pedsAlive": 0,
+     "pedsInFrustum": 0,
+     "trafficFleet": null,
+     "trafficAlive": null,
+     "trafficInFrustum": 0,
+     "fleetGlow": null,
+     "parkedFilled": 30,
+     "parkedPool": 30,
+     "parkedPerShell": [
+      8,
+      7,
+      15
+     ],
+     "parkedShells": 3,
+     "parkedTrianglesDrawn": 36540,
+     "trees": 245,
+     "treeSpecies": {
+      "sabal": 130,
+      "queen": 104,
+      "oak": 11
+     },
+     "propCount": 7385,
+     "frustumWorks": true
+    }
+   },
+   "run": "cap-fivepoints-dusk-night.log"
+  },
+  {
+   "shot": "fivepoints",
+   "tod": "night",
+   "arm": "res1",
+   "armTag": "g150b",
+   "shotIndex": 0,
+   "uniforms": {
+    "albedo": [
+     0.2159,
+     0.1878,
+     0.1329
+    ],
+    "skyIlluminance": 0.2,
+    "msWhitenAnti": 0.25,
+    "bounceLux": 0.03,
+    "ao": [
+     0.6,
+     8.5,
+     1,
+     0.04
+    ],
+    "aoKernel": [
+     0,
+     12
+    ],
+    "aoEmit": [
+     1,
+     0
+    ],
+    "carLens": [
+     0,
+     0.16,
+     null
+    ],
+    "carProfile": [
+     0.16,
+     1.55,
+     2
+    ],
+    "carGlass": [
+     0.058823529411764705,
+     0
+    ],
+    "carFront": [
+     0,
+     0
+    ],
+    "carTyre": [
+     1,
+     null,
+     {
+      "shells": 3,
+      "verticesTouched": 444,
+      "perShell": [
+       148,
+       148,
+       148
+      ]
+     }
+    ],
+    "carFinish": [
+     0.07058823529411765,
+     0.03137254901960784
+    ],
+    "carHub": [
+     1,
+     {
+      "shells": 3,
+      "verticesTouched": 12,
+      "perShell": [
+       4,
+       4,
+       4
+      ]
+     }
+    ],
+    "carAlbedo": [
+     1,
+     {
+      "shells": 3,
+      "verticesTouched": 36,
+      "perShell": [
+       12,
+       12,
+       12
+      ]
+     }
+    ],
+    "carGlassEnv": [
+     5,
+     6
+    ],
+    "carGlassAlbedo": [
+     1,
+     102,
+     null
+    ],
+    "carPaintTint": [
+     1,
+     0
+    ],
+    "carCabin": [
+     1,
+     1,
+     0.15,
+     1,
+     0,
+     1
+    ],
+    "carPlate": 1,
+    "carLamp": 1,
+    "bloomLit": 1.331,
+    "bloomGlare": [
+     1,
+     null
+    ],
+    "facadeGlass": [
+     0,
+     1,
+     1,
+     0.3
+    ],
+    "leafTransmit": [
+     0,
+     0,
+     false
+    ],
+    "aa": [
+     "msaa",
+     4,
+     false,
+     "display",
+     2
+    ],
+    "carTone": [
+     null,
+     20.932
+    ],
+    "carShells": 3,
+    "skyLuxUpper": 0.2
+   },
+   "file": "docs/shots/g150b-fivepoints-night.png",
+   "audit": {
+    "timeOfDay": "night",
+    "exposure": 0.1859427296392711,
+    "exposureAsStop": "1/5",
+    "toneMapping": "ACESFilmic (post composite)",
+    "postProcessing": {
+     "bloomThreshold": 0.118,
+     "bloomThresholdLit": 1.331,
+     "bloomStrength": 0.85,
+     "bloomGlare": 1,
+     "fogDensity": 0.0009,
+     "fogHeightFalloff": 0.02,
+     "wetness": 0,
+     "aoEnabled": true,
+     "aoStrength": 1,
+     "aoRadiusM": 0.6,
+     "passes": 19
+    },
+    "shadowMapEnabled": true,
+    "shadowMap": {
+     "mapSize": 2048,
+     "extentM": 240,
+     "metresPerTexel": 0.1172,
+     "casterMeshes": 100,
+     "receiverMeshes": 288
+    },
+    "lightCount": 13,
+    "lightsByType": {
+     "DirectionalLight": 1,
+     "HemisphereLight": 2,
+     "PointLight": 10
+    },
+    "sunLux": 0.6,
+    "skyLux": 0,
+    "sunLuxDelivered": 0.277,
+    "skyLuxDelivered": 0,
+    "skyDelivery": {
+     "hemisphereLux": 0,
+     "environmentLux": 0.197,
+     "totalLux": 0.197,
+     "paths": 1
+    },
+    "bounceDelivery": {
+     "lux": 0.03,
+     "colour": [
+      0.8977,
+      0.9598,
+      1.699
+     ],
+     "blueOverRed": 1.893,
+     "wallLux": 0.1916,
+     "fromSunLux": 0.0549,
+     "fromSkyLux": 0.0985,
+     "fromGroundLux": 0.0382,
+     "viewFactor": 0.4908,
+     "sunlitWallFraction": 1,
+     "shareOfSky": 0.1522,
+     "lightIntensity": 0.03,
+     "lightDeliveredLux": 0.03
+    },
+    "litPointLights": 10,
+    "photocell": {
+     "lux": 0.414,
+     "sun": 0.217,
+     "sky": 0.197,
+     "onLux": 16.146,
+     "lit": true,
+     "r48": "on"
+    },
+    "streetLampsOn": true,
+    "lampsOn": true,
+    "lightPool": {
+     "emitters": 1222,
+     "poolSize": 10,
+     "active": 10,
+     "viewAware": true,
+     "illuminating": 10,
+     "swapMargin": 8
+    },
+    "environmentIntensity": 1,
+    "hasEnvironment": true,
+    "sky": {
+     "preset": "night",
+     "generationMs": 561.2,
+     "generationMsByPhase": {
+      "setup": 23.9,
+      "cloudNoiseBake": 8.8,
+      "lutAndCompile": 165.2,
+      "probeReadback": 338,
+      "environment": 34,
+      "total": 561.2
+     },
+     "lut": "256x128 RGBA16F",
+     "envMap": "PMREM 336x256",
+     "refreshes": 11,
+     "lastRefreshMs": 519698.9,
+     "worstRefreshMs": 519698.9,
+     "envMs": 4.3,
+     "readbackMs": 519694.2,
+     "drawCalls": 1,
+     "triangles": 1,
+     "turbidity": 2.6,
+     "overcast": 0,
+     "cloud": {
+      "coverage": 0.52,
+      "baseM": 2200,
+      "litFaceNits": 0,
+      "underlitNits": 0.241,
+      "noiseBakeMs": 8.8,
+      "inLut": false
+     },
+     "msAniso": 0.6,
+     "msWhiten": {
+      "authored": 0.85,
+      "applied": 0,
+      "betaR": [
+       5.8,
+       13.5,
+       33.1
+      ],
+      "blueOverRed": 5.707,
+      "normalised": true,
+      "anti": 0.25
+     },
+     "groundBounce": {
+      "albedo": [
+       0.2159,
+       0.1878,
+       0.1329
+      ],
+      "albedoLuminance": 0.1898,
+      "albedoBlueOverRed": 0.616,
+      "groundLux": 0.197,
+      "fromSunLux": 0,
+      "fromSkyLux": 0.197,
+      "radianceNits": 0.012
+     },
+     "nightZenithNits": 0.045,
+     "nightHorizonNits": 0.21,
+     "msTransportRad": 0.1,
+     "zenithNits": 0.045,
+     "horizonNits": 0.176,
+     "zenithChroma": -0.713,
+     "horizonChroma": -0.002,
+     "ambientChroma": -0.497,
+     "skyLux": 0.197,
+     "sunLux": 0,
+     "fogColorNits": [
+      0.21,
+      0.16,
+      0.22
+     ],
+     "fogInscatterNits": [
+      0.21,
+      0.16,
+      0.22
+     ],
+     "hueRotation": 0.711,
+     "midSkyExposed": 0.017,
+     "fogClamp": 1,
+     "inscatterClamp": 1,
+     "fogDensity": 0.0013,
+     "fogHeightFalloff": 0.011,
+     "artisticMultiplier": 20.3,
+     "implausible": []
+    },
+    "weather": {
+     "state": "clear",
+     "target": "clear",
+     "transition": 1,
+     "queued": 0,
+     "rainIntensity": 0,
+     "wetness": 0,
+     "overcast": 0,
+     "fogBoost": 0,
+     "turbidity": 2.6,
+     "liveDrops": 0,
+     "liveSplashes": 0,
+     "maxDrops": 12000,
+     "drawCalls": 0,
+     "boundMaterials": 14,
+     "generationMs": 2.4
+    },
+    "samplePointLightCandela": 900,
+    "shadowCasters": 100,
+    "shadowReceivers": 288,
+    "implausible": [],
+    "frames": 238,
+    "drawCalls": 215,
+    "sceneCalls": 196,
+    "postPasses": 19,
+    "triangles": 599180,
+    "chunks": 83,
+    "lodNear": 16,
+    "lodFar": 67,
+    "plainMeshes": 346,
+    "instancedMeshes": 8,
+    "distinctMaterialsInScene": 37,
+    "materialLibrary": {
+     "materials": 17,
+     "textures": 19,
+     "textureLayers": 33,
+     "textureMemoryMB": 22.75,
+     "generationMs": 521.8,
+     "surfaceLayers": 8,
+     "timingsMs": {
+      "markings": 0,
+      "surfaces": 326,
+      "ground": 178.1,
+      "water": 9.7,
+      "trim": 7.7
+     },
+     "keys": [
+      "road",
+      "sidewalk",
+      "parkingLot",
+      "grass",
+      "dirt",
+      "sand",
+      "land",
+      "kerb",
+      "kerbPainted",
+      "concrete",
+      "water",
+      "glassStorefront",
+      "glassTinted",
+      "metalPainted",
+      "metalGalvanised",
+      "metalAnodised",
+      "buildingMerged"
+     ]
+    },
+    "population": {
+     "pedsAlive": 0,
+     "pedsInFrustum": 0,
+     "trafficFleet": null,
+     "trafficAlive": null,
+     "trafficInFrustum": 0,
+     "fleetGlow": null,
+     "parkedFilled": 30,
+     "parkedPool": 30,
+     "parkedPerShell": [
+      8,
+      7,
+      15
+     ],
+     "parkedShells": 3,
+     "parkedTrianglesDrawn": 36540,
+     "trees": 245,
+     "treeSpecies": {
+      "sabal": 130,
+      "queen": 104,
+      "oak": 11
+     },
+     "propCount": 7385,
+     "frustumWorks": true
+    }
+   },
+   "run": "cap-fivepoints-dusk-night.log"
+  }
+ ]
+}
