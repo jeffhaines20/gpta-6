@@ -1,0 +1,147 @@
+{
+ "frames": [
+  {
+   "bi": 76,
+   "edge": 0,
+   "len": 79.9,
+   "recipe": "bayTower",
+   "h": 35.2,
+   "span": 40,
+   "standoff": 22,
+   "hfov": 84.5,
+   "street": true,
+   "clear": {
+    "clear": 0,
+    "insideOf": 71
+   },
+   "cam": [
+    -61.576619704164,
+    1.75,
+    -70.86917723073933
+   ],
+   "tgt": [
+    -46.515,
+    3.5,
+    -86.905
+   ],
+   "fov": 54.167101728737336,
+   "lots": [
+    {
+     "s0": 11.6,
+     "w": 14,
+     "par": 0.95,
+     "head": 3.34,
+     "door": true,
+     "awn": true
+    },
+    {
+     "s0": 25.6,
+     "w": 13.3,
+     "par": 0.95,
+     "head": 3.34,
+     "door": true,
+     "awn": false
+    },
+    {
+     "s0": 38.9,
+     "w": 14,
+     "par": 0.95,
+     "head": 3.34,
+     "door": false,
+     "awn": true
+    },
+    {
+     "s0": 52.9,
+     "w": 14,
+     "par": 0.95,
+     "head": 3.34,
+     "door": true,
+     "awn": false
+    }
+   ]
+  },
+  {
+   "bi": 76,
+   "edge": 2,
+   "len": 78.4,
+   "recipe": "bayTower",
+   "h": 35.2,
+   "span": 40,
+   "standoff": 22,
+   "hfov": 84.5,
+   "street": true,
+   "clear": {
+    "clear": 9.165831942363829,
+    "insideOf": null
+   },
+   "cam": [
+    69.7995881037926,
+    1.75,
+    -75.91462267070143
+   ],
+   "tgt": [
+    47.8,
+    3.5,
+    -75.78
+   ],
+   "fov": 54.167101728737336,
+   "lots": [
+    {
+     "s0": 13.5,
+     "w": 12.2,
+     "par": 0.95,
+     "head": 3.34,
+     "door": false,
+     "awn": true
+    },
+    {
+     "s0": 25.7,
+     "w": 13.7,
+     "par": 0.95,
+     "head": 3.34,
+     "door": true,
+     "awn": true
+    },
+    {
+     "s0": 39.5,
+     "w": 11.5,
+     "par": 0.95,
+     "head": 3.34,
+     "door": true,
+     "awn": false
+    },
+    {
+     "s0": 51,
+     "w": 13.7,
+     "par": 0.95,
+     "head": 3.34,
+     "door": true,
+     "awn": false
+    }
+   ]
+  }
+ ],
+ "results": [
+  {
+   "b": 76,
+   "tod": "noon",
+   "file": "docs/shots/afterB-elev76e0-noon.png",
+   "triangles": 607420,
+   "drawCalls": 196,
+   "near": 16,
+   "chunks": 83,
+   "peds": 0
+  },
+  {
+   "b": 76,
+   "tod": "noon",
+   "file": "docs/shots/afterB-elev76e2-noon.png",
+   "triangles": 579220,
+   "drawCalls": 166,
+   "near": 16,
+   "chunks": 85,
+   "peds": 0
+  }
+ ],
+ "errors": []
+}

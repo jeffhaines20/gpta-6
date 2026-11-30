@@ -34,9 +34,11 @@
 // from data/district.json, which tools/bake/fictionalize.mjs already replaced.
 
 import * as THREE from '../vendor/three.module.min.js';
+import { KerbFace } from './kerb.js';
 import {
   hash32, rng, seedOf, edgesOf, facingEdges, TRIM, box, awningFrame,
-  AWNING_SEGS, awningProfile,
+  AWNING_SEGS, awningProfile, lotPlanFor,
+  storefrontBays, impliedBayStates, TRIM_NONE, TRIM_DIM, TRIM_LIT,
   buildingStyle as facadeStyle,
 } from './facades.js';
 
@@ -128,6 +130,102 @@ export const SIGN_EMISSIVE = { noon: 0, golden: 430, dusk: 430, night: 7.4 };
 // return, and a sign facing a 34,470 lux sun is being lit for real. Leaving it on
 // would double-count the one hour of the cycle where the cheat is least needed.
 export const STREET_EMISSIVE = { noon: 0, golden: 0, dusk: 150, night: 1.15 };
+
+// The pavement pool a lit shopfront throws, in RADIANCE, before exposure.
+//
+// This is not an emissiveIntensity: spillMaterial is a MeshBasicMaterial, so
+// what it writes into the HDR target is colour x vertex colour x map, and the
+// composite then multiplies by the hour's exposure and runs ACES exactly as it
+// does for every other surface. So the number here is scene radiance in the same
+// units daynight.js's presets are written in, and it survives the tonemap the
+// same way the shopfront's own emissive does.
+//
+// NIGHT, and why not more. A well-exposed mid-tone at night sits near ACES input
+// 0.18, and night exposure is 1/5.378, so mid-grey is about 0.97 of radiance.
+// Lamp-lit pavement is well under that. 0.28 at the wall line puts the brightest
+// texel of the pool at 29% of a mid-tone -- a pool you can see the shape of, not
+// a second sun. The measured near/far ratio it produces is in the commit.
+//
+// DUSK IS THE SAME NUMBER, not a second decision. SIGN_EMISSIVE runs 430 at dusk
+// against 7.4 at night, a ratio of 58.1, which after the two exposures
+// (1/1947 and 1/5.378) is the same texel arriving one sixth as strong at dusk as
+// at night. Multiplying the night radiance by that same 58.1 gives a spill that
+// stands in exactly the same relation to the shop lighting at both hours, so the
+// pair cannot be right at one and wrong at the other for a reason this table
+// hides. It is written as the arithmetic rather than as 16.3 so the tie is
+// visible: change SPILL_NIGHT and dusk follows.
+//
+// NOON AND GOLDEN ARE ZERO, and that zero is the daylight PROOF, exactly as
+// TRIM_EMISSIVE's is. An additive material whose colour is black adds nothing,
+// so a lit tenancy and a dark one differ in nothing a daylight frame can sample
+// and the whole change is invisible before dusk. It is also why the mesh is
+// still submitted rather than hidden: a hidden mesh is a second state to get
+// wrong, and 1,428 triangles of black additive is 8 microseconds of fill.
+export const SPILL_NIGHT = 0.28;
+export const SPILL_EMISSIVE = {
+  noon: 0, golden: 0, dusk: SPILL_NIGHT * (430 / 7.4), night: SPILL_NIGHT,
+};
+
+// The awning soffit rides the SAME level table, and this is what it has to be
+// multiplied by to stand in the right relation to the pavement.
+//
+// THE FORM FACTOR. Both terms are E(d) for the same strip source (see
+// spillFalloff). The pavement's brightest sample is 0.65 m out from the glass;
+// the soffit's is 0.35 m out along the canopy but 2.4 m up, so what matters is
+// the slant range, about hypot(0.35, 2.4) = 2.43 m. stripE(0.65) = 0.519 against
+// stripE(2.43) = 0.130 -- but the soffit's receiver cosine is far better than the
+// pavement's, because the strip source faces the street and the soffit looks
+// along it rather than down at it. The two effects together land near 0.55: an
+// awning soffit gets about half what the pavement at the wall line gets.
+//
+// AND THEN THE TINT TAKES ANOTHER 0.65, WHICH I DOUBLE-COUNTED FIRST. The
+// pavement's vertex tint is SPILL_HUE alone, luma 0.598. The soffit's is
+// SPILL_HUE times the FABRIC's own colour, luma 0.389 -- because unlike the
+// pavement decal, the soffit glow stands in for light REFLECTED off a coloured
+// cloth and has to carry that cloth's reflectance. 0.389 / 0.598 = 0.65. Shipping
+// 0.55 on top of that put the soffit at 0.36 of the pavement, not 0.55, and it
+// measured a x1.11 lift where the arithmetic predicted more. Dividing it out:
+// 0.55 / 0.65 = 0.85.
+//
+// IT IS STILL A SMALL TERM AND THAT IS THE HONEST ANSWER, not a level to keep
+// raising until it shows. Measured, an UNLIT awning soffit at night is not black:
+// 0.0148 in linear display units against the unlit pavement's 0.0105 and the
+// sky's 0.0076. It is already lit, by the district's interreflection and by the
+// street lamps, to about the level of the ground. Half the pavement's irradiance
+// added to that is a lift of roughly a sixth, and the way it reads is as WARMTH
+// rather than as brightness -- which is why tools/shop-spill.mjs measures the
+// soffit's (R-B)/luma as well as its level.
+export const SOFFIT_GAIN = 0.85;
+
+// How far out from the wall the pool reaches, and how high off the pad it sits.
+// Declared up here rather than beside spillPatch() because the atlas painter
+// reads the reach too, and the atlas is built the first time anything asks for a
+// cell -- which is before the geometry helpers are ever called.
+//
+// REACH. 2.6 m is not a look: it is what the pavement will take. kerb.js's
+// section runs to o = 2.74 m outboard of the road ribbon and streetfurniture.js
+// stands its kerb-line props at w/2 + 2.85, and kerb.js measured 96.2% of
+// stations with at least 2.85 m between the road edge and the nearest footprint
+// (p5 = 3.46 m). The profile is windowed to zero over the last 28% of it, so on
+// a p5 pavement the pool has faded before the kerb rather than being cut by it.
+// It is NOT clipped to the pavement polygon - a pool that spills a little onto
+// the gutter is what one does - but it IS clipped to the free distance in front
+// of the shop, because that is a wall and not a gutter. See spillClearance().
+//
+// Y. The drawn land pad is at -0.050 (kerb.js's second datum, GROUND_DRAWN in
+// geom-audit) and the chunk paving sits ON it, so 8 mm of lift clears the paving
+// without floating. depthWrite is off and polygonOffset is on, so this number
+// decides nothing but z-fight margin -- and geom-audit's float test is over
+// PROPS, which a decal is not.
+export const SPILL_REACH = 2.6, SPILL_Y = -0.042;
+
+// The colour of shop light landing on brick pavers, LINEAR, as a vertex tint.
+// Taken from the shopfront's own emissive rather than invented: the pane's floor
+// band is sRGB (116,83,43) -> linear (0.1651, 0.0865, 0.0241), normalised
+// (1, 0.524, 0.146). The pavers then redden it further, which is not modelled --
+// the ground material multiplies nothing here, because this is ADDITIVE light,
+// not a reflectance. Stated so the next round knows the omission is deliberate.
+export const SPILL_HUE = [1, 0.524, 0.146];
 
 export const TIMES = ['noon', 'golden', 'dusk', 'night'];
 
@@ -255,6 +353,33 @@ const SCELL = {
 };
 
 const STRIPES = 10;
+
+// THE NIGHT-SPILL CELLS. Three 104 px cells that ride the tail of the stripe
+// shelf, which held ten stripes and four 32 px misc swatches in a 2048 px row:
+// 10*112 + 4*40 = 1,280 px used, 768 free, and three more stripe-sized cells
+// cost 336 of it. So the shop atlas is the SAME 2048 x 1664 it was and this
+// change adds no VRAM at all -- checked by generateSignageLibrary's own report,
+// which prints the atlas size and the utilisation.
+//
+//   spill   the pool a lit shopfront throws on the PAVEMENT.
+//   soffit  the light it throws on the underside of its own awning.
+//
+// Both are GREYSCALE PROFILES in the albedo layer and nothing else, because both
+// are drawn by ADDITIVE MeshBasicMaterials: the hour is the material's colour,
+// the tenancy's state and the fabric's colour are the vertex tint, and the cell
+// carries only the shape of the falloff.
+//
+// THE SOFFIT WAS AN EMISSIVE CELL FIRST AND THAT WAS WRONG, in a way that is
+// worth leaving written down because it very nearly shipped. Painting the glow
+// into the signage atlas's EMISSIVE layer meant the soffit quads had to sample a
+// new cell -- and a cell has an ALBEDO too. Plain canvas where the stripe used
+// to be is a change to 340 awning undersides AT NOON, where SIGN_EMISSIVE is 0
+// and the albedo is all there is. The whole point of this change is that it is
+// invisible before dusk, and the emissive route could not have that: one UV
+// addresses both layers. An additive quad LAID OVER the unchanged fabric has no
+// such coupling, costs 4 triangles an awning, and gets a runtime level as a
+// bonus -- which is what lets both halves of issue #45 be isolated from ONE page
+// load instead of four.
 const MISC = ['plateEdge', 'steel', 'darkVinyl', 'whiteEnamel'];
 const SMISC = ['bladeBack', 'signBack', 'postBand', 'darkVinyl'];
 export const REG_SIGNS = ['stop', 'doNotEnter', 'yield', 'noLeft'];
@@ -267,6 +392,7 @@ function memo(key, fn) {
   if (!cache.has(key)) cache.set(key, fn());
   return cache.get(key);
 }
+const memoHas = (key) => cache.has(key);
 function canvas(w, h) {
   const c = document.createElement('canvas');
   c.width = w; c.height = h;
@@ -872,6 +998,197 @@ function drawStripe(L, x, y, size, i, r) {
   patina(g, x, y, size, size, r, 0.05);
 }
 
+// ------------------------------------------------------ night spill: the cells
+//
+// Issue #45: at night the glazing is emissive and reads correctly, and NOTHING
+// ELSE IN THE BAY KNOWS. A lit shop threw no light on the pavement in front of
+// it and none on the soffit of its own awning, so a canopy over a bright window
+// was a black band and the shopfronts read as glowing rectangles pasted onto an
+// unlit street. facades.js buildTrimEmissive's `spill` comment states the limit
+// this lifts: "the public pavement beyond it is a different material ... putting
+// light on it would need either a real emitter - the pool is ten slots against
+// 1,228 lamps, so no - or a new quad per bay, which is triangles this budget does
+// not have". The quad is per TENANCY, not per bay, and only where a tenancy is
+// actually lit and has room in front of it: 714 quads, 1,428 triangles, priced
+// offline by tools/shop-spill.mjs --census.
+//
+// Both cells are painted from a level with its derivation written down, because
+// issue #46 was exactly the failure of setting one from the nearest bay:
+
+// Closed-with-the-light-on, as a fraction of open-and-trading. Same 0.42 the
+// facades trim atlas gives the recess in TRIM_DIM, so a dim shop's awning, its
+// recess and its pavement all step together instead of three ways.
+const SOFFIT_DIM = 0.42;
+
+function srgbByte(l) {
+  const c = l <= 0.0031308 ? 12.92 * l : 1.055 * Math.pow(l, 1 / 2.4) - 0.055;
+  return Math.max(0, Math.min(255, Math.round(c * 255)));
+}
+
+// How the pool falls off with distance from the wall, DERIVED rather than drawn.
+//
+// The first version of this was an authored curve, (1-t)^1.5 / (1 + 2.2t^2), and
+// it was wrong in a way worth recording: it fell 25x across the reach where the
+// arithmetic below falls 6.3x, so it painted a pool that stopped about a metre
+// from the shopfront. What it was missing is that the source is a TALL strip and
+// the receiver is a HORIZONTAL plane, and that geometry has a long tail.
+//
+// Treat the shopfront as a vertical strip of uniform luminance from the top of
+// the stallriser (SPILL_H0) to the shopfront head (SPILL_H1), and the pavement as
+// a horizontal plane. For a strip element at height h seen from a floor point at
+// horizontal distance d, r^2 = d^2 + h^2, the source's cosine is d/r and the
+// receiver's is h/r, so
+//
+//     E(d) = k integral_{h0}^{h1} d h / r^4 dh
+//          = (k d / 2) [ 1/(d^2 + h0^2) - 1/(d^2 + h1^2) ]
+//
+// which is the closed form below. It PEAKS about 0.4 m out from the glass and is
+// exactly zero in the plane of the glass -- a floor point directly under a window
+// sees that window edge-on. That is also, checked on the way, why facades.js
+// paints the recess THRESHOLD SLAB brighter at the wall line than at the glass:
+// it looked inverted and it is not. The slab was nearly reported as a bug.
+//
+// d is measured from the GLASS, and the decal starts at the WALL line, which is
+// SPILL_INSET further out: lotPlanFor draws the recess depth as 0.42 + r()*0.46,
+// so 0.65 m is its mean. The profile is then normalised to 1 at the wall line,
+// because the level lives in SPILL_EMISSIVE and not here.
+//
+// THE TAIL IS TRUNCATED AND THAT IS A COMPROMISE, stated rather than hidden. The
+// closed form is still at 0.25 of peak at the far end of a 2.6 m reach, and a
+// decal that ends at 0.25 has a visible straight edge across the pavement. So the
+// last 28% of the reach is windowed to zero. The cost is that the pool is
+// physically short by about a metre; the alternative is a rectangle you can see
+// the corner of, which is worse and is the thing every decal gets wrong.
+const SPILL_H0 = 0.42, SPILL_H1 = 3.6, SPILL_INSET = 0.65;
+function stripE(d) {
+  return 0.5 * d * (1 / (d * d + SPILL_H0 * SPILL_H0) - 1 / (d * d + SPILL_H1 * SPILL_H1));
+}
+export function spillFalloff(t) {
+  const e = stripE(SPILL_INSET + t * SPILL_REACH) / stripE(SPILL_INSET);
+  const w = Math.max(0, Math.min(1, (1 - t) / 0.28));
+  return e * w * w * (3 - 2 * w);
+}
+
+// How the awning soffit's glow falls off from the wall to the hem.
+//
+// Same closed form the pavement uses, and for the same reason: the source is a
+// tall strip and the receiver is a plane it looks along. The receiver here is
+// the underside of the canopy at about 3.9 m, so the strip is BELOW it rather
+// than beside it and the distance that matters runs along the projection. Taken
+// with the same E(d) shape, measured from the glass, and normalised at the wall
+// end. It reaches zero AT the hem, because a bright last texel row would draw a
+// line down the leading edge of every awning in the district.
+//
+// t = 0 at the WALL, 1 at the hem.
+//
+// WHICH CANVAS ROW IS THE WALL, and it is NOT the same answer as the pavement
+// cell's. That asymmetry is the trap, and this comment is the guard.
+//
+//   uvOf     v0 is the cell's BOTTOM canvas row, v1 its TOP.
+//   awning() `sr` gives arc position s the v-coordinate v1 + (v0 - v1)(1 - s).
+//            s = 0 is the WALL and lands on v0, the canvas BOTTOM. s = 1 is the
+//            hem and lands on v1, the canvas TOP.
+//   spillPatch  lists its corners far-pair first, so the WALL pair takes v1 --
+//            the canvas TOP. The opposite way round.
+//
+// So drawSpill paints its bright end at canvas row 0 and drawSoffit paints its
+// bright end at canvas row N-1. I got this wrong first and painted both the same
+// way, which put the awning's brightest texels along the HEM: a bright line down
+// the leading edge of every lit canopy and darkness where the light actually
+// comes from. It is invisible to the capture, too - the same energy redistributed
+// still moves the soffit's median by about as much - so no measurement would have
+// caught it. It was found by re-deriving the mapping on paper.
+export function soffitFalloff(t) {
+  const d = 0.35 + t * 1.3;                       // 1.3 m of projection
+  const e = stripE(d) / stripE(0.35);
+  return e * (1 - t);
+}
+
+/**
+ * The glow on the underside of an awning over a lit shop, as a greyscale decal.
+ *
+ * Read by the same additive material family as the pavement pool. The ALBEDO is
+ * a profile and the emissive and rm are flat, so this cell can never change what
+ * a daylight frame draws: the material's colour is 0 at noon and golden.
+ */
+function drawSoffit(L, x, y, size) {
+  const N = 52, step = size / N;
+  for (let j = 0; j < N; j++) {
+    // ROW N-1 IS THE WALL, row 0 the hem. See soffitFalloff's header: the awning
+    // maps arc position 0 (the wall) onto v0, which uvOf puts at the BOTTOM of
+    // the canvas cell. drawSpill is the other way round and says so.
+    const t = 1 - (j + 0.5) / N;
+    const along = soffitFalloff(t);
+    for (let i = 0; i < N; i++) {
+      const u = (i + 0.5) / N;
+      // A soffit is bounded by its own side cheeks, so it does not round off
+      // across the awning the way a pavement pool does -- but the last few
+      // centimetres are in the cheek's own shade, so the taper is short and
+      // constant rather than widening with distance.
+      const edge = Math.min(1, Math.min(u, 1 - u) / 0.07);
+      const b = srgbByte(along * edge * edge * (3 - 2 * edge));
+      L.al.g.fillStyle = `rgb(${b},${b},${b})`;
+      L.al.g.fillRect(x + i * step, y + j * step, step + 1, step + 1);
+    }
+  }
+  blackGutter(L, x, y, size);
+}
+
+/**
+ * The pool a lit shopfront throws on the pavement, as a greyscale decal.
+ *
+ * Read by an ADDITIVE MeshBasicMaterial, so this cell is a PROFILE and nothing
+ * else: the hour is spillMaterial's colour, the tenancy's state and the shop
+ * light's warmth are the vertex tint. That split is what lets one 104 px cell
+ * serve 728 tenancies and lets a harness sweep the level at runtime without
+ * repainting an atlas.
+ *
+ * v: the cell's TOP row is at the WALL LINE, the bottom row at the far end of
+ * the reach (SPILL_REACH metres out). u: across the tenancy.
+ *
+ * The horizontal taper WIDENS with distance on purpose. A rectangle of light
+ * with parallel sides reads as a projected slide; a real pool off a shop window
+ * is widest at the glass and rounds off as it runs out, because the far end of
+ * it is lit by a source it can only see obliquely.
+ */
+function drawSpill(L, x, y, size) {
+  const N = 52, step = size / N;
+  for (let j = 0; j < N; j++) {
+    // ROW 0 IS THE WALL here, the opposite of drawSoffit, because spillPatch
+    // lists its far corners first and so gives the wall pair v1. Both are
+    // derived in soffitFalloff's header.
+    const t = (j + 0.5) / N;                     // 0 at the wall, 1 at the reach
+    const along = spillFalloff(t);
+    for (let i = 0; i < N; i++) {
+      const u = (i + 0.5) / N;
+      const edge = Math.min(u, 1 - u) / (0.09 + 0.34 * t);
+      const e = Math.min(1, edge);
+      const across = e * e * (3 - 2 * e);         // smoothstep, so no hard end
+      const b = srgbByte(along * across);
+      L.al.g.fillStyle = `rgb(${b},${b},${b})`;
+      L.al.g.fillRect(x + i * step, y + j * step, step + 1, step + 1);
+    }
+  }
+  blackGutter(L, x, y, size);
+}
+
+// A BLACK gutter, not plateFill's own colour. plateFill fills the gutter with
+// the plate's colour so a coarse mip degrades to "the sign's own colour"; for an
+// ADDITIVE cell the equivalent is black, so a coarse mip degrades to "no light"
+// rather than to a neighbouring stripe's gold bleeding across the pavement.
+function blackGutter(L, x, y, size) {
+  const p = PAD;
+  for (const [gx, gy, gw, gh] of [[x - p, y - p, size + p * 2, p], [x - p, y + size, size + p * 2, p],
+    [x - p, y, p, size], [x + size, y, p, size]]) {
+    L.al.g.fillStyle = '#000';
+    L.al.g.fillRect(gx, gy, gw, gh);
+  }
+  L.rm.g.fillStyle = rmColor(1, 0);
+  L.rm.g.fillRect(x - p, y - p, size + p * 2, size + p * 2);
+  L.em.g.fillStyle = '#000';
+  L.em.g.fillRect(x - p, y - p, size + p * 2, size + p * 2);
+}
+
 function drawMisc(L, key, x, y, size) {
   const map = {
     plateEdge: ['#2a2d33', 0.45, 0.4],
@@ -907,17 +1224,32 @@ export function splitStreetName(name) {
   return { prefix, body, suffix };
 }
 
-// Three municipal colourways, assigned by name hash. Real cities colour blades by
-// district; one colour everywhere is flatter than the world it sits in.
+// Three municipal colourways. Real cities colour blades by district; one colour everywhere is flatter
+// than the world it sits in.
+//
+// A COLOURWAY BELONGS TO A POST, NOT TO A NAME (#134's review). This was `hash32('plate', name)` per
+// blade, so the two blades on one post took two colours whenever their names hashed apart -- 73 of the
+// district's 108 posts, and the reviewer's "the two blades on one post differ in colour". No city
+// colours the two halves of one corner sign differently. So a post takes the colourway of the street
+// on its UPPER blade, which bladePick makes the junction's widest, and the lower blade is drawn in it:
+// a junction reads one colour and a street that carries its junctions keeps it along its length. It is
+// hashed on `streetKey`, not on the name, because the upper blade at a junction where a street changes
+// half ("N LEMON" / "S LEMON") names whichever half the post stands on, and the two halves are one
+// street. The atlas therefore holds a cell per (name, colourway) the plan USES, not one per name; see
+// bladeCells.
 const BLADE_PLATES = [
   { bg: '#1d5237', fg: '#f2f4ef' },   // Sarasota municipal green
   { bg: '#1b4256', fg: '#eef4f6' },   // bayfront teal
   { bg: '#4d2028', fg: '#f4ece6' },   // historic core maroon
 ];
 
-function drawStreetBlade(L, x, y, w, h, name) {
+/** The colourway a post whose upper blade names `name` is drawn in: an index into BLADE_PLATES. */
+export function bladePlate(name) { return hash32('plate', streetKey(name)) % BLADE_PLATES.length; }
+
+function drawStreetBlade(L, x, y, w, h, name, plateIdx) {
   const g = L.al.g, e = L.em.g;
-  const plate = BLADE_PLATES[hash32('plate', name) % BLADE_PLATES.length];
+  const plate = BLADE_PLATES[plateIdx];
+  if (!plate) throw new Error(`signage: no blade colourway ${plateIdx} for "${name}"`);
   plateFill(L, x, y, w, h, plate.bg, 0.44, 0.12);
   const { prefix, body, suffix } = splitStreetName(name);
   g.save(); e.save();
@@ -1182,6 +1514,17 @@ function buildShopAtlas() {
   // 32 px squares would cost 40 px of atlas for 4096 texels of content.
   for (let i = 0; i < STRIPES; i++) p.add(`stripe:${i}`, ...CELL.stripe);
   for (const k of MISC) p.add(`misc:${k}`, ...CELL.misc);
+  // AFTER the misc swatches, not before them. The shelf packer lays cells out in
+  // call order, so inserting these two ahead of `misc` slid every misc cell 224
+  // px to the right -- which changes the UV rect of misc:plateEdge, which every
+  // awning frame, bracket and plate edge in the district addresses. The painted
+  // content is identical either way and no frame would look different, but the
+  // opaque signage buffer stops hashing the same, and "the daylight frame is
+  // untouched" then rests on an argument instead of on a checksum. Appended, the
+  // hash matches the baseline byte for byte: 97,812 verts, 48,906 triangles,
+  // sha256 32911b92f02f5f0062375ae1cf3b42fd, before and after.
+  p.add('soffit:0', ...CELL.stripe);
+  p.add('spill:0', ...CELL.stripe);
   const H = p.finish();
 
   const L = layers(SHOP_W, H);
@@ -1212,13 +1555,19 @@ function buildShopAtlas() {
     const c = p.rects.get(`misc:${k}`);
     drawMisc(L, k, c.x, c.y, c.w);
   }
+  {
+    const c = p.rects.get('soffit:0');
+    drawSoffit(L, c.x, c.y, c.w);
+    const d = p.rects.get('spill:0');
+    drawSpill(L, d.x, d.y, d.w);
+  }
   return { L, packer: p, W: SHOP_W, H };
 }
 
-function buildStreetAtlas(streetNames) {
+function buildStreetAtlas(streetNames, cells) {
   const names = streetNames.slice();
   const p = new ShelfPacker(STREET_W, PAD);
-  for (let i = 0; i < names.length; i++) p.add(`street:${i}`, ...SCELL.blade);
+  for (let i = 0; i < cells.length; i++) p.add(`street:${i}`, ...SCELL.blade);
   p.newShelf();
   // reg and tall are the same cell height, so they share a shelf; breaking
   // between them would cost a whole 136 px row for four signs.
@@ -1235,15 +1584,15 @@ function buildStreetAtlas(streetNames) {
   L.em.g.fillStyle = '#000'; L.em.g.fillRect(0, 0, STREET_W, H);
   L.rm.g.fillStyle = rmColor(0.5, 0.4); L.rm.g.fillRect(0, 0, STREET_W, H);
 
-  names.forEach((name, i) => {
+  cells.forEach(([name, plate], i) => {
     const c = p.rects.get(`street:${i}`);
-    drawStreetBlade(L, c.x, c.y, c.w, c.h, name);
+    drawStreetBlade(L, c.x, c.y, c.w, c.h, name, plate);
   });
   for (const k of REG_SIGNS) { const c = p.rects.get(`reg:${k}`); drawRegulatory(L, k, c.x, c.y, c.w, c.h); }
   for (const k of TALL_SIGNS) { const c = p.rects.get(`reg:${k}`); drawTallSign(L, k, c.x, c.y, c.w, c.h); }
   for (const k of WIDE_SIGNS) { const c = p.rects.get(`reg:${k}`); drawWideSign(L, k, c.x, c.y, c.w, c.h); }
   for (const k of SMISC) { const c = p.rects.get(`misc:${k}`); drawMisc(L, k, c.x, c.y, c.w); }
-  return { L, packer: p, W: STREET_W, H, names };
+  return { L, packer: p, W: STREET_W, H, names, cells };
 }
 
 // ------------------------------------------------------------------- textures
@@ -1263,6 +1612,9 @@ function toTexture(c, srgb) {
 
 /** Names baked into the street atlas. Callers pass district.json's streetNames. */
 let streetNameList = null;
+/** The (name, colourway) blade cells it bakes, from bladeCells(plan); null bakes each name in its own. */
+let streetCellList = null;
+const cellKey = (name, plate) => `${name}\u0001${plate}`;
 
 /**
  * The shop atlas: every business wordmark, valance, blade, mark and awning
@@ -1284,23 +1636,55 @@ export function shopAtlas() {
 }
 
 /**
- * The street atlas: one blade per invented street name plus the regulatory set.
+ * The street atlas: a blade cell per (name, colourway) the plan uses, plus the regulatory set.
  *
  * @param {string[]} [names]  invented street names; only read on first call
+ * @param {Array<[string, number]>} [cells]  bladeCells(plan); only read on first call. Without it each
+ *   name is baked once, in the colourway its own street would give a post (a lab, a tool).
  */
-export function streetAtlas(names) {
+export function streetAtlas(names, cells) {
   if (names && !streetNameList) streetNameList = dedupe(names);
-  return memo('atlas:street', () => {
-    const a = buildStreetAtlas(streetNameList ?? FALLBACK_STREETS);
+  const built = memoHas('atlas:street');
+  if (cells && !streetCellList && !built) streetCellList = dedupeCells(cells);
+  const a = memo('atlas:street', () => {
+    const list = streetNameList ?? FALLBACK_STREETS;
+    const cellList = streetCellList ?? list.map((n) => [n, bladePlate(n)]);
+    const b = buildStreetAtlas(list, cellList);
     return {
-      map: toTexture(a.L.al.c, true),
-      emissiveMap: toTexture(a.L.em.c, true),
-      rmMap: toTexture(a.L.rm.c, false),
-      rects: a.packer.rects, W: a.W, H: a.H, util: a.packer.utilisation,
-      names: a.names, index: new Map(a.names.map((n, i) => [n, i])),
-      canvases: a.L,
+      map: toTexture(b.L.al.c, true),
+      emissiveMap: toTexture(b.L.em.c, true),
+      rmMap: toTexture(b.L.rm.c, false),
+      rects: b.packer.rects, W: b.W, H: b.H, util: b.packer.utilisation,
+      names: b.names, index: new Map(b.names.map((n, i) => [n, i])),
+      cells: b.cells, cellIndex: new Map(b.cells.map(([n, pl], i) => [cellKey(n, pl), i])),
+      canvases: b.L,
     };
   });
+  // Cells handed over AFTER the atlas was baked are a wiring error, not a request: the blade they
+  // were for would come out in a cell that does not exist. Say so rather than drop them.
+  if (cells && built) {
+    const missing = cells.filter(([n, pl]) => !a.cellIndex.has(cellKey(n, pl)));
+    if (missing.length) {
+      throw new Error(`signage: the street atlas was baked before its blade cells were known; ` +
+        `${missing.length} missing, e.g. "${missing[0][0]}" in colourway ${missing[0][1]}`);
+    }
+  }
+  return a;
+}
+
+/** The (name, colourway) cells a plan's blades need, once each: what streetAtlas must bake. */
+export function bladeCells(plan) {
+  const out = [];
+  for (const b of plan.blades) {
+    for (const nm of b.names.slice(0, 2)) if (nm) out.push([nm, b.plate ?? bladePlate(nm)]);
+  }
+  return dedupeCells(out);
+}
+
+function dedupeCells(cells) {
+  const seen = new Map();
+  for (const [n, pl] of cells) if (!seen.has(cellKey(n, pl))) seen.set(cellKey(n, pl), [n, pl]);
+  return [...seen.values()].sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : a[1] - b[1]));
 }
 
 function dedupe(list) {
@@ -1336,6 +1720,81 @@ export function signMaterial({ time = 'night' } = {}) {
   return m;
 }
 
+/**
+ * The pavement pool, and the one material in this file that is not opaque.
+ *
+ * ADDITIVE, not translucent. A pool of light on a pavement adds to what the
+ * pavement already reflects; it does not replace it, and an alpha-blended decal
+ * would erase the paver bond and the slab variation under it. Additive is also
+ * order-independent, which is what lets the whole district ship as ONE mesh with
+ * no sorting: +1 draw call, not +1 per bucket.
+ *
+ * MeshBasicMaterial because the quad is not a surface to be lit -- it IS the
+ * light. A MeshStandardMaterial here would have the pool respond to the sun,
+ * take a shadow, and cost a lighting evaluation to produce a value the lights
+ * must not touch.
+ *
+ * depthWrite false and polygonOffset for the reason roadMarkings has both: it
+ * lies 8 mm over paving that is itself 8 mm over the pad, and it must occlude
+ * nothing at all.
+ *
+ * fog FALSE, and this one is a trap rather than a preference. three's fog is
+ * mix(colour, fogColour, f) applied to the fragment, and under ADDITIVE blending
+ * that adds fogColour * f everywhere the decal is - including the black three
+ * quarters of the cell that are supposed to add nothing. The whole rectangle
+ * would light up as a grey slab on the pavement, brighter the further away it
+ * is, which is precisely the "glowing rectangle pasted on the street" this
+ * change exists to remove. It costs nothing to be right about here: the district
+ * runs a PostStack, so daynight.js sets scene.fog = null and this flag is inert
+ * in the shipped path - but labs/materials has no post stack and does get a
+ * FogExp2, and a decal that is correct only on some pages is a defect waiting
+ * for a page.
+ */
+export function spillMaterial({ time = 'night' } = {}) {
+  const m = memo('mat:spill', () => additiveGlow(true));
+  setSignageTime(time);
+  return m;
+}
+
+/**
+ * The awning-soffit glow. A SECOND material of the same family, and the second
+ * one is not an accident.
+ *
+ * One material would be one draw call and would also mean one colour, and the
+ * two halves of issue #45 have to be separable AT RUNTIME or the four arms of
+ * the capture (neither / pavement only / soffit only / both) cost four page
+ * loads instead of one. On SwiftShader that is the difference between a
+ * forty-minute run and a three-hour one, and a capture that takes three hours is
+ * a capture that gets run once with the wrong camera. Measured cost of the
+ * second call: the smoke run reads 131-137 draw calls at the four hours against
+ * a warn line of 275.
+ *
+ * polygonOffset here too. The glow quads are 50 mm BELOW the fabric in world Y,
+ * which is unambiguous for a surface you are always under, but the barrel is
+ * seen nearly edge-on from the street and depth separation there is a fraction
+ * of the offset. See awning() for the two offsets that were tried first, both of
+ * which left the glow behind the cloth and measured EXACTLY ZERO.
+ */
+export function soffitMaterial({ time = 'night' } = {}) {
+  const m = memo('mat:soffit', () => additiveGlow(true));
+  setSignageTime(time);
+  return m;
+}
+
+function additiveGlow(depthBias) {
+  return new THREE.MeshBasicMaterial({
+    map: shopAtlas().map,
+    color: 0x000000,
+    blending: THREE.AdditiveBlending,
+    transparent: true, depthWrite: false,
+    side: THREE.DoubleSide,
+    ...(depthBias
+      ? { polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -6 }
+      : {}),
+    vertexColors: true, fog: false,
+  });
+}
+
 /** The single material for all street and regulatory signage. */
 export function streetSignMaterial({ time = 'night', names } = {}) {
   const m = memo('mat:street', () => {
@@ -1361,14 +1820,33 @@ export function streetSignMaterial({ time = 'night', names } = {}) {
  * table row. Adding the 'golden' preset is what made that reachable.
  */
 export function setSignageTime(time) {
-  if (!(time in SIGN_EMISSIVE) || !(time in STREET_EMISSIVE)) {
+  if (!(time in SIGN_EMISSIVE) || !(time in STREET_EMISSIVE) || !(time in SPILL_EMISSIVE)) {
     throw new Error(`signage has no emissive level for time of day: ${time}`);
   }
   const s = cache.get('mat:sign');
   if (s) { s.emissiveIntensity = SIGN_EMISSIVE[time]; s.needsUpdate = true; }
   const t = cache.get('mat:street');
   if (t) { t.emissiveIntensity = STREET_EMISSIVE[time]; t.needsUpdate = true; }
+  spillTime = time;
+  applySpillLevel();
 }
+
+// Both glow materials' levels, and the two scales that isolate them. The scales
+// exist so the whole before/after matrix comes out of ONE page load; setting
+// both to 0 is the "before" arm with every triangle still in the scene, which
+// is what the budget arm wants to price.
+let spillTime = 'night', spillScale = 1, soffitScale = 1;
+function applySpillLevel() {
+  const a = cache.get('mat:spill');
+  if (a) a.color.setScalar(SPILL_EMISSIVE[spillTime] * spillScale);
+  const b = cache.get('mat:soffit');
+  if (b) b.color.setScalar(SPILL_EMISSIVE[spillTime] * soffitScale);
+}
+/** Multiply the pavement pool. 1 is the shipped level; 0 is off. */
+export function setSpillScale(k) { spillScale = k; applySpillLevel(); }
+/** Multiply the awning-soffit glow. 1 is the shipped level; 0 is off. */
+export function setSoffitScale(k) { soffitScale = k; applySpillLevel(); }
+export function spillScaleOf() { return { spill: spillScale, soffit: soffitScale }; }
 
 /**
  * Generate everything up front behind the loading screen and report the cost.
@@ -1377,11 +1855,11 @@ export function setSignageTime(time) {
  *
  * @param {{streetNames?: string[]}} opts  values of district.json's streetNames
  */
-export function generateSignageLibrary({ streetNames } = {}) {
+export function generateSignageLibrary({ streetNames, bladeCells: cells } = {}) {
   const t0 = performance.now();
   const shop = shopAtlas();
   const tShop = performance.now();
-  const street = streetAtlas(streetNames);
+  const street = streetAtlas(streetNames, cells);
   const t1 = performance.now();
   const mb = (w, h) => +((w * h * 4) / 1048576).toFixed(2);
   return {
@@ -1390,7 +1868,7 @@ export function generateSignageLibrary({ streetNames } = {}) {
     streetMs: +(t1 - tShop).toFixed(1),
     shop: { w: shop.W, h: shop.H, cells: shop.rects.size, util: +(shop.util * 100).toFixed(1) },
     street: { w: street.W, h: street.H, cells: street.rects.size, util: +(street.util * 100).toFixed(1),
-              names: street.names.length },
+              names: street.names.length, blades: street.cells.length },
     businesses: BUSINESSES.length,
     // Albedo full res, emissive half (a quarter of the texels), rm quarter (a
     // sixteenth) — a glow and a material mask carry no high-frequency detail
@@ -1422,11 +1900,20 @@ export function streetRect(kind, key) {
   return uvOf(r, a.W, a.H);
 }
 
-/** UV rect for a named street's blade; falls back to the first blade. */
-export function streetNameRect(name) {
+/**
+ * UV rect for a named street's blade in a colourway (default: the one its own street gives a post).
+ * An unbaked NAME falls back to the first blade, as it always has, and every caller gates on
+ * hasStreetName first. A baked name in a colourway the atlas does not hold is a wiring error -- the
+ * atlas was primed without the plan's bladeCells -- and throws, because the fallback would draw the
+ * blade confidently in the wrong colour or with the wrong name.
+ */
+export function streetNameRect(name, plate = bladePlate(name)) {
   const a = streetAtlas();
-  const i = a.index.has(name) ? a.index.get(name) : 0;
-  return streetRect('street', i);
+  const i = a.cellIndex.get(cellKey(name, plate));
+  if (i !== undefined) return streetRect('street', i);
+  if (!a.index.has(name)) return streetRect('street', 0);
+  throw new Error(`signage: no blade cell for "${name}" in colourway ${plate}; ` +
+    `prime streetAtlas with bladeCells(plan) before building the blades`);
 }
 
 /** Is a street name present in the baked atlas? */
@@ -1510,7 +1997,20 @@ export function signPanel(c, rt, up, w, h, rect, pos, nrm, uv, idx, opts = {}) {
     //
     // Callers that genuinely want art on both sides (a hanging blade read from
     // either side of a street) pass backRect explicitly.
-    const back = opts.backRect ?? (opts.mirror ? rect : [rect[2], rect[1], rect[0], rect[3]]);
+    // The default back is the FRONT's own rect, not the u-swapped one.
+    //
+    // Swapping u looks like the right way to turn artwork around and is exactly
+    // backwards. The back face's positions already run the other way, so its u
+    // axis already points along the back viewer's right; swapping the rect on top
+    // of that reverses it again and mirrors the lettering. tools/sign-orient.mjs
+    // measures both: with the old default one face of every double-sided panel
+    // read `mir`, with this one both read `fwd`.
+    //
+    // Callers that want a genuinely blank back still pass backRect (postSign
+    // passes signBack) -- the shop atlas has no back cell, and a shop blade
+    // really is lettered on both faces. So is a street-name blade, which passed
+    // bladeBack until #134 and now passes its own name.
+    const back = opts.backRect ?? q;
     quad(pos, nrm, uv, idx, P(1, -1), P(-1, -1), P(-1, 1), P(1, 1),
       [-n[0], -n[1], -n[2]], back, opts.col, opts.tint);
   }
@@ -1574,7 +2074,7 @@ export function signBox(cx, cy, cz, sx, sy, sz, rect, pos, nrm, uv, idx, opts = 
 // while the reversed name a critic actually read off the frame was drawn by the
 // awning VALANCE. Four wrong guesses; the probe that enumerated which emitter
 // carries which business took two minutes and would have saved all of them.
-function orientRect(e, rect) {
+export function orientRect(e, rect) {
   const cross = e.tx * e.nz - e.tz * e.nx;
   return cross < 0 ? [rect[2], rect[1], rect[0], rect[3]] : rect;
 }
@@ -1705,13 +2205,60 @@ export function awning(e, s0, s1, head, stripeRect, valanceRect, sign, trim, opt
       [B.p1[0], B.y, B.p1[1]], [B.p0[0], B.y, B.p0[1]],
       [-nm[0], -nm[1], -nm[2]], sr(A, B), col, t);
   }
+  // ISSUE #45, THE AWNING HALF. The soffit is the second quad of each pair above
+  // and it is UNCHANGED: same stripe cell, same tint, same vertices. What the
+  // light is, is a second set of quads laid 15 mm under it in the additive
+  // glow mesh, so a canopy over a bright window stops reading as a black band
+  // without one texel of the fabric moving in daylight. The emissive-cell version
+  // of this was written first and was wrong; see THE NIGHT-SPILL CELLS.
+  //
+  // THE OFFSET IS STRAIGHT DOWN, and getting that wrong is what made the first
+  // build of this measure ZERO. It offset along the soffit's own outward normal,
+  // which is the textbook answer and is wrong on a BARREL: near the wall the
+  // surface is horizontal and its underside normal points down, but near the hem
+  // the fabric is falling steeply and that normal has swung round to point at the
+  // WALL. So the last third of every glow quad was pushed 13 mm AWAY from the
+  // street, behind the fabric, and the depth test threw it away. It rendered -
+  // 457,834 pixels of the frame moved when it was switched on - and every one of
+  // the thirteen soffit samples the probe took read bit-identical, because the
+  // pixels the probe was looking at were fabric with the glow hidden behind it.
+  // A raycast from the capture camera is what showed it: fabric at 18.28 m, glow
+  // at 18.31 m, on the wrong side by 30 mm.
+  //
+  // Down is right for the whole barrel because the thing looking at an awning
+  // soffit is always underneath it. 50 mm, not 12: at 16 m the fabric is 8 px
+  // tall on screen and the surface is nearly edge-on, so a small offset buys
+  // almost no depth separation and the raycast still put the glow behind the
+  // cloth. 50 mm is 2 px at that distance and it hides under the valance, which
+  // hangs 340 mm. polygonOffset on the material as well.
+  if (opts.glow) {
+    const gt = opts.glowTint ?? [1, 1, 1];
+    const sg = (A, B) => {
+      const r = opts.glowRect;
+      return [r[0], r[3] + (r[1] - r[3]) * (1 - A.s), r[2], r[3] + (r[1] - r[3]) * (1 - B.s)];
+    };
+    const DROP = 0.05;
+    for (let k = 0; k < AWNING_SEGS; k++) {
+      const A = st[k], B = st[k + 1];
+      const nm = [(A.n[0] + B.n[0]) / 2, (A.n[1] + B.n[1]) / 2, (A.n[2] + B.n[2]) / 2];
+      const P = (h, p) => [p[0], h.y - DROP, p[1]];
+      quad(opts.glow.pos, opts.glow.nrm, opts.glow.uv, opts.glow.idx,
+        P(A, A.p0), P(A, A.p1), P(B, B.p1), P(B, B.p0),
+        [-nm[0], -nm[1], -nm[2]], sg(A, B), opts.glow.col, gt);
+    }
+  }
   // Valance, both faces, carrying the name. THE valance is the third text-on-edge
   // emitter and the one that actually produced the reversed "Verano Wash House" a
   // critic found - fasciaPlate and bladeSign were fixed first and neither draws it.
   // Both faces derive from one winding-oriented rect so the front reads from the
   // street and the back reads from the far pavement.
   const vFront = orientRect(e, valanceRect);
-  const vBack = [vFront[2], vFront[1], vFront[0], vFront[3]];
+  // Same rect on both faces. The swap this used to do was meant to make "the
+  // back read from the far pavement" and did the opposite: the back quad's
+  // positions already run the other way round, so it was mirroring an already
+  // mirrored mapping. sign-orient's census caught it as a group sitting at
+  // exactly 50% mirrored -- one good face and one bad on every awning.
+  const vBack = vFront;
   quad(sign.pos, sign.nrm, sign.uv, sign.idx,
     [f0[0], yFront - val, f0[1]], [f1[0], yFront - val, f1[1]],
     [f1[0], yFront, f1[1]], [f0[0], yFront, f0[1]],
@@ -1756,6 +2303,43 @@ export function awning(e, s0, s1, head, stripeRect, valanceRect, sign, trim, opt
   }
 }
 
+// --------------------------------------------------------------- pavement spill
+//
+// SPILL_REACH and SPILL_Y are declared up with SPILL_EMISSIVE: the atlas painter
+// reads the reach, and the atlas is built the first time anything asks for a
+// cell, which is before any of the geometry below runs.
+
+/**
+ * One lit tenancy's pool of light on the pavement: two triangles, lying flat,
+ * facing up, from the wall line out.
+ *
+ * It is emitted into its OWN buffer bundle because it is the only thing in the
+ * signage kit that is not opaque -- see spillMaterial. Everything else about it
+ * is ordinary signage geometry: same atlas, same quad helper, same vertex tint.
+ *
+ * @param {Object} e     edge from edgesOf()
+ * @param {number} s0,s1 the tenancy's span in edge metres
+ * @param {Object} out   buffer bundle
+ * @param {number[]} rect  shopRect('spill', 0)
+ * @param {number[]} tint  [r,g,b] LINEAR: the shop light's colour times its state
+ */
+export function spillPatch(e, s0, s1, out, rect, tint, opts = {}) {
+  const reach = opts.reach ?? SPILL_REACH, y = opts.y ?? SPILL_Y;
+  // Widen a little past the party piers. The pool is not bounded by the tenancy
+  // -- light does not stop at a pilaster -- and the cell's own taper is what
+  // ends it. 0.35 m each side is half a pier plus the recess jamb.
+  const a = s0 - 0.35, b = s1 + 0.35;
+  const P = (s, o) => [e.a[0] + e.tx * s + e.nx * o, e.a[1] + e.tz * s + e.nz * o];
+  const w0 = P(a, 0), w1 = P(b, 0);            // at the wall line
+  const f0 = P(a, reach), f1 = P(b, reach);    // at the far end of the reach
+  // uvq maps a=(u0,v0) b=(u1,v0) c=(u1,v1) d=(u0,v1), and drawSpill paints the
+  // cell's TOP row (v1) at the wall. So the wall pair takes v1 and the far pair
+  // v0, which is the reverse of the order the corners are listed in.
+  quad(out.pos, out.nrm, out.uv, out.idx,
+    [f0[0], y, f0[1]], [f1[0], y, f1[1]], [w1[0], y, w1[1]], [w0[0], y, w0[1]],
+    [0, 1, 0], rect, out.col, tint);
+}
+
 /**
  * A sign face on a post: the shape everything on a pavement uses. The post goes
  * into the trim buffer.
@@ -1793,13 +2377,26 @@ export function postSign(x, z, yaw, yMid, w, h, rect, sign, trim, opts = {}) {
  */
 export function streetBladeAssembly(x, z, yaw, names, sign, trim, opts = {}) {
   const y = opts.height ?? 3.15;
+  // One colourway for the post (see BLADE_PLATES). A caller that names none gets each blade in its
+  // own street's, which is the old behaviour and the KNOWN-BAD sign-orient builds.
+  const plateOf = (name) => (Number.isInteger(opts.plate) ? opts.plate : bladePlate(name));
   const w = opts.width ?? 1.55, h = opts.bladeHeight ?? 0.235;
   names.slice(0, 2).forEach((name, i) => {
-    const a = yaw + i * Math.PI / 2;
+    if (!name) return;                     // an unbaked name: no blade, and the other keeps its turn
+    // Each blade's own yaw when the plan gives one (its street's arm, see bladePick); a caller that
+    // passes none gets the old pair at right angles.
+    const a = opts.yaws && Number.isFinite(opts.yaws[i]) ? opts.yaws[i] : yaw + i * Math.PI / 2;
     // post: false — the assembly carries ONE pole for both blades, below.
-    postSign(x, z, a, y - i * (h + 0.07), w, h, streetNameRect(name), sign, null,
-      { doubleSided: true, offset: 0, post: false, tint: opts.tint,
-        backRect: streetRect('misc', 'bladeBack') });
+    //
+    // Lettered on BOTH faces (#134). This passed `backRect: bladeBack`, a blank, from when
+    // signPanel's default back was the u-swapped rect and would have mirrored the name; once the
+    // default became the front's own rect, which reads forwards from behind, the blank stayed on.
+    // So from the side a name faced away from, a blade was an unpainted plate, and with two blades
+    // at right angles a whole quadrant round every corner saw both blank. A real street-name blade
+    // carries the name on both faces. Same triangles: the back face was always emitted.
+    const rect = streetNameRect(name, plateOf(name));
+    postSign(x, z, a, y - i * (h + 0.07), w, h, rect, sign, null,
+      { doubleSided: true, offset: 0, post: false, tint: opts.tint, backRect: rect });
   });
   hardware(sign, trim, streetRect('misc', 'postBand'),
     x, (y + 0.3 - GROUND_EMBED) / 2, z, 0.085, y + 0.3 + GROUND_EMBED, 0.085, opts.tint);
@@ -1839,6 +2436,64 @@ export function wideSign(x, z, yaw, key, sign, trim, opts = {}) {
 
 const TENANCY_M = 9.0, TENANCY_MIN = 5.5, TENANCY_MAX = 15.0;
 
+// A LOT IS A TENANCY, AND THERE ARE NOW TWO KINDS OF LOT.
+//
+// facades.js cuts a long frontage into lots and this module hangs each lot's
+// NAME on that lot's fascia. Two independent subdivisions of the same wall - a
+// 9 m tenancy here and an 8.4 m lot there - would put every third sign across a
+// party pier, which is worse than not splitting the wall at all. So when the
+// facade kit has a lot plan for an edge, it IS the tenancy plan; TENANCY_M only
+// still governs frontages too short to have been lotted.
+//
+// What differs between the two kinds is not read here and must not be assumed
+// here. A PROPERTY lot (buildingStyle `lots`) carries its own wall colour,
+// parapet step, shopfront head and texture phase for the full height of the
+// building. A GROUND tenancy (buildingStyle `groundLots`, which is how a tower
+// gets a row of shops under a single tower) carries its own recess depth, door,
+// fascia colour, awning and after-dark state and NOTHING above the fascia: one
+// colour, one parapet, one head on the whole elevation. Everything this module
+// reads off a lot - s0, s1, head, fasciaY, awning, doorSpan - is per-tenancy in
+// both, which is exactly why signage needed no branch for the tower case; if a
+// future consumer here starts reading `parapetH` or `tint`, it does.
+function tenanciesOn(e, lots) {
+  if (!lots || !lots.length) {
+    const n = Math.max(1, Math.round(e.len / TENANCY_M));
+    const width = e.len / n;
+    if (width < TENANCY_MIN && n > 1) return [];
+    const out = [];
+    for (let i = 0; i < n; i++) {
+      const s0 = i * width + 0.25, s1 = (i + 1) * width - 0.25;
+      out.push({ s0, s1: s0 + Math.min(s1 - s0, TENANCY_MAX), lot: null });
+    }
+    return out;
+  }
+  return lots.map((L) => ({
+    // Inside the party piers, which are 0.44 m wide and centred on the boundary.
+    s0: L.s0 + 0.3, s1: L.s1 - 0.3, lot: L,
+  })).filter((t) => t.s1 - t.s0 > 1.2);
+}
+
+/**
+ * The state of the bays an implied tenancy actually stands over.
+ *
+ * signage.js cuts an unlotted frontage on TENANCY_M and the facade kit cuts it
+ * on the 3.2 m bay module, so the two subdivisions do not line up and one
+ * tenancy can straddle two pair-states. The BRIGHTEST bay overlapping the span
+ * wins, because the thing being decided is whether there is a source here at
+ * all: a tenancy that is half lit throws light on the pavement, and calling it
+ * dark because its other half is would put a black gap in the middle of a lit
+ * row. The overlap has to be a real length, not a touch, or a tenancy that ends
+ * exactly on a bay boundary picks up the state of the bay beyond it.
+ */
+function bayStateOver(bays, states, s0, s1) {
+  let best = TRIM_NONE;
+  for (let i = 0; i < bays.length; i++) {
+    const ov = Math.min(s1, bays[i][1]) - Math.max(s0, bays[i][0]);
+    if (ov > 0.2 && states[i] > best) best = states[i];
+  }
+  return best;
+}
+
 /**
  * The business occupying a given tenancy slot of a building.
  *
@@ -1856,40 +2511,117 @@ export function businessFor(b, slot = 0) {
  *
  * @param {Object} b      district.json building ({p, h, a, z, k})
  * @param {Object} style  the facades.js buildingStyle for the same building
- * @param {{street?: number[]}} opts  street direction, as passed to appendBuilding
+ * @param {{street?: number[], streets?: number[][]}} opts  street direction(s), as
+ *   passed to appendBuilding. `streets` carries every elevation the building
+ *   fronts; `street` is the primary alone and is kept for callers that have only
+ *   that.
  * @returns {{tenants: Array, parapet: Object|null, edges: Array}}
  */
 export function signPlanFor(b, style, opts = {}) {
   const ring = b.p;
-  const edges = opts.street
-    ? facingEdges(ring, opts.street[0], opts.street[1], { minLen: 4, max: opts.faces ?? 2 })
-    : edgesOf(ring, { minLen: 4, longest: opts.faces ?? 2 });
+  // MUST agree with appendBuilding's edge selection, or a corner building gets
+  // shopfront bays on an elevation with no awning, no fascia and no blade sign.
+  //
+  // That is not hypothetical: when streetDirsFor gave the facade kit both of a
+  // corner site's streets, this function was left selecting against the primary
+  // alone, and two blind reviewers independently found the result -- the Five
+  // Points hero building kept its glazing and lost its MARROW & VINE awning.
+  // One of them measured it as absent rather than illegible: zero teal pixels in
+  // the awning footprint at golden and at night, against 12,776 in the other arm.
+  //
+  // The union and the cap are duplicated from facades.js appendBuilding rather
+  // than shared, because the two modules do not otherwise depend on each other;
+  // if either changes, change both. The rule: each direction contributes at most
+  // `faces` edges, and a multi-street building is capped one above that.
+  //
+  // tools/frontage-stats.mjs --selftest now asserts the two agree over the whole
+  // district - every edge appendBuilding cuts shopfront bays into is an edge
+  // this function puts tenancies on, and the reverse - so the next change to
+  // either can be caught by a tool instead of by a blind reviewer. It caught
+  // nothing when the tower ground floor went in, which is the point: the tower
+  // population reaches this function through `style.storefront` alone and needs
+  // no edge-selection change at all.
+  const dirs = opts.streets?.length ? opts.streets : (opts.street ? [opts.street] : null);
+  const faces = opts.faces ?? 2;
+  let edges;
+  if (dirs) {
+    const seen = new Map();
+    for (const d of dirs) {
+      for (const e of facingEdges(ring, d[0], d[1], { minLen: 4, max: faces })) {
+        if (!seen.has(e.i)) seen.set(e.i, e);
+      }
+    }
+    edges = [...seen.values()].sort((a, b2) => b2.len - a.len)
+      .slice(0, dirs.length > 1 ? faces + 1 : faces);
+  } else {
+    edges = edgesOf(ring, { minLen: 4, longest: faces });
+  }
   const plan = { tenants: [], parapet: null, edges };
+  // `storefront` is the whole gate, and it is what admitted towers: buildingStyle
+  // gives a commercial-zone bayTower a shopfront for the first time, so 25 towers
+  // arrive here with tenancies, fascias, awnings and after-dark states without a
+  // line changing below this one. A tower's head is lower than a shop's - 3.34 m
+  // against 4.00, because bayTower's first floor sits at 4.06 and a 4.00 m head
+  // would delete the window band above it (facades.js headCapFor) - and every
+  // placement here is already relative to `t.head`.
   if (!style?.storefront || !edges.length) return plan;
 
   const head = style.storefront.head;
   const r = rng(hash32('signplan', style.seed ?? seedOf(b)));
+  const lotPlan = lotPlanFor(ring, style, b.h ?? 6, edges);
   let slot = 0;
   for (const e of edges) {
-    const n = Math.max(1, Math.round(e.len / TENANCY_M));
-    const width = e.len / n;
-    if (width < TENANCY_MIN && n > 1) continue;      // too fine to be a shopfront
-    for (let i = 0; i < n; i++) {
-      const s0 = i * width + 0.25, s1 = (i + 1) * width - 0.25;
-      const span = Math.min(s1 - s0, TENANCY_MAX);
+    const lots = lotPlan.get(e.i)?.lots;
+    // WHICH SHOP HAS ITS LIGHTS ON, on an UNLOTTED frontage. A lotted tenancy
+    // reads `t.lot.litState`, which is the same field the facade kit hands
+    // storefront() as `opts.state`; an unlotted one has no lot to ask, and the
+    // facade kit implies a state per PAIR of bays instead. That loop is
+    // facades.js impliedBayStates() and this is the only other caller: a second
+    // copy of it here would put a pool of light on the pavement in front of a
+    // shopfront the facade kit had drawn dark, which is a worse defect than the
+    // one this change fixes and one no daylight gate could see.
+    //
+    // 139 of the district's 1,001 tenancies are on such a frontage - 13.9%, the
+    // same population impliedDoor() was written for - so it is not an edge case
+    // to be skipped.
+    const bays = lots ? null : storefrontBays(e.len, style.storefront);
+    const impl = lots ? null : impliedBayStates(e, bays.length, style.seed ?? 0);
+    for (const t of tenanciesOn(e, lots)) {
+      const span = t.s1 - t.s0;
       const biz = businessFor(b, slot);
       // A tenant either awns or plates its fascia, never both: an awning at
       // 1.3 m projection hides the wall behind it, which is exactly why the
       // valance exists. Choosing one keeps the name readable either way.
-      // Whether a tenant awns is decided HERE, not read off style.awnings. The
-      // integration turns the facade kit's own awnings off (they carry no name),
-      // so reading that flag would silently delete every awning on the street.
-      const awn = opts.awnings !== false && r() < 0.48 && span > 2.4;
+      // On a lotted frontage the awning is decided in the LOT PLAN, because the
+      // facade kit reads the same flag to decide it must not emit an awning of
+      // its own over that bay. Two kits guessing separately is two layers of
+      // cloth on one shopfront.
+      // Drawn either way, used only when there is no lot to ask. Keeping the
+      // draw unconditional is what stops `blade` below from landing on a
+      // different number on a lotted frontage than on an unlotted one.
+      const aw = opts.awnings !== false ? r() : 1;
+      const awn = opts.awnings !== false && span > 2.4 &&
+        (t.lot ? t.lot.awning : aw < 0.48);
       const blade = r() < 0.38;
       plan.tenants.push({
-        e, s0, s1: s0 + span, mid: (s0 + s0 + span) / 2, span, biz, slot,
-        awning: awn, fascia: !awn, blade, head,
+        e, s0: t.s0, s1: t.s1, mid: (t.s0 + t.s1) / 2, span, biz, slot,
+        awning: awn, fascia: !awn, blade,
+        head: t.lot?.head ?? head,
+        // The lot this tenancy occupies, or null on an unlotted frontage.
+        // streetfurniture.js needs `doorSpan` off it: shopfront furniture that
+        // blocks the door the same plan just cut is worse than no furniture.
+        lot: t.lot ?? null,
+        // The band the facade kit built over this shopfront, so the name lands
+        // ON the fascia instead of over the display window under it.
+        fasciaY: t.lot?.fasciaY ?? null,
         lit: LIT_STYLES.has(biz.w),
+        // The AFTER-DARK state of the shop itself: TRIM_DARK / TRIM_DIM /
+        // TRIM_LIT. Not the same thing as `lit` above, which is about the
+        // WORDMARK's style - a neon script sign on a shop that is shut. Named
+        // apart on purpose; the two were conflated in a first draft of this and
+        // it put pavement spill in front of 103 shops and none in front of the
+        // 182 dim ones, which is the wrong 285.
+        litState: t.lot ? t.lot.litState : bayStateOver(bays, impl, t.s0, t.s1),
       });
       slot++;
     }
@@ -1918,31 +2650,88 @@ export function signPlanFor(b, style, opts = {}) {
  * @param {Object} sign   buffer bundle for the signage material
  * @param {Object} trim   buffer bundle for the facades trim material, for posts
  *                        and brackets; null keeps that hardware in `sign`
- * @returns {{signs:number, emitters:Array}}  emitters are lit-sign positions for
- *          a LightPool, in the candela range daynight.js calls plausible for shops
+ * @param {{spill?:Object}} opts  `spill` is the buffer bundle for the additive
+ *                        pavement-pool decals (spillMaterial). Omit it and no
+ *                        pool is emitted and nothing else changes -- that is the
+ *                        A arm of the before/after pair, and the ?nospill=1 path.
+ * @returns {{signs:number, emitters:Array, spills:number}}  emitters are lit-sign
+ *          positions for a LightPool, in the candela range daynight.js calls
+ *          plausible for shops
  */
 export function appendBuildingSignage(b, style, sign, trim, opts = {}) {
   const plan = opts.plan ?? signPlanFor(b, style, opts);
   const emitters = [];
-  let signs = 0;
+  let signs = 0, spills = 0, clipped = 0, soffits = 0;
   const h = b.h ?? 6;
   const tint = opts.tint;
+  const spill = opts.spill ?? null;
 
   for (const t of plan.tenants) {
     const e = t.e;
     const bizI = t.biz.index;
+    // ---- issue #45. Both terms are gated on the SHOPFRONT's state, and neither
+    // touches a tenancy the facade kit drew dark.
+    const on = t.litState === TRIM_LIT || t.litState === TRIM_DIM;
+    const glow = opts.soffit === false ? null : opts.glow ?? null;
     if (t.awning) {
       awning(e, t.s0, t.s1, t.head, shopRect('stripe', t.biz.a % STRIPES),
-        shopRect('valance', bizI), sign, trim, { tint });
+        shopRect('valance', bizI), sign, trim, {
+          tint,
+          ...(glow && on
+            ? {
+              glow,
+              glowRect: shopRect('soffit', 0),
+              glowTint: soffitTint(t.biz.a, t.litState, tint),
+            }
+            : {}),
+        });
       signs++;
+      if (glow && on) soffits++;
+    }
+    if (spill && on) {
+      // The pool is per TENANCY and not per bay: it is one room's light coming
+      // out of one shopfront, and a quad per bay would put three overlapping
+      // additive copies of it on the pavement in front of a three-bay shop.
+      //
+      // CLIPPED TO WHAT IS ACTUALLY IN FRONT OF IT. The decal is a flat
+      // rectangle projected off a wall and nothing stops it running through the
+      // building across a service lane. Measured before this line existed:
+      // 3.48% of the district's falloff-weighted pool area lay inside a
+      // footprint, and ONE tenancy was 100% inside one - a shopfront facing a
+      // wall two metres away, throwing its entire pool into it. `freeAhead` is
+      // supplied by districtSignageBuffers, which is the only caller that has
+      // the footprints; without it nothing is clipped and the behaviour is what
+      // it was.
+      const free = opts.freeAhead
+        ? opts.freeAhead(e.a[0] + e.tx * t.mid, e.a[1] + e.tz * t.mid, e.nx, e.nz)
+        : SPILL_REACH;
+      // Under 0.9 m there is no pavement to light: the recess floor already
+      // carries that light (facades.js's threshold slab) and a 0.6 m stub of
+      // decal is two triangles buying nothing.
+      if (free >= 0.9) {
+        spillPatch(e, t.s0, t.s1, spill, shopRect('spill', 0),
+          spillTint(t.litState, tint), { reach: Math.min(SPILL_REACH, free) });
+        spills++;
+      } else clipped++;
     }
     if (t.fascia) {
-      // The band sits on the transom above the display window, where a real
-      // fascia goes. Placing it above `head` would push it into the first-floor
-      // window band on every recipe whose floor height is under four metres.
-      const y1 = Math.min(t.head - 0.06, h - 0.15);
-      const y0 = y1 - Math.min(1.0, (y1 - 0.9) * 0.4 + 0.62);
-      if (y1 - y0 > 0.42) {
+      // On a LOTTED shopfront the facade kit has already built the lintel band
+      // this name belongs on, and its height is the lot's, not the building's -
+      // so the plate steps with the fascia instead of running level past it.
+      // Without one, the band sits on the transom above the display window,
+      // where a real fascia goes: placing it above `head` would push it into the
+      // first-floor window band on every recipe whose floor height is under four
+      // metres.
+      const y1 = t.fasciaY
+        ? Math.min(t.fasciaY[1] - 0.07, h - 0.15)
+        : Math.min(t.head - 0.06, h - 0.15);
+      const y0 = t.fasciaY
+        ? Math.max(t.fasciaY[0] + 0.07, y1 - 1.0)
+        : y1 - Math.min(1.0, (y1 - 0.9) * 0.4 + 0.62);
+      // A lotted fascia is a REAL band whose depth the facade kit chose, so the
+      // plate only has to fit inside it; the 0.42 m floor is for the free-floating
+      // case, where a shallow plate would read as a smear on the transom.
+      if (y1 - y0 > (t.fasciaY ? 0.24 : 0.42)) {
         const w = Math.min(t.span - 0.5, 6.2);
         const c = t.mid;
         fasciaPlate(e, c - w / 2, c + w / 2, y0, y1, shopRect('fascia', bizI),
@@ -1987,10 +2776,17 @@ export function appendBuildingSignage(b, style, sign, trim, opts = {}) {
       const cs = e.len / 2;
       const yc = y + 1.9 / 2 + 0.25;
       const rect = shopRect('fascia', plan.parapet.biz.index);
+      // orientRect, for the same winding reason fasciaPlate needs it. Both faces
+      // of this pair take the SAME oriented rect: rt and the normal both carry s,
+      // so the s cancels out of dot(rt, viewerRight) and the two faces always
+      // read the same way as each other. Which way was decided by the ring
+      // winding alone, so every parapet sign on a footprint wound one way was
+      // mirrored on BOTH faces and could not be read from any angle. 84 of 156
+      // panels district-wide, before this line.
       for (const s of [1, -1]) {
         const off = 0.1 + s * (thick / 2 + 0.012);
         const c = [e.a[0] + e.tx * cs + e.nx * off, yc, e.a[1] + e.tz * cs + e.nz * off];
-        signPanel(c, [e.tx * s, 0, e.tz * s], [0, 1, 0], w * 0.96, 1.5, rect,
+        signPanel(c, [e.tx * s, 0, e.tz * s], [0, 1, 0], w * 0.96, 1.5, orientRect(e, rect),
           sign.pos, sign.nrm, sign.uv, sign.idx,
           { col: sign.col, tint, normal: [e.nx * s, 0, e.nz * s] });
       }
@@ -2023,7 +2819,40 @@ export function appendBuildingSignage(b, style, sign, trim, opts = {}) {
       }
     }
   }
-  return { signs, emitters };
+  return { signs, emitters, spills, clipped, soffits };
+}
+
+/**
+ * The colour and strength of the glow under one awning, as a vertex tint.
+ *
+ * Warm shop light TIMES the fabric it lands on. That product is the whole reason
+ * this is a vertex tint and not a painted colour: the glow cell is one greyscale
+ * profile shared by all ten colourways, and a teal canopy and a gold one do not
+ * return the same light. Saturation is held low because the fabric is lit from
+ * BEHIND as well as below - a single layer of acrylic canvas transmits - so its
+ * underside washes toward the source's own colour.
+ */
+function soffitTint(a, state, tint) {
+  const hue = STRIPE_HUES[a % STRIPE_HUES.length] / 360;
+  const [r, g, bl] = hslToRgb(hue, 0.34, 0.62);
+  const k = (state === TRIM_LIT ? 1 : SOFFIT_DIM) * SOFFIT_GAIN;
+  const t = tint ?? [1, 1, 1];
+  return [SPILL_HUE[0] * r * k * t[0], SPILL_HUE[1] * g * k * t[1], SPILL_HUE[2] * bl * k * t[2]];
+}
+
+/** The colour and strength of one tenancy's pavement pool, as a vertex tint. */
+function spillTint(state, tint) {
+  const k = state === TRIM_LIT ? 1 : SOFFIT_DIM;
+  const t = tint ?? [1, 1, 1];
+  return [SPILL_HUE[0] * k * t[0], SPILL_HUE[1] * k * t[1], SPILL_HUE[2] * k * t[2]];
+}
+
+function hslToRgb(h, s, l) {
+  const f = (n) => {
+    const k = (n + h * 12) % 12;
+    return l - s * Math.min(l, 1 - l) * Math.max(-1, Math.min(k - 3, 9 - k, 1));
+  };
+  return [f(0), f(8), f(4)];
 }
 
 // ------------------------------------------------------------ street planning
@@ -2038,6 +2867,52 @@ export function appendBuildingSignage(b, style, sign, trim, opts = {}) {
  * @param {{maxAssemblies?:number, maxSigns?:number}} opts
  * @returns {{blades:Array, stops:Array, oneWays:Array, parking:Array}}
  */
+/**
+ * Which street a name belongs to, whichever half of it the name is for: "North Lemon Avenue" and
+ * "South Lemon Avenue" are one street that changes prefix at Main, and so are "Gulf Stream Avenue
+ * South" and "North Gulfstream Avenue", which the bake also spells two ways. A corner post names two
+ * DIFFERENT streets, and before this four posts named one street twice (#134's review).
+ */
+export function streetKey(name) {
+  const bare = name.replace(/^(North|South|East|West)\s+(?=\S+\s)/, '').replace(/\s+(North|South|East|West)$/, '');
+  const { body, suffix } = splitStreetName(bare);
+  return `${body.replace(/\s+/g, '').toLowerCase()}|${suffix}`;
+}
+
+/**
+ * THE NAME A BLADE CARRIES IS THE STREET IT RUNS ALONG, AND THE BLADE IS TURNED TO THAT STREET. A
+ * blade is mounted parallel to the street it names, so a driver on the cross street reads it face-on.
+ * `postSign` lays a plate's long axis on rt = (cos a, -sin a), square to the yaw it is given, and the
+ * assembly used to turn blade i to `yaw + i * pi/2` off the widest arm while the planner handed the
+ * names out in the order the junction's edges happened to be listed: 109 of 216 blades hung ACROSS
+ * the street they named, and #134's review found the post at Five Points reading "N LEMON AVE" over
+ * "S LEMON" at right angles. Handing the names out by orientation fixed all but four, at oblique
+ * junctions where no blade at right angles to the widest arm can follow the other street, 49-64
+ * degrees off. So each blade takes its own street's arm instead: the widest road's street on the
+ * upper blade, the most important OTHER street below it (rank, then width, then name, so the choice
+ * is stable), each turned so its long axis runs along that street's arm on the post's own corner,
+ * and named for that arm's half of a street that changes prefix there. (ox, oz) is the post's offset
+ * from the junction.
+ */
+function bladePick(streets, widestKey, ox, oz) {
+  const list = [...streets.entries()].sort((a, b) => (b[1].rank - a[1].rank) || (b[1].w - a[1].w)
+    || (a[0] < b[0] ? -1 : 1));
+  const first = streets.has(widestKey) ? widestKey : list[0][0];
+  const second = list.find(([k]) => k !== first)[0];
+  const armOn = (s) => s.arms.reduce((m, arm) => {
+    const d = arm.dir[0] * ox + arm.dir[1] * oz;
+    return d > m.d ? { d, arm } : m;
+  }, { d: -Infinity, arm: s.arms[0] }).arm;
+  const out = { names: [], yaws: [] };
+  for (const k of [first, second]) {
+    const arm = armOn(streets.get(k));
+    out.names.push(arm.name);
+    // Long axis along (dx, dz): a = atan2(dx, dz) + pi/2 puts rt = (-dx, -dz).
+    out.yaws.push(Math.atan2(arm.dir[0], arm.dir[1]) + Math.PI / 2);
+  }
+  return out;
+}
+
 export function planStreetSignage(district, opts = {}) {
   const maxA = opts.maxAssemblies ?? 140;
   const maxS = opts.maxSigns ?? 260;
@@ -2070,24 +2945,32 @@ export function planStreetSignage(district, opts = {}) {
   for (const v of keys) {
     const inc = at.get(v);
     if (inc.length < 3) continue;
-    const names = [];
+    // ONE STREET IS ONE STREET, whichever half of it an edge is named for (#134's review): the
+    // junction's streets keyed by `streetKey`, each with the incident edges that carry it.
+    const streets = new Map();
     let widest = 0, best = null;
     for (const { ei, end } of inc) {
       const e = edges[ei];
-      if (e.n && !names.includes(e.n)) names.push(e.n);
       if (e.w > widest) { widest = e.w; best = { e, end }; }
+      if (!e.n) continue;
+      const k = streetKey(e.n);
+      if (!streets.has(k)) streets.set(k, { arms: [], rank: 0, w: 0 });
+      const s = streets.get(k);
+      s.arms.push({ name: e.n, dir: dirOf(e, end) });
+      s.rank = Math.max(s.rank, RANK[e.c] ?? 0);
+      s.w = Math.max(s.w, e.w);
     }
-    if (names.length < 2 || !best) continue;
+    if (streets.size < 2 || !best) continue;
     if (blades.length >= maxA) break;
     const p = verts[v];
     const [dx, dz] = dirOf(best.e, best.end);
     // Set the pole back on the corner, off the carriageway of both approaches.
     const off = (widest / 2 + 1.6) * 0.707;   // diagonal, so both approaches clear
     const yaw = Math.atan2(dx, dz);
-    blades.push({
-      x: p.x + (dx - dz) * off, z: p.z + (dz + dx) * off,
-      yaw, names: names.slice(0, 2), vertex: v,
-    });
+    const px = p.x + (dx - dz) * off, pz = p.z + (dz + dx) * off;
+    const pick = bladePick(streets, best.e.n ? streetKey(best.e.n) : null, px - p.x, pz - p.z);
+    blades.push({ x: px, z: pz, yaw, names: pick.names, yaws: pick.yaws, vertex: v,
+      plate: bladePlate(pick.names[0]) });
 
     // Stop signs face the driver arriving on the minor road, so they are placed
     // on the approach and turned back along it.
@@ -2148,8 +3031,51 @@ export function planStreetSignage(district, opts = {}) {
       acc = Math.max(0, t - len);
     }
   }
-  return { blades, stops, oneWays, parking };
+
+  /**
+   * BEHIND THE KERB (#132). Every offset above was written when the kerb was the ribbon edge:
+   * src/kerb.js moved the face 2.5 m out and said in its own header that these posts would stand
+   * in its parking lane, "sunk 10 mm ... a post in the ground". They stood in the road, then — in
+   * the lane cars park in, and the corner blades in front of the corner return. Each post is moved
+   * behind the face the streamer draws, by the same query the furniture uses, and a post with no
+   * room there (a building at the kerb, or a refuge too narrow for a footing) is not placed.
+   */
+  const face = opts.kerbFace ?? new KerbFace(district);
+  const rings = (district.buildings ?? []).map((b) => {
+    let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+    for (const [x, z] of b.p) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); z0 = Math.min(z0, z); z1 = Math.max(z1, z); }
+    return { ring: b.p, x0, x1, z0, z1 };
+  });
+  const inside = (x, z, r) => rings.some(({ ring, x0, x1, z0, z1 }) => {
+    if (x < x0 - r || x > x1 + r || z < z0 - r || z > z1 + r) return false;
+    let inR = false, near = Infinity;
+    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+      const [xi, zi] = ring[i], [xj, zj] = ring[j];
+      if ((zi > z) !== (zj > z) && x < ((xj - xi) * (z - zi)) / (zj - zi) + xi) inR = !inR;
+      const vx = xj - xi, vz = zj - zi, l2 = vx * vx + vz * vz;
+      const t = l2 ? Math.max(0, Math.min(1, ((x - xi) * vx + (z - zi) * vz) / l2)) : 0;
+      near = Math.min(near, Math.hypot(x - xi - vx * t, z - zi - vz * t));
+    }
+    return inR || near < r;
+  });
+  const kerb = { moved: 0, refused: 0 };
+  const settle = (list) => list.filter((sgn) => {
+    const kb = face.behind(sgn.x, sgn.z, SIGN_POST_R);
+    if (!(kb.moved > 0)) return true;
+    if (kb.worst < -0.01 || inside(kb.x, kb.z, SIGN_POST_R)) {
+      kerb.refused++;
+      return false;
+    }
+    sgn.x = kb.x; sgn.z = kb.z;
+    kerb.moved++;
+    return true;
+  });
+  return { blades: settle(blades), stops: settle(stops), oneWays: settle(oneWays),
+    parking: settle(parking), kerb };
 }
+
+/** A sign post's footprint: the blade assembly's 0.085 m half-width post, to its corner. */
+const SIGN_POST_R = 0.12;
 
 /**
  * Every sign in the district, bucketed into a handful of spatial cells.
@@ -2186,6 +3112,48 @@ export function planStreetSignage(district, opts = {}) {
  *          street direction the streamer passes to appendBuilding
  * @returns {{buckets:Array, street:Object, stats:Object}}
  */
+/**
+ * How far a pavement pool may run before it walks into a building, as a function
+ * of (wall point, outward normal).
+ *
+ * Exported so tools/shop-spill.mjs's census scores the pools that SHIP rather
+ * than a second copy of the rule -- the same reason facades.js exports
+ * impliedBayStates(). Marched in 0.1 m steps against footprint bounding boxes
+ * and then rings, which is exact enough for a decal already under a quarter of
+ * peak by 2 m. The boxes are built once for the district; without them this is
+ * 739 tenancies x 26 steps x 523 rings.
+ */
+export function spillClearance(district) {
+  const boxes = district.buildings.map((b) => {
+    let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+    for (const [x, z] of b.p) {
+      if (x < x0) x0 = x;
+      if (x > x1) x1 = x;
+      if (z < z0) z0 = z;
+      if (z > z1) z1 = z;
+    }
+    return { p: b.p, x0, x1, z0, z1 };
+  });
+  const inRing = (ring, x, z) => {
+    let inside = false;
+    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+      const xi = ring[i][0], zi = ring[i][1], xj = ring[j][0], zj = ring[j][1];
+      if ((zi > z) !== (zj > z) && x < ((xj - xi) * (z - zi)) / (zj - zi) + xi) inside = !inside;
+    }
+    return inside;
+  };
+  return (x, z, nx, nz) => {
+    for (let d = 0.1; d <= SPILL_REACH + 1e-9; d += 0.1) {
+      const px = x + nx * d, pz = z + nz * d;
+      for (const b of boxes) {
+        if (px < b.x0 || px > b.x1 || pz < b.z0 || pz > b.z1) continue;
+        if (inRing(b.p, px, pz)) return d - 0.1;
+      }
+    }
+    return SPILL_REACH;
+  };
+}
+
 export function districtSignageBuffers(district, opts = {}) {
   const bucketM = opts.bucketM ?? 512;
   const styleOf = opts.styleOf ?? defaultStyleOf;
@@ -2197,17 +3165,34 @@ export function districtSignageBuffers(district, opts = {}) {
     return buckets.get(key);
   };
 
-  let signed = 0, tenancies = 0;
+  // ONE district-wide buffer for the pavement pools, not one per bucket.
+  //
+  // The bucket argument is about DRAW CALLS and it does not reach this: the
+  // pools need their own material (additive, depth-write off) and seven buckets
+  // of them would be seven more calls against a 275 warn, where one mesh is one.
+  // The thing buckets buy is frustum culling, and there is nothing to cull -- the
+  // whole district's spill is 1,456 triangles, which is a sixth of what the
+  // street-signage mesh already ships district-wide for the same reason. Additive
+  // blending is order-independent, so one unsorted mesh is also correct.
+  const spill = opts.spill === false ? null : buffers();
+  const glow = opts.soffit === false ? null : buffers();
+
+  const freeAhead = spillClearance(district);
+
+  let signed = 0, tenancies = 0, spills = 0, litSoffits = 0, clipped = 0;
   for (const b of district.buildings) {
     const style = styleOf(b);
     if (!style || !style.storefront) continue;
-    const plan = signPlanFor(b, style, { street: opts.streetDirFor?.(b) });
+    const plan = signPlanFor(b, style,
+      { street: opts.streetDirFor?.(b), streets: opts.streetDirsFor?.(b) });
     if (!plan.tenants.length && !plan.parapet) continue;
     const bk = bucketFor(b.p[0][0], b.p[0][1]);
-    const res = appendBuildingSignage(b, style, bk.sign, null, { plan });
+    const res = appendBuildingSignage(b, style, bk.sign, null,
+      { plan, spill, glow, soffit: opts.soffit, freeAhead });
     bk.signs += res.signs;
     bk.emitters.push(...res.emitters);
-    signed++; tenancies += plan.tenants.length;
+    signed++; tenancies += plan.tenants.length; spills += res.spills; clipped += res.clipped;
+    litSoffits += res.soffits;
   }
 
   // Street signage stays one mesh: it is sparse, district-wide and 9k triangles,
@@ -2222,6 +3207,8 @@ export function districtSignageBuffers(district, opts = {}) {
   return {
     buckets: [...buckets.values()],
     street,
+    spill,
+    glow,
     stats: {
       ms: +(performance.now() - t0).toFixed(1),
       signedBuildings: signed, tenancies,
@@ -2229,7 +3216,10 @@ export function districtSignageBuffers(district, opts = {}) {
       shopSigns: [...buckets.values()].reduce((a, b) => a + b.signs, 0),
       streetSigns: sres.signs,
       shopTriangles: shopTris, streetTriangles: tri(street),
-      drawCalls: buckets.size + 1,
+      spills, spillTriangles: spill ? tri(spill) : 0, spillsDropped: clipped,
+      litSoffits, soffitTriangles: glow ? tri(glow) : 0,
+      drawCalls: buckets.size + 1 + (spill && spill.idx.length ? 1 : 0)
+        + (glow && glow.idx.length ? 1 : 0),
     },
   };
 }
@@ -2252,10 +3242,13 @@ export function appendStreetSignage(plan, sign, trim, opts = {}) {
   for (const b of plan.blades) {
     // Only names the atlas actually baked: streetNameRect falls back to cell 0,
     // and a blade confidently labelled with the wrong street is worse than none.
-    const names = b.names.filter((nm) => hasStreetName(nm));
-    if (!names.length) continue;
-    streetBladeAssembly(b.x, b.z, b.yaw, names, sign, trim, opts);
-    n += Math.min(2, names.length);
+    // An unbaked name leaves its blade OUT rather than closing the gap: a blade's
+    // place in the list is the way it is turned, so the second name moving up into
+    // the first slot would hang it across the street it names.
+    const names = b.names.slice(0, 2).map((nm) => (hasStreetName(nm) ? nm : null));
+    if (!names.some(Boolean)) continue;
+    streetBladeAssembly(b.x, b.z, b.yaw, names, sign, trim, { ...opts, yaws: b.yaws, plate: b.plate });
+    n += names.filter(Boolean).length;
   }
   for (const s of plan.stops) { regulatorySign(s.x, s.z, s.yaw, 'stop', sign, trim, opts); n++; }
   for (const o of plan.oneWays) { wideSign(o.x, o.z, o.yaw, o.key, sign, trim, opts); n++; }

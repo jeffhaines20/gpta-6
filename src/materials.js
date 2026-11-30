@@ -384,15 +384,15 @@ const asphaltSurface = {
   paintRough(g, S, rand) {
     g.fillStyle = '#e2e2e2'; g.fillRect(0, 0, S, S);       // 0.89 dry asphalt
     drawField(g, S, 32, fbm(32, 4, 3, rand), greyField(0.62, 0.98), 0.55);
-    for (let i = 0; i < 7; i++) {                           // oil is much smoother
-      const x = rand() * S, y = rand() * S, r = 14 + rand() * 40;
-      wrapped(g, S, x, y, r, (c) => {
-        const grd = c.createRadialGradient(0, 0, 0, 0, 0, r);
-        grd.addColorStop(0, 'rgba(70,70,70,0.75)');
-        grd.addColorStop(1, 'rgba(70,70,70,0)');
-        c.fillStyle = grd; c.beginPath(); c.arc(0, 0, r, 0, TAU); c.fill();
-      });
-    }
+    // NO OIL SPOTS IN THE TILE (BACKLOG #116). Seven smooth radial spots were painted here, at
+    // roughness ~0.27 against 0.89 dry, 0.16-0.63 m across — and this map repeats every 3 m with
+    // nothing to break it: the road shader's de-tiling (`pvMacro`) multiplies the ALBEDO only. So
+    // the gloss sat on a 3 m lattice across every carriageway in the district, and a blind reviewer
+    // found it as "rows of pale blue elliptical spots on the asphalt" — the brightest sky of the day
+    // in each one — 7.63% of corridor's road box at dusk. Oil gloss already exists where oil is, in
+    // world space and on no lattice: `pvOil`, dripped down each lane's centre by the road shader.
+    // This painter's stream is its own (`mulberry32(seed)` per painter), so the albedo and the
+    // height map, which share the seed and not the stream, do not move.
   },
 };
 
@@ -1469,8 +1469,27 @@ export function roofFor(b, index) {
 // ---------------------------------------------------------------- shader patches
 // Patches are additive: each one appends a tag so the program cache key stays
 // exact, and chains onto whatever onBeforeCompile is already installed.
+//
+// Additive, but not REPEATABLE. Every patch below injects a declaration at
+// `#include <common>` - a uniform, or in applyGlazingEnv's case a whole
+// `float geHash( vec2 )` - and GLSL has no tolerance for a second one. Applying
+// the same patch twice to one material therefore does not layer, it fails to
+// compile, and the symptom is a black material behind a wall of driver log.
+//
+// It is not reachable today: facadeMaterial is memoised, the registry hands out
+// one instance per key and calls each patch on it once, and materials are never
+// cloned (see the note at _groundMaterial - clone() drops onBeforeCompile
+// anyway). The tags array was already here for the cache key, so the guard is
+// free. It warns rather than returning quietly, because the second call was
+// asking for something - most likely different parameters - and it is not going
+// to get it.
 function patch(material, tag, fn) {
   const tags = material.userData.veranoTags || (material.userData.veranoTags = []);
+  if (tags.includes(tag)) {
+    console.warn(`materials: '${tag}' is already applied to ${material.name || material.type}`
+      + ` [${tags.join('|')}]; ignoring the repeat, which would not have compiled`);
+    return material;
+  }
   tags.push(tag);
   const prev = material.onBeforeCompile;
   material.onBeforeCompile = (shader, renderer) => {
@@ -1977,19 +1996,117 @@ function applyPackedRoughness(material) {
 // 12.5. The numbers below are kept because they are the right intent if a
 // material is ever given its own envMap, but nothing is tunable through them
 // today, and carbody's 2.6 is not what buys the car its highlight either.
+//
+// Read that 64.5 -> 12.5 the right way round, because three critic rounds did
+// not: it says the environment is already 81% of a pane's light, not that a pane
+// is missing one. Re-measured on a 54 m tower, a pane returns a near-constant
+// third of whatever the environment holds in its reflected direction, and the
+// direction is right too - it is a mirror, and it works. What it reflects is the
+// bug: an environment with no city in it. See applyGlazingEnv below.
 const GLAZING = {
   // Multiplies the packed roughness map (0.176-0.541), so the grime still
   // modulates gloss instead of being flattened away.
-  coatedRoughness: 0.22,      // -> 0.039 .. 0.119, mean 0.071
-  shopRoughness: 0.30,        // -> 0.053 .. 0.162, mean 0.097 (older, dirtier)
+  //
+  // Lowered with the facade atlas' own glass cell (facades.js drawOpening, which
+  // has the measurement) from 0.22/0.30. The reason is the corridor tower's white
+  // rectangle: a flat pane at mirror angle to the sun returns ~1e6 cd/m2 through
+  // a GGX lobe of this width, against an ACES white point of 30,000 and the
+  // sanitize() ceiling of 60,000 below, so the highlight is not a peak but an
+  // AREA - and that area grows with roughness until alpha = r^2 reaches ~0.084.
+  // A narrower lobe is what gives a sun-struck pane a gradient instead of a
+  // plateau. Measured curve and crops are in the facades.js note.
+  //
+  // Said out loud, because it decides how much weight to give these two: NOTHING
+  // IN THE STREAMED DISTRICT DRAWS glassStorefront OR glassTinted today
+  // (tools/glaz-probe.mjs' compile check exists for exactly that reason), so
+  // unlike the atlas cell these two are contract rather than measurement. They
+  // are moved to keep this table honest about what the district's glazing is,
+  // not because a frame changed.
+  coatedRoughness: 0.17,      // -> 0.030 .. 0.092, mean 0.055
+  shopRoughness: 0.23,        // -> 0.040 .. 0.124, mean 0.074 (older, dirtier)
   // A reflective coating is 20-40% reflective. This colour IS that reflectance.
-  coatedColor: 0x8798a0,      // F0 0.222 0.287 0.320 at metalness 0.90
+  //
+  // WARM, not blue. 0x8798a0 was linear B/R 1.44, and against 295 reprojected
+  // reference views whose glazing has a median linear B/R of 0.82 that is the
+  // wrong side of neutral: a coating tinted blue multiplies the blue of what it
+  // reflects instead of standing against it. This is the same re-chroma the
+  // facades.js recipes carry, at the district's median, and at the SAME linear
+  // luminance the old value had - so it is a hue change and not a brightness one.
+  coatedColor: 0x9c948b,      // F0 0.304 0.271 0.238 at metalness 0.90
   coatedMetalness: 0.90,
   // Grime tilts the mirror direction; at 0.35 it scatters the reflection into
   // the same average the roughness bug produced. Glass is FLAT.
   normalScale: 0.10,
   paneMetres: [1.45, 1.75],   // a curtain-wall module: 1.45 m wide, 1.75 m floor band
   mullionMetres: 0.055,
+  // The street a pane stands in - see applyGlazingEnv. Every number here was
+  // measured off data/district.json or off the district's own palettes; none is
+  // a taste value.
+  canyon: {
+    // tools/glaz-probe.mjs' canyon scan casts a ray out of the outward normal of
+    // all 2,962 building edges in the bake and records the first footprint it
+    // hits. 86% hit something. Length-weighted medians:
+    //
+    //   all facades          22.5 m away, opposite 9.6 m tall   (2,543 edges)
+    //   facades of h >= 26   21.7 m away, opposite 19.2 m tall  (201 edges)
+    //
+    // A SINGLE 16.0 SAT BETWEEN THEM, and "between" was the mistake: it is 67%
+    // taller than the median for the low-rise stock, and the low-rise stock is
+    // 12 times more of the district's street frontage AND all of both hero
+    // framings. What that costs is exactly the reported defect. The sky crossover
+    // for a pane at 3 m is atan((H - y) / D): at H = 16 it sits at 30.6 degrees of
+    // reflected elevation, at the measured 9.6 it sits at 16.7. Between those two
+    // angles is most of what a person standing in the street actually sees of a
+    // shopfront - so every one of those panes was reflecting building where the
+    // measurement says it should have been reflecting sky. At dusk, when the sky
+    // is the only bright thing left, that is the whole difference between a pane
+    // that reads as glass and one that reads as a hole.
+    //
+    // The two populations are kept as two, interpolated on the pane's own height,
+    // because that is the only building-scale variable a fragment shader has here
+    // and it is a lower bound on the building's height: a pane at 30 m is on a
+    // tall building by construction and its opposite really is the 19.2 m
+    // population, while a pane at 3 m is far more likely to be on the low-rise
+    // 12:1 majority. Nothing here claims more than the scan measured; the
+    // interpolation only chooses which of its two medians applies.
+    oppositeLowH: 9.6,          // median opposite height, all 2,543 facades
+    oppositeTallH: 19.2,        // median opposite height, the 201 facades of h >= 26
+    oppositeLowY: 6.0,          // below this a pane takes the district-wide median
+    oppositeTallY: 30.0,        // above this it takes the tall-building median
+    // 22.5 m and 21.7 m for the two populations: the same street within 0.8 m, so
+    // this one stays a single number.
+    oppositeDistance: 22.0,
+    // The crossover is soft over +-0.06 in tan space (+-3.4 deg) and ragged by
+    // +-0.15 (+-3.3 m of roofline at 22 m) on a 14 m plot rhythm, because the
+    // other side of a street is a row of separate buildings, not one extrusion.
+    skylineSoft: 0.06,
+    skylineRagged: 0.30,
+    plotMetres: 14.0,
+    // What the mass across the street returns, as an albedo applied to the
+    // irradiance the pane itself is standing in. 0.506/0.431/0.382 is the mean
+    // LINEAR albedo of the 16 wall palette entries of the four glazed recipes in
+    // facades.js - the district's own colours, warm-tilted because they are - and
+    // a street elevation is roughly 65% of that wall against 35% openings at
+    // about 0.10, which is the mix below.
+    // Kept as the documented average and as the thing the two halves below have
+    // to reproduce; the shader itself no longer reads it, because a single
+    // blended number is precisely the flat panel this was reported as.
+    urbanAlbedo: [0.364, 0.315, 0.283],
+    // The two halves urbanAlbedo above is the blend of, kept separately so the
+    // reflected elevation can have a RHYTHM and not only a mean: a pane that
+    // returns one number for the whole wall opposite is the "flat panel, no
+    // reflected facade" a reviewer reads off it. 0.65 * wall + 0.35 * opening
+    // reproduces urbanAlbedo to within 0.001 on all three channels, so nothing
+    // about the average moves - only its variance.
+    wallAlbedo: [0.506, 0.431, 0.382],
+    openingAlbedo: [0.10, 0.10, 0.10],
+    // Storey height of the elevation opposite. The district's own: floorM is 3.6
+    // for midOffice and bayTower and 3.4-4.2 across the rest of RECIPES, and the
+    // reflected image is compressed enough that the spread does not read.
+    oppositeFloorM: 3.6,
+    // A curtain wall's units are never coplanar; 0.010 rad is 0.57 deg.
+    facetTilt: 0.010,
+  },
 };
 
 // Panes, procedurally, in world metres — no texture, no draw call, no memory.
@@ -2098,6 +2215,527 @@ float pvHash( vec2 c ) { return fract( sin( dot( c, vec2( 127.1, 311.7 ) ) ) * 4
   }
 }`);
   });
+}
+
+// ------------------------------------- glazing: what a shopfront's mirror IS
+// A SECOND MATERIAL CARRIES THE DISTRICT'S SHOPFRONT GLASS, and it is the one a
+// street-level frame is mostly made of. facades.js' trim atlas has a `glass`
+// cell that storefrontBays maps onto every recessed shop window in the district,
+// and it is drawn as a PICTURE OF A SHOP: sky over the transom at the top, the
+// soffit shadow inside at 22%, the back of the shop, a display shelf with goods
+// on it, the pavement bounce off the floor at 88%, the cill shadow. As a
+// description of what you SEE THROUGH a shop window that is right, and it is why
+// the cell was authored that way.
+//
+// The problem is that the cell is written at metalness 0.45, and three.js builds
+//
+//   material.specularColor = mix( vec3( 0.04 ), diffuseColor.rgb, metalness )
+//
+// so that painted interior is ALSO the pane's mirror. What is behind the glass
+// then decides how much of the street the glass reflects, which is backwards: a
+// shopfront's coating reflectance is a property of the glass and does not know
+// that the shop is dark at the top and bright at the floor.
+//
+// Measured, down one storefront pane in the fivepoints hero frame at noon
+// (tools/glaz-probe.mjs --points, x = 1350):
+//
+//   screen y      470    510    550    590    630
+//   world y       3.2    2.8    2.3    1.9    1.5  m
+//   8-bit luma   18.3   25.6   47.4   53.7   58.0
+//
+// which is the reveal-AO signature a review round reported - dark at the head,
+// bright at the cill - except that it is not AO and not on the facade atlas at
+// all. It is the painted soffit at the top of this cell and the painted floor
+// bounce at the bottom of it, arriving in F0. The rm texel there is
+// (255, 23, 115): roughness 0.09 at metalness 0.45, which is this cell and
+// nothing else in either atlas. Two of the three reported glazing samples in
+// that round were on the trim atlas, not the facade one, and a third ("deli
+// upper glass", 1420,325) turns out to be masonry at rm (255, 224, 0).
+//
+// So: the diffuse keeps the picture, and the specular is made constant. The
+// value is not a new art number - it is the cell's OWN base fill,
+// rgb(150,158,166) under its own metalness 0.45, which is F0
+// (0.159, 0.176, 0.194): the cool grey the shopfronts were authored with and
+// that the reviewers said was right, no longer modulated by the shop behind it.
+// It raises the head of a pane about 2.4x (the painted 92,96,104 is F0
+// 0.070-0.084) and lowers the cill about 0.85x (the painted 178,172,160 is
+// 0.176-0.217) - the inversion removed, rather than a brightness added.
+//
+// It patches lights_physical_fragment rather than lights_fragment_end because
+// specularColor is consumed by the DIRECT lights too: lights_fragment_begin has
+// already run by the time applyGlazingEnv gets its turn, so a fix there would
+// leave every street lamp and the sun still glinting off the shop's floor.
+export function applyStorefrontCoating(material, opts = {}) {
+  const n = (v) => Number(v).toFixed(4);
+  const K = {
+    f0: (opts.coatF0 ?? [0.159, 0.176, 0.194]).map(n).join(', '),
+    roughLo: n(opts.roughLo ?? 0.16), roughHi: n(opts.roughHi ?? 0.24),
+    metalLo: n(opts.metalLo ?? 0.25), metalHi: n(opts.metalHi ?? 0.35),
+  };
+  return patch(material, 'sfCoat', (shader) => {
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <lights_physical_fragment>', `#include <lights_physical_fragment>
+{
+  float sfGlass = ( 1.0 - smoothstep( ${K.roughLo}, ${K.roughHi}, roughnessFactor ) )
+    * smoothstep( ${K.metalLo}, ${K.metalHi}, metalnessFactor );
+  material.specularColor = mix( material.specularColor, vec3( ${K.f0} ), sfGlass );
+}`);
+  });
+}
+
+// ------------------------------------------------- glazing: what glass reflects
+// A pane and the wall beside it are handed the SAME environment, and that is the
+// whole of the defect. scene.environment is the sky dome's PMREM: a gradient
+// above the horizon and, below it, one direction-independent lit-ground colour
+// (src/sky.js groundRadiance). There is no city in it anywhere.
+//
+// Measured, on a 54 m tower filling the frame, glazing masked by the packed
+// roughness/metalness texel and split by the world height the shader itself
+// wrote out (tools/glaz-probe.mjs), against a chrome ball rendered into a float
+// target in the same frame:
+//
+//   noon, one facade, pane luminance against the elevation it reflects FROM
+//     reflected elevation      0     10     20     30     40     50  deg
+//     pane                  1981   2138   1883   1628   1608   1463  nits
+//     environment (ball)    5989   8109   5713   4604   4095   4024  nits
+//     pane / environment    0.33   0.26   0.33   0.35   0.39   0.36
+//
+// So the pane is ALREADY a directional mirror, returning a near-constant third
+// of whatever the environment holds in its reflected direction, and killing
+// scene.environmentIntensity flattens it to 0.9 of 255 at every elevation. The
+// reported diagnosis - "glazing has no environment term" - is wrong, and so is
+// the fix it implies. envMapIntensity would not have helped either; see the note
+// on GLAZING above, that lever is inert here.
+//
+// What the pane has no way to know is that a CITY is in the way. Our sky is
+// brightest just above the horizon (8,109 nits at +10 deg at noon, 7,945 at
+// golden) and dimmest overhead, and a pane low on a tower reflects nearly
+// horizontally while a pane high up reflects steeply upward. So the district's
+// towers come out BRIGHTEST AT THE PAVEMENT and fade toward the parapet - the
+// exact inverse of every photograph of a glass building, where the lower floors
+// are dark with the mass across the street and the sky only takes over above the
+// opposite roofline.
+//
+// This puts the street back in, analytically, per pixel:
+//
+//   a pane at height y sees the mass across the street subtend atan((H-y)/D);
+//   the reflected ray leaves at atan(R.y/|R.xz|); below that skyline it is
+//   looking at building, above it at sky, and below the true horizon it is
+//   looking at the ground the dome already models.
+//
+// Three sources, each taken from the right place. H and D are measured off the
+// baked footprints (GLAZING.canyon). The city's radiance is NOT a painted colour
+// but urbanAlbedo * iblIrradiance / PI - the wall opposite is lit by the same sky
+// this pane is standing in, so it tracks the hour, the weather and the fog for
+// free, goes dark at night with everything else, and needs no uniform anyone has
+// to remember to update.
+//
+// Two deliberate omissions. It leaves iblIrradiance itself alone: the diffuse
+// remainder of a pane at metalness 0.84 is 16% of its albedo, and the wall it is
+// being compared against is occluded by the same street with nobody modelling
+// that either. And it needs no varying of its own - world position and the flat
+// pane normal come from cameraPosition, viewMatrix and geometryPosition, all
+// built-ins - so it composes with applyGlazing instead of fighting it over the
+// vertex shader.
+//
+// @param {object} [opts]
+// @param {boolean} [opts.glassTexelsOnly] mask to the smooth metallic texels of a
+//   shared atlas - pane-audit.mjs' test, so the shader and the measurement agree
+//   about what a pane is. Off for a material that is all glass.
+// @param {number} [opts.roughLo=0.34] @param {number} [opts.roughHi=0.44]
+// @param {number} [opts.metalLo=0.34] @param {number} [opts.metalHi=0.44]
+//   The mask window. The defaults are the FACADE atlas', where glazing is the
+//   only metallic cell. The TRIM atlas needs its own and gets it from
+//   trimMaterial(): its mullion (0.30, 0.90), steel (0.38, 0.92), dark metal
+//   (0.44, 0.85) and louvre (0.50, 0.80) are all more metallic than 0.44 and none
+//   of them is a window, while its glazing at roughness 0.09 is the only cell in
+//   that atlas under 0.25 - so there the window is on ROUGHNESS. Both windows are
+//   quoted from the numbers facades.js writes, not guessed at.
+export function applyGlazingEnv(material, opts = {}) {
+  const C = { ...GLAZING.canyon, ...opts };
+  const n = (v) => Number(v).toFixed(4);
+  const K = {
+    oppLowH: n(C.oppositeLowH), oppTallH: n(C.oppositeTallH),
+    oppLowY: n(C.oppositeLowY), oppTallY: n(C.oppositeTallY),
+    oppD: n(C.oppositeDistance),
+    soft: n(C.skylineSoft), rag: n(C.skylineRagged), plot: n(C.plotMetres),
+    tilt: n(C.facetTilt),
+    paneW: n((C.paneMetres ?? GLAZING.paneMetres)[0]),
+    paneH: n((C.paneMetres ?? GLAZING.paneMetres)[1]),
+    wallAlb: C.wallAlbedo.map(n).join(', '),
+    openAlb: C.openingAlbedo.map(n).join(', '),
+    floorM: n(C.oppositeFloorM),
+    mask: C.glassTexelsOnly
+      ? `( 1.0 - smoothstep( ${n(C.roughLo ?? 0.34)}, ${n(C.roughHi ?? 0.44)}, roughnessFactor ) )`
+        + ` * smoothstep( ${n(C.metalLo ?? 0.34)}, ${n(C.metalHi ?? 0.44)}, metalnessFactor )`
+      : '1.0',
+  };
+  return patch(material, 'glazeEnv', (shader) => {
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>
+float geHash( vec2 c ) { return fract( sin( dot( c, vec2( 91.7, 47.3 ) ) ) * 24634.6345 ); }`)
+      .replace('#include <lights_fragment_end>', `
+#if defined( USE_ENVMAP ) && defined( RE_IndirectSpecular ) && defined( RE_IndirectDiffuse )
+{
+  vec3 geN = inverseTransformDirection( nonPerturbedNormal, viewMatrix );
+  // A roof is not in a street: fade this out as the surface turns horizontal.
+  float geGlass = ${K.mask} * ( 1.0 - smoothstep( 0.55, 0.85, abs( geN.y ) ) );
+  // UNBRANCHED, and that is not an oversight. This block used to sit inside an
+  // if ( geGlass > 0.002 ) guard, which is fine until something in it takes a
+  // derivative: fwidth() in non-uniform control flow is undefined in GLSL ES,
+  // and the reflected-image footprint below is a fwidth. A wall and a pane are
+  // neighbours in the SAME material and the same quad, so that branch is
+  // divergent at exactly the texels this cares about. The cost of dropping it is
+  // about thirty ALU on non-glass pixels of glazed facades, against a
+  // reflection that is well-defined instead of driver-dependent.
+  {
+    // The camera ray and the world position it lands on, from built-ins only.
+    // geometryPosition is the view-space fragment position lights_fragment_begin
+    // set, and inverseTransformDirection returns it as a unit world direction.
+    // Perspective camera assumed - cameraPosition is the ray origin.
+    vec3 geDir = inverseTransformDirection( geometryPosition, viewMatrix );
+    vec3 geWorld = cameraPosition + geDir * length( geometryPosition );
+    // Which horizontal axis runs across this wall - applyPlanarUV's rule.
+    float geAcross = abs( geN.x ) > abs( geN.z ) ? geWorld.z : geWorld.x;
+
+    // A curtain wall is not one plane: separately glazed units sit a fraction of
+    // a degree out of true and pillow under load. The tilt is tiny, and what it
+    // buys is that the skyline crossover below lands on a scatter of panes
+    // instead of on a ruled horizontal line across the elevation.
+    vec2 geCell = floor( vec2( geAcross / ${K.paneW}, geWorld.y / ${K.paneH} ) );
+    vec3 geTan = cross( vec3( 0.0, 1.0, 0.0 ), geN );
+    float geTanLen = length( geTan );
+    geTan = geTanLen > 1e-3 ? geTan / geTanLen : vec3( 1.0, 0.0, 0.0 );
+    vec3 geFacet = normalize( geN
+      + geTan * ( geHash( geCell ) - 0.5 ) * ${K.tilt}
+      + vec3( 0.0, 1.0, 0.0 ) * ( geHash( geCell + 3.7 ) - 0.5 ) * ${K.tilt} );
+    vec3 geR = reflect( geDir, geFacet );
+
+    // The canyon, in tan space so there is no trig per pixel. The height of the
+    // mass opposite is the measured pair, chosen by the pane's own height - see
+    // GLAZING.canyon, where the scan and the reason are.
+    float geOppH = mix( ${K.oppLowH}, ${K.oppTallH},
+      smoothstep( ${K.oppLowY}, ${K.oppTallY}, geWorld.y ) );
+    float geTanR = geR.y / max( length( geR.xz ), 1e-4 );
+    float geTanSky = ( geOppH - geWorld.y ) / ${K.oppD}
+      + ( geHash( vec2( floor( geAcross / ${K.plot} ), 17.0 ) ) - 0.5 ) * ${K.rag};
+    float geSky = smoothstep( - ${K.soft}, ${K.soft}, geTanR - geTanSky );
+    // Under the true horizon the dome already models the lit ground, so the
+    // street term applies only between the horizon and the opposite roofline.
+    float geAbove = smoothstep( - 0.02, 0.08, geTanR );
+
+    // What the mass opposite RETURNS. It was lit by the sky alone, and that is
+    // the second half of the cobalt-pane defect: a wall the photographs show
+    // sunlit and warm was being rendered as a sky-lit wall and reflected back
+    // into every pane in the district. Measured on 12 corridor views at noon,
+    // the sky irradiance a vertical surface stands in has B/R 1.40, so
+    // urbanAlbedo * iblIrradiance came out at B/R 1.09 - a "city" no warmer
+    // than an overcast day - while the sun that actually lights it is 0.81 at
+    // noon and 0.23 at golden.
+    //
+    // Which side of the street is in sun is already decided by the geometry in
+    // this block: the opposite wall's outward normal is -geN, so it faces the
+    // sun exactly when this wall does not. directionalLights[0] is daynight.js'
+    // sun - the scene's only directional light - and three.js folds intensity
+    // into colour, so that uniform IS an irradiance in lux, in the same units as
+    // iblIrradiance, and no new uniform is needed.
+    //
+    // ...minus the shadow this side throws across the street, which is what
+    // stops golden hour turning a canyon into two sunlit walls facing each
+    // other. This side's parapet shades the wall opposite up to
+    // H - D * tan(sun elevation), for the same H the skyline uses: at noon's
+    // 75.6 deg that line is far below the
+    // pavement and nothing is shaded; at golden's 8 deg it stands at 12.9 m and
+    // most of the elevation is in shade, which is what a photograph of a street
+    // at that hour shows.
+    //
+    // Omitted, and said out loud: the opposite wall's own sky irradiance is
+    // taken to be this wall's (they differ near the sun's glow), and buildings
+    // beyond the one opposite cast no shadow here.
+    //
+    // WHERE the reflected ray lands. The old form took the hit height as
+    // geWorld.y + D * geTanR, which is the ray travelling D of HORIZONTAL
+    // distance - true only for a ray leaving perpendicular to the wall. The
+    // exact crossing costs one dot product: the wall opposite is the plane D
+    // along +geN, so the ray reaches it at t = D / dot( geR, geN ). It matters
+    // now because the hit point is no longer used only for a soft shadow line -
+    // it is where the reflected IMAGE is sampled below, and a wrong along-street
+    // coordinate makes that image slide as the camera turns.
+    float geOut = max( dot( geR, geN ), 0.08 );
+    float geT = ${K.oppD} / geOut;
+    float geHitY = geWorld.y + geT * geR.y;
+    float geHitX = geAcross + geT * dot( geR, geTan );
+
+    vec3 geSunE = vec3( 0.0 );
+    #if NUM_DIR_LIGHTS > 0
+    {
+      vec3 geSunW = inverseTransformDirection( directionalLights[ 0 ].direction, viewMatrix );
+      float geFacing = max( 0.0, dot( geSunW, -geN ) );
+      float geTanSun = geSunW.y / max( length( geSunW.xz ), 1e-4 );
+      float geLit = smoothstep( -1.5, 1.5, geHitY - ( geOppH - ${K.oppD} * geTanSun ) );
+      geSunE = directionalLights[ 0 ].color * geFacing * geLit;
+    }
+    #endif
+
+    // WHAT it lands on. urbanAlbedo is "65% wall at 0.506/0.431/0.382 against 35%
+    // openings at about 0.10" - already the right average, and an average is
+    // exactly what a reviewer means by "flat panels at 22, 25, 35, no reflected
+    // facade opposite". The two halves of that mix are separated here and put
+    // back with a rhythm, so a pane carries an IMAGE of the elevation across the
+    // street: floor bands, and a pier on each plot division. It costs no texture,
+    // no uniform and no geometry - the hit point is already computed above - and
+    // it is energy-preserving by construction, because geOpen averages the same
+    // 0.35 the single blended number was baked at.
+    //
+    // Antialiased on the FOOTPRINT of the reflected image, not on distance: a
+    // reflection is a minified image and this pattern is at 3.6 m and 14 m, so a
+    // pixel covering more than a floor of the wall opposite must see the average
+    // or it sings. fwidth of the hit point is that footprint in metres directly.
+    // The facet jitter perturbs it by at most tilt * t = 0.010 * 22 = 0.22 m,
+    // which is well inside the 1.2 m the fade starts at, so a pane boundary does
+    // not trip it.
+    float geFloorPh = fract( geHitY / ${K.floorM} );
+    float gePlotPh = fract( geHitX / ${K.plot} );
+    float geBand = smoothstep( 0.16, 0.30, geFloorPh ) * ( 1.0 - smoothstep( 0.66, 0.80, geFloorPh ) );
+    float gePier = 1.0 - smoothstep( 0.05, 0.13, min( gePlotPh, 1.0 - gePlotPh ) );
+    float geOpen = geBand * ( 1.0 - gePier ) * 0.85;
+    float geFoot = max( fwidth( geHitY ), fwidth( geHitX ) );
+    geOpen = mix( geOpen, 0.35, smoothstep( 1.2, 3.2, geFoot ) );
+    // Below the pavement there is no elevation to see, only road.
+    geOpen = mix( 0.35, geOpen, smoothstep( -1.0, 1.5, geHitY ) );
+    vec3 geAlbedo = mix( vec3( ${K.wallAlb} ), vec3( ${K.openAlb} ), geOpen );
+
+    vec3 geCity = geAlbedo * ( iblIrradiance + geSunE ) / PI;
+    radiance = mix( radiance, geCity, geGlass * geAbove * ( 1.0 - geSky ) );
+  }
+}
+#endif
+#include <lights_fragment_end>`);
+  });
+}
+
+// ------------------------------------------- glazing: what is BEHIND the glass
+// BACKLOG #36. The facade atlas's glass is a coated mirror - F0 0.20-0.30 at
+// metalness 0.80-0.88 (facades.js drawOpening) - and the rest of it, the 12-20%
+// that metalness leaves to the diffuse term, is the COATING's colour lit by the
+// irradiance the pane stands in: a flat fill the colour of the glass, lit by a
+// blue noon sky. Nothing in it says a room is there. Two levers, kept separate so
+// a sweep can isolate them, both on the same glass-texel mask applyGlazingEnv
+// uses so the two patches agree about what a pane IS:
+//
+//   uGlassMirror   scales the pane's F0 (specularColor) and nothing else, so F90
+//                  - the Fresnel rise to a mirror at grazing - is untouched.
+//                  1 is the build before #36.
+//   uGlassRough    scales the pane's roughness - the "cleaner" half of "a stronger,
+//                  cleaner mirror". 1 is the build before #36.
+//   uGlassRoom     replaces the pane's flat diffuse with a ROOM, ray-cast per
+//                  fragment into a box behind the facade: a ceiling, a floor, a
+//                  back wall and the partitions either side, registered to the
+//                  facade texture's own floor bands so the ceiling sits above the
+//                  painted window head and the floor below the sill. 0 is the
+//                  build before #36.
+//
+// THE ROOM IS LIT BY THE WINDOW, NOT PAINTED. Each surface it hits returns
+// albedo * E_in * K * exp(-depth / 2.4 m) / PI, where E_in is the exterior
+// irradiance on the pane itself - sky (iblIrradiance), the district bounce
+// (irradiance) and the direct lights recovered from directDiffuse, shadows and
+// all - so a room is dark when its window is, warm when the sun is low and in it,
+// and black at night, where the facade's own lit-window emissive takes over. The
+// light comes back out through the glass times a transmission and (1 - F), the
+// same single-scatter Fresnel three's environment BRDF reflects with, so nothing
+// is counted twice at grazing. The transmission carries the coating's own
+// albedo, which keeps each recipe's tint - bayTower's cool glass stays cool -
+// and darkens the painted mullions and the reveal's soffit shade for free.
+//
+// BIT FOR BIT AT THE OFF ARM, BY CONSTRUCTION: `1 - m * (1 - 1)` is exactly 1,
+// and the room is computed only inside `if ( gi > 0.0 )`, so with uGlassRoom 0
+// not one instruction of it runs and no NaN of it can reach a pixel. No
+// derivative is taken inside the branch (none is needed: the wall's tangent is
+// cross(up, N), the room's height is the texture's own v in metres).
+//
+// PER-RECIPE NUMBERS ARE UNIFORMS, AND THEY HAVE TO BE. Every facade recipe's
+// material carries the same program cache key, so three compiles the FIRST
+// recipe's source and hands that program to all the others: a floor height baked
+// into the source as a constant would silently be retailStrip's on every tower.
+// The room's geometry rides in on uGlassRoomGeo / uGlassRoomDim, one object per
+// material, and the three levers are shared objects so one assignment switches
+// the district.
+//
+// IT SHIPS OFF, AND THIS IS WHY (docs/BACKLOG.md #36 has the tables: 12 station views, the arms off
+// one page load, tools/glaz-probe.mjs GLZ_ARMS and tools/glass-sweep.mjs). 82% of a noon pane's
+// light is specular at B/R 1.705, and its F0 and F90 halves carry the same colour, so an F0 scale
+// moves a pane's LEVEL and not its hue: noon B/R 1.341 -> 1.400 at the candidate (medians), and a
+// daylit room would need 6.8x the reflection's light to bring a pane to the photographs'
+// glass-to-wall shift. What the candidate does move is pane:wall, 0.511 -> 0.316 at noon - glass
+// that reads as an opening dark against its wall, which the photographs' own detector then finds
+// (53 -> 64% of its "panes" are glass) - and it pays in the currency the record warned about:
+// within-pane p90/p10 2.367 -> 1.911 at noon and 2.445 -> 2.062 at golden, pane cv down at both.
+// That fails the rule written for it before the sweep, so it goes to a blind pair, and the
+// defaults below ARE the build before #36, bit for bit (tools/glass-room.mjs renders the
+// untouched default against a replica of the pre-#36 material and asserts max |d| 0 over the
+// whole frame). The candidate is GLASS_ROOM_CANDIDATE, reached with setGlassRoom('candidate') -
+// ground-albedo's glass1 arm - and switching it on is a change to uGlassRoom's and uGlassMirror's
+// defaults after that review is back.
+export const GLASS_ROOM_U = {
+  uGlassRoom: { value: 0 },
+  uGlassMirror: { value: 1 },
+  uGlassRough: { value: 1 },
+  // The room's light, as a fraction of the exterior irradiance on the pane that
+  // reaches the room's surfaces at the glass line (exp(-depth / 2.4 m) after it).
+  // Only read when uGlassRoom > 0; held at the candidate's value so {room: 1}
+  // alone lights the candidate's room.
+  uGlassRoomK: { value: 0.3 },
+  // Visible transmittance of the stock: a tinted or low-e unit passes 0.4-0.7.
+  uGlassRoomT: { value: 0.55 },
+};
+/**
+ * THE CANDIDATE, from two physical anchors and not from the B/R it was meant to
+ * close (docs/BACKLOG.md #36 has the sweep and why it cannot be closed this way):
+ *   mirror 0.4  the shipped coatings' mid-pane F0 of 0.18-0.27 to 0.07-0.11, the
+ *               reflectance of tinted and low-e stock rather than of a coated mirror
+ *   k 0.3       the light IN through the glass is folded into K (T is applied on the
+ *               way out): the stock's 0.55 transmission times the half of the outside
+ *               a surface just inside the glass line sees, 0.28 - and 0.086 of the
+ *               facade's irradiance 3 m in, after exp(-3 / 2.4)
+ *   rough 1     unchanged: a rougher pane has no physical anchor, and the sweep
+ *               bought noon B/R with golden's
+ */
+export const GLASS_ROOM_CANDIDATE = Object.freeze({ room: 1, mirror: 0.4, rough: 1, k: 0.3 });
+const GLASS_ROOM_DEFAULT = Object.freeze({
+  room: GLASS_ROOM_U.uGlassRoom.value, mirror: GLASS_ROOM_U.uGlassMirror.value,
+  rough: GLASS_ROOM_U.uGlassRough.value, k: GLASS_ROOM_U.uGlassRoomK.value,
+});
+const GLASS_ROOM_SEAM_PHYS = '#include <lights_physical_fragment>';
+const GLASS_ROOM_SEAM_END = '#include <lights_fragment_end>';
+
+/**
+ * @param {THREE.Material} material  a facade-atlas material (glass on smooth metallic texels)
+ * @param {{geo:{value:THREE.Vector4}, dim:{value:THREE.Vector2}}} room  this recipe's room:
+ *   geo = (floor height, room floor above the band, ceiling above the band, tile height) in
+ *   metres of the texture's v; dim = (room width along the wall, room depth).
+ */
+export function applyGlassRoom(material, room, opts = {}) {
+  const n = (v) => Number(v).toFixed(4);
+  const mask = `( 1.0 - smoothstep( ${n(opts.roughLo ?? 0.34)}, ${n(opts.roughHi ?? 0.44)}, roughnessFactor ) )`
+    + ` * smoothstep( ${n(opts.metalLo ?? 0.34)}, ${n(opts.metalHi ?? 0.44)}, metalnessFactor )`;
+  // The room's height is the map's own v, so a material with no map has no floor bands
+  // to register a room to. Refused here, where the caller is named, rather than as a
+  // shader that compiles the room out and renders the build before #36 under a tag
+  // that says otherwise.
+  if (!material.map) throw new Error(`applyGlassRoom: ${material.name} has no map to register a room to`);
+  material.userData.glassRoom = room;
+  return patch(material, 'glassRoom', (shader) => {
+    for (const [k, v] of Object.entries(GLASS_ROOM_U)) shader.uniforms[k] = v;
+    shader.uniforms.uGlassRoomGeo = room.geo;
+    shader.uniforms.uGlassRoomDim = room.dim;
+    // THE SEAMS ARE ASSERTED, NOT HOPED FOR: a replace that matches nothing renders
+    // a perfectly good facade and a sweep that concludes the levers do nothing.
+    for (const seam of [GLASS_ROOM_SEAM_PHYS, GLASS_ROOM_SEAM_END]) {
+      const hits = shader.fragmentShader.split(seam).length - 1;
+      if (hits !== 1) throw new Error(`applyGlassRoom: ${seam} occurs ${hits} times in ${material.name}, want 1`);
+    }
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>
+uniform float uGlassRoom;
+uniform float uGlassMirror;
+uniform float uGlassRough;
+uniform float uGlassRoomK;
+uniform float uGlassRoomT;
+uniform vec4 uGlassRoomGeo;
+uniform vec2 uGlassRoomDim;
+float grHash( vec2 c ) { return fract( sin( dot( c, vec2( 41.3, 289.1 ) ) ) * 15731.743 ); }`)
+      .replace(GLASS_ROOM_SEAM_PHYS, `${GLASS_ROOM_SEAM_PHYS}
+{
+  // #36, the mirror's strength: F0 only, glass texels only, exactly 1 at uGlassMirror 1.
+  vec3 grN0 = inverseTransformDirection( nonPerturbedNormal, viewMatrix );
+  float grMask0 = ${mask} * ( 1.0 - smoothstep( 0.55, 0.85, abs( grN0.y ) ) );
+  material.specularColor *= 1.0 - grMask0 * ( 1.0 - uGlassMirror );
+  material.roughness = min( material.roughness * ( 1.0 - grMask0 * ( 1.0 - uGlassRough ) ), 1.0 );
+}`)
+      .replace(GLASS_ROOM_SEAM_END, `${GLASS_ROOM_SEAM_END}
+#ifdef USE_MAP
+{
+  vec3 grN = inverseTransformDirection( nonPerturbedNormal, viewMatrix );
+  float gi = uGlassRoom * ${mask} * ( 1.0 - smoothstep( 0.55, 0.85, abs( grN.y ) ) );
+  if ( gi > 0.0 ) {
+    // The eye ray and where it lands, from built-ins only (applyGlazingEnv's construction).
+    vec3 grDir = inverseTransformDirection( geometryPosition, viewMatrix );
+    vec3 grWorld = cameraPosition + grDir * length( geometryPosition );
+    vec3 grT = cross( vec3( 0.0, 1.0, 0.0 ), grN );
+    float grTl = length( grT );
+    grT = grTl > 1e-3 ? grT / grTl : vec3( 1.0, 0.0, 0.0 );
+    // The ray in the room's frame: into the wall, along it, and up.
+    float dn = max( - dot( grDir, grN ), 0.02 );
+    float ds = dot( grDir, grT );
+    float dy = grDir.y;
+    float sP = dot( grWorld, grT );
+    // Height in the TEXTURE's metres, so the room's floor and ceiling are where the
+    // painted window's band is, whatever the building stands on.
+    float vP = vMapUv.y * uGlassRoomGeo.w;
+    float fm = uGlassRoomGeo.x;
+    float band = floor( vP / fm );
+    float yLo = band * fm + uGlassRoomGeo.y;
+    float yHi = band * fm + uGlassRoomGeo.z;
+    float rw = uGlassRoomDim.x;
+    float cell = floor( sP / rw );
+    float tB = uGlassRoomDim.y / dn;
+    float tV = dy > 1e-4 ? max( yHi - vP, 0.0 ) / dy
+      : ( dy < -1e-4 ? max( vP - yLo, 0.0 ) / ( - dy ) : 1e6 );
+    float tS = ds > 1e-4 ? max( ( cell + 1.0 ) * rw - sP, 0.0 ) / ds
+      : ( ds < -1e-4 ? max( sP - cell * rw, 0.0 ) / ( - ds ) : 1e6 );
+    float t = min( tB, min( tV, tS ) );
+    float depth = t * dn;
+    float hitY = vP + t * dy - yLo;
+    // What the ray lands on. Plain painted finishes: a white ceiling, warm walls, a
+    // dark floor, and a furniture line along the walls below desk height.
+    vec3 alb = vec3( 0.50, 0.45, 0.37 );
+    if ( t == tV ) alb = dy > 0.0 ? vec3( 0.70, 0.68, 0.63 ) : vec3( 0.20, 0.15, 0.11 );
+    else alb *= mix( 0.45, 1.0, step( 0.85, hitY ) );
+    // Rooms differ: a per-room level, so a row of windows is a row of rooms.
+    float grH = grHash( vec2( cell, band ) );
+    alb *= 0.45 + 0.8 * grH;
+    // The light a room gets is the light its window gets.
+    vec3 grEdir = reflectedLight.directDiffuse * PI / max( material.diffuseColor, vec3( 1e-5 ) );
+    vec3 grEin = iblIrradiance + irradiance + grEdir;
+    vec3 grRoom = alb * grEin * ( uGlassRoomK * exp( - depth / 2.4 ) ) * RECIPROCAL_PI;
+    // Out through the glass: the coating's own colour as its tint, less what it reflects.
+    vec2 grFab = DFGApprox( geometryNormal, geometryViewDir, material.roughness );
+    vec3 grFr = material.specularColor * grFab.x + material.specularF90 * grFab.y;
+    vec3 grTint = clamp( diffuseColor.rgb / 0.25, 0.0, 1.5 );
+    vec3 grThrough = uGlassRoomT * grTint * max( 1.0 - grFr, 0.0 ) * grRoom;
+    reflectedLight.directDiffuse *= 1.0 - gi;
+    reflectedLight.indirectDiffuse = reflectedLight.indirectDiffuse * ( 1.0 - gi ) + gi * grThrough;
+  }
+}
+#endif`);
+  });
+}
+
+/**
+ * The district's switch for #36, one call for every facade material (the levers are shared
+ * uniform objects). Takes 'off' (the defaults: the build before), 'candidate' (GLASS_ROOM_CANDIDATE)
+ * or any subset of { room, mirror, rough, k }. Returns what the uniforms now HOLD, read back, so an
+ * A/B arm records what it reached rather than what it asked for.
+ */
+export function setGlassRoom(opts = {}) {
+  const preset = { off: GLASS_ROOM_DEFAULT, candidate: GLASS_ROOM_CANDIDATE };
+  if (typeof opts === 'string' && !(opts in preset)) {
+    throw new Error(`setGlassRoom: unknown preset '${opts}' (want ${Object.keys(preset).join(' or ')})`);
+  }
+  const { room, mirror, rough, k } = typeof opts === 'string' ? preset[opts] : (opts ?? {});
+  const U = GLASS_ROOM_U;
+  const fin = (v, name) => {
+    if (v === undefined) return;
+    if (!Number.isFinite(v) || v < 0) throw new Error(`setGlassRoom: ${name} must be a finite number >= 0, got ${v}`);
+    U[name].value = v;
+  };
+  fin(room, 'uGlassRoom'); fin(mirror, 'uGlassMirror'); fin(rough, 'uGlassRough'); fin(k, 'uGlassRoomK');
+  return glassRoomState();
+}
+export function glassRoomState() {
+  const U = GLASS_ROOM_U;
+  return { room: U.uGlassRoom.value, mirror: U.uGlassMirror.value, rough: U.uGlassRough.value,
+    k: U.uGlassRoomK.value, t: U.uGlassRoomT.value };
 }
 
 // One sampler2DArray for every wall and roof surface. `aLayer` is a per-vertex
@@ -2505,6 +3143,10 @@ export class MaterialRegistry {
       interior: 0.86, fresnelAlpha: true, jitter: 0.22,
       paneMetres: [1.15, 2.6], mullionMetres: 0.075,
     });
+    // A shopfront stands at the bottom of the canyon, so it is on the city side
+    // of the skyline from every angle: this is what stops it reflecting the
+    // brightest band of the sky back at a viewer standing in a street.
+    applyGlazingEnv(storefront, { paneMetres: [1.15, 2.6] });
     this._put('glassStorefront', storefront);
 
     // Reflective-coated curtain wall. A pure dielectric reflects 4% head-on and
@@ -2519,6 +3161,7 @@ export class MaterialRegistry {
     });
     applyPackedRoughness(tinted);
     applyGlazing(tinted, { interior: 0.22, jitter: 0.14 });
+    applyGlazingEnv(tinted);
     this._put('glassTinted', tinted);
 
     const mc = makeCanvas(D);

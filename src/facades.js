@@ -25,6 +25,7 @@
 // 1/tileU x 1/tileV and every building of that recipe shares one texture.
 
 import * as THREE from '../vendor/three.module.min.js';
+import { applyGlazingEnv, applyStorefrontCoating, applyGlassRoom } from './materials.js';
 
 // ---------------------------------------------------------------- determinism
 // Buildings must look the same on every load and in every session, so every
@@ -180,12 +181,58 @@ const CT = {
 //             beside it sat at 0.17-0.18, so the brick was three times the
 //             mirror the glass was. The number to think in is F0: 0.22-0.33 for
 //             a coated curtain wall, ~0.12-0.18 for domestic glass.
+//
+//             These bytes are UNCHANGED by the highlight round: they carry the
+//             measured golden-hour colour (glass B/R 0.819 against a reference
+//             0.804 over 317 photographs) and the deliberate cool tail, and the
+//             coating lever was already exhausted - the response is
+//             coating_BR^0.68, so closing noon by colour alone needs a
+//             district-wide 0.49, which is uniform reflective bronze.
+//
+//             ROUGHNESS 0.07-0.13 AND METALNESS 0.80-0.88 ARE BOTH BACK AT
+//             BASELINE, after a round that moved them to chase a blown pane and
+//             was reverted whole. Recorded because the next person to look at
+//             that pane will reach for these numbers first.
+//
+//             The pane: one bayTower cell whose normal sits 1.1 degrees off the
+//             half-vector of an 8-degree golden sun. GGX at alpha = 0.013
+//             returns about 1e6 cd/m2 against an ACES white point near 30,000,
+//             so all three channels clip and it reads flat and achromatic.
+//
+//             Roughness DOWN to 0.053-0.065 does shrink it - box white 13.2% ->
+//             10.5% with bloom on - because above the white point a highlight is
+//             an AREA whose radius goes as sqrt(0.31*alpha*sqrt(F0) - alpha^2),
+//             growing with roughness until alpha = 0.084. Broadening the lobe
+//             makes it bigger, not softer.
+//
+//             But roughness is also what moves the COLOUR, measured per station
+//             across three arms: the worst golden regression (0.925 -> 1.177)
+//             is 99% roughness, and metalness had been partly CANCELLING it, so
+//             roughness-only landed further from baseline than either. Golden
+//             glass B/R goes 0.819 -> 0.858 against a reference 0.804 - giving up
+//             a median that lands ON the reference to buy 2.7 points of one pane
+//             in one frame at one hour.
+//
+//             So the pane is not a material fault and must not be fixed here. It
+//             is a highlight-rolloff fault: a specular return 30x the white point
+//             with nowhere to go. Fix it where it happens - a highlight
+//             compression before the tonemap, or a per-pane specular clamp - not
+//             by detuning the glazing of every building in the district.
 //   accents   named one-off details, applied at authored positions
 
 export const RECIPES = {
   retailStrip: {
     label: 'Low-rise retail strip',
     tileU: 16.8, floors: 2, floorM: 3.9, panel: 1024,
+    // LOT MODULE, in metres. tileU is the width of one repeat of the PAINTED bay
+    // rhythm - a window-scale number. lotM is a property-scale one: how wide a
+    // single tenancy on this kind of street actually is. A fidelity review
+    // measured 6-8 m shopfronts on Main Street against a 16.8 m tile and read the
+    // tile as the module, which it is not; but the criticism underneath it was
+    // right, because before the lot pass NOTHING in this file worked at property
+    // scale at all. 7.6 m is the Main Street shopfront: two display bays and a
+    // door. See lotCuts().
+    lotM: 7.6,
     rhythm: [1, 1.45, 1, 1.2, 0.75],
     wall: { h: 36, s: 16, l: 72 },
     trimHue: 30,
@@ -203,7 +250,8 @@ export const RECIPES = {
     shape: 'glazed',
     spandrel: { l: -12, h: 0.30 },
     stringCourse: { at: 0.02, l: 12, thick: 9 },
-    glass: [[141, 154, 165], [122, 134, 144], [94, 104, 113]],
+    // F0 B/R 1.42 -> 0.81. Bronze-grey: this stock is 1920s-60s shopfront and office glass over trading floors, not a coated curtain wall.
+    glass: [[157, 151, 145], [138, 131, 124], [108, 102, 95]],
     lit: { noon: 0.06, golden: 0.06, dusk: 0.62, night: 0.34 },
     litPattern: 'strip',
     ct: [[CT.k2700, 3], [CT.k3000, 3], [CT.k4000, 2], [CT.k5000, 2], [CT.k2200, 1]],
@@ -222,6 +270,9 @@ export const RECIPES = {
   midOffice: {
     label: 'Mid-rise office',
     tileU: 18.0, floors: 5, floorM: 3.6, panel: 1024,
+    // Wider than retail: a 1970s commercial block was built on assembled lots and
+    // subdivides more coarsely than a 1920s shopping street.
+    lotM: 9.8,
     rhythm: [1, 1, 1, 0.42, 1, 1],          // the narrow bay is the service riser
     wall: { h: 34, s: 6, l: 62 },
     trimHue: 34,
@@ -234,7 +285,8 @@ export const RECIPES = {
     shape: 'glazed',
     spandrel: { l: -9, h: 0.34 },
     stringCourse: { at: 0.0, l: 5, thick: 5 },
-    glass: [[146, 163, 178], [130, 146, 159], [100, 112, 122]],
+    // F0 B/R 1.53 -> 0.65, the warmest in the table. The subject of this recipe is 1777 Main Street, a 1970s precast block, and bronze glass is what that decade glazed them with.
+    glass: [[172, 159, 144], [155, 142, 127], [120, 109, 95]],
     lit: { noon: 0.10, golden: 0.10, dusk: 0.46, night: 0.30 },
     litPattern: 'floorBands',
     ct: [[CT.k4000, 5], [CT.k5000, 4], [CT.k6500, 2], [CT.tv, 1], [CT.k3000, 1]],
@@ -249,6 +301,7 @@ export const RECIPES = {
   deco: {
     label: 'Art-deco downtown block',
     tileU: 15.6, floors: 3, floorM: 3.8, panel: 1024,
+    lotM: 8.4,
     rhythm: [1.25, 0.9, 0.9, 1.25],
     wall: { h: 40, s: 22, l: 74 },
     trimHue: 22,
@@ -260,7 +313,8 @@ export const RECIPES = {
     shape: 'glazed',
     spandrel: { l: -6, h: 0.22 },
     stringCourse: { at: 0.0, l: 16, thick: 13 },
-    glass: [[136, 146, 156], [117, 128, 138], [89, 98, 108]],
+    // F0 B/R 1.41 -> 0.86. Clear glass in a deep reveal, reflecting the warm masonry across the street rather than the sky.
+    glass: [[148, 144, 141], [130, 126, 121], [101, 96, 91]],
     lit: { noon: 0.06, golden: 0.06, dusk: 0.50, night: 0.34 },
     litPattern: 'stacks',
     ct: [[CT.k2700, 4], [CT.k3000, 3], [CT.k4000, 2], [CT.k2200, 2]],
@@ -275,6 +329,30 @@ export const RECIPES = {
   bayTower: {
     label: 'Bayfront residential tower',
     tileU: 19.2, floors: 6, floorM: 3.15, panel: 1024,
+    // NO lotM, and that stays true: a tower is ONE property and its upper floors
+    // must stay one wall. `groundM` is the other half of that sentence - the
+    // module its GROUND FLOOR subdivides at. A tower on a downtown block has a
+    // row of shops at its foot under a single tower above; the reference is
+    // 03-Five-Points, where the block left of the roundabout runs one unbroken
+    // volume past a continuous canopy with separate tenancies under it, and
+    // 07-1777-Main-Street, whose base is one recessed glazed storey under ten
+    // identical ones.
+    //
+    // Before this the kit could not say that, because `lots` was a single flag
+    // for "many properties" and "subdivided at street level" at once. Building
+    // #76 - 35.2 m, three street elevations of 79.9 + 78.4 + 27.0 m - therefore
+    // got one wall colour, one parapet, one window rhythm, no shopfront, no
+    // door, no sign and no awning on all 185 m of it, and a blind critic called
+    // it a 1970s parking deck.
+    //
+    // 12.5 m, against retailStrip's 7.6: a tower's structural bay is 9-10 m and
+    // a tenancy under one spans one or two of them, so the units are fewer and
+    // bigger than a platted 1920s Main Street shopfront. It went out at 10.6 and
+    // came back at 12.5 for the budget - see LOT.groundMax, and the commit that
+    // measured the district's real headroom at 359 triangles. Used ONLY by the
+    // ground pass; `lotM` is still absent and still means this footprint is one
+    // property. See `groundLots`.
+    groundM: 12.5,
     rhythm: [1.2, 0.85, 1, 1, 0.85, 1.2],
     wall: { h: 38, s: 10, l: 84 },
     trimHue: 36,
@@ -288,7 +366,8 @@ export const RECIPES = {
     shape: 'glazed',
     spandrel: { l: -5, h: 0.24 },
     stringCourse: { at: 0.0, l: 8, thick: 7 },
-    glass: [[151, 170, 184], [136, 154, 163], [98, 112, 125]],
+    // F0 B/R 1.47 -> 1.21, and DELIBERATELY still the cool one. The Sarasota condo towers really are blue-green glazed; the reference distribution has a genuine cool tail (11% of views above B/R 1.2) and this is it. Desaturating this too would have hit the target number by flattening the district, which is the failure mode this recipe exists to avoid.
+    glass: [[160, 168, 179], [146, 152, 160], [107, 111, 115]],
     lit: { noon: 0.04, golden: 0.04, dusk: 0.40, night: 0.40 },
     litPattern: 'stacks',
     ct: [[CT.k2700, 5], [CT.k2200, 2], [CT.k3000, 3], [CT.tv, 2], [CT.k4000, 1]],
@@ -312,7 +391,7 @@ export const RECIPES = {
     shape: 'deck',
     spandrel: { l: -7, h: 0.32 },
     stringCourse: { at: 0.0, l: 7, thick: 11 },
-    glass: [[92, 96, 100], [74, 78, 82], [56, 59, 62]],   // the deck has no glazing; kept valid for the stair core
+    glass: [[95, 96, 97], [77, 77, 77], [59, 59, 58]],      // the deck has no glazing; kept valid for the stair core
     lit: { noon: 0.9, golden: 0.9, dusk: 1.0, night: 1.0 },   // deck ceiling lamps, always on
     litPattern: 'scatter',
     ct: [[CT.k5000, 4], [CT.k6500, 3], [CT.k2200, 1]],
@@ -337,7 +416,8 @@ export const RECIPES = {
     shape: 'louvre',
     spandrel: { l: -4, h: 0.12 },
     stringCourse: { at: 0.0, l: 6, thick: 5 },
-    glass: [[130, 136, 140], [110, 115, 119], [89, 94, 98]],
+    // F0 B/R 1.17 -> 0.96. Wired clerestory glass is green-grey, and it was already the least blue entry here.
+    glass: [[134, 136, 134], [114, 115, 112], [94, 93, 90]],
     lit: { noon: 0.2, golden: 0.2, dusk: 0.42, night: 0.22 },
     litPattern: 'floorBands',
     ct: [[CT.k6500, 5], [CT.k5000, 3], [CT.k2200, 1]],
@@ -367,7 +447,8 @@ export const RECIPES = {
     shape: 'glazed',
     spandrel: { l: -3, h: 0.10 },
     stringCourse: { at: 0.0, l: 10, thick: 7 },
-    glass: [[120, 131, 142], [102, 112, 122], [79, 87, 96]],
+    // F0 B/R 1.44 -> 0.90. Domestic clear glass over a dark room.
+    glass: [[131, 129, 128], [113, 110, 108], [89, 86, 82]],
     lit: { noon: 0.03, golden: 0.03, dusk: 0.36, night: 0.26 },
     litPattern: 'scatter',
     ct: [[CT.k2700, 5], [CT.k2200, 3], [CT.tv, 2], [CT.k3000, 2]],
@@ -404,6 +485,46 @@ export const LIT_TIMES = ['dusk', 'night'];
 // back to the night map and multiplies it by zero, which costs nothing and keeps
 // the 7 MB of VRAM a third emissive atlas would take.
 export const EMISSIVE_INTENSITY = { noon: 0, golden: 0, dusk: 96, night: 3.1 };
+
+// The same table for the TRIM atlas' lit shopfronts.
+//
+// NIGHT WAS 4.65 AND THAT WAS INHERITED REASONING, NOT A MEASUREMENT. 4.65 is
+// EMISSIVE_INTENSITY.night times retailStrip's own `interior` of 1.5, chosen so
+// that a shop window and the flat above it would burn at the identical stored
+// intensity - two lit interiors on one elevation that disagree about their
+// exposure compensation being a defect you cannot un-see. The argument is still
+// right about the flats. It is wrong about the shopfront, and a review round
+// found out how:
+//
+//   fivepoints-night, one bay at 12.7 m   p50 140, p90 210, max 222, 18.7% > 200
+//   corridor-night,   one bay at 23.3 m   p90 156,                     1.8% > 200
+//
+// Both are glass@LIT on the same atlas row at the same intensity - verified by
+// raycast, not assumed - so the whole of that 10x in clipping is camera distance.
+// A punched facade window is a small opening seen at distance and never fills the
+// frame; a shopfront pane is about 3 m square seen from 12 m, covering enough of
+// the frame to bloom into itself and to sample the atlas near mip 0. The stored
+// intensity is not a physical luminance, it is a rendering number, and the same
+// luminance on those two surfaces does not survive the tonemap the same way.
+//
+// So night is set from the measurement instead. Inverting the ACES fit and the
+// sRGB encode, p90 210 is about 0.55 in exposed units and the 165 wanted is about
+// 0.255, a factor of 0.46; bloom falls away faster than linearly once the peak
+// drops back under its threshold, so 0.62 is taken and the rest left to bloom.
+// 4.65 * 0.62 = 2.88, rounded to 2.9. The prediction this makes, which the next
+// capture either confirms or refutes: fivepoints p90 near 165-175 with >200 in
+// low single figures, corridor p90 near 125-135 with >200 near zero.
+//
+// DUSK IS UNCHANGED at 144, on purpose and as an isolation: no reviewer reported
+// clipping at dusk, the shopfront rects moved only 1.3-2.7 mean there against
+// 14-29 at night, and changing two hours at once would leave neither measurable.
+//
+// noon and golden are zero for EMISSIVE_INTENSITY's reasons exactly - at 1/78,000
+// and 1/4,239 a lit shop is two orders under the wall it is cut into - and here
+// that zero is also the daylight PROOF: at those two hours totalEmissiveRadiance
+// is emissive(1,1,1) * 0 * map = 0 for every texel of the atlas, so a lit tenancy
+// and a dark one differ in nothing a daylight frame can sample.
+export const TRIM_EMISSIVE = { noon: 0, golden: 0, dusk: 144, night: 2.9 };
 
 // ------------------------------------------------------------- panel rendering
 
@@ -541,13 +662,57 @@ function drawOpening(L, rec, cell, r) {
     g0.addColorStop(1, rgb(rec.glass[2], tone * 0.97, cool));
     al.g.fillStyle = g0;
     al.g.fillRect(gx, gy, gw, gh);
-    // Roughness and metalness are the SMALL levers here and both are set for the
-    // night rather than the day: at dusk, moving roughness 0.129 -> 0.059 was
-    // worth 1.6 levels of pane luminance and metalness 0.549 -> 0.902 was worth
-    // -0.4, against +62 for the fill above. What they buy is (a) a lobe wide
-    // enough that a street lamp reflects as a smear a pane tall rather than an
-    // invisible point, and (b) a diffuse remainder — 1 - metalness — big enough
-    // that an unlit pane still answers the ambient after the sky has gone.
+    // Roughness and metalness are the SMALL levers for a pane's TINT - at dusk,
+    // moving roughness 0.129 -> 0.059 was worth 1.6 levels of pane luminance and
+    // metalness 0.549 -> 0.902 was worth -0.4, against +62 for the fill above -
+    // and they are the ONLY levers for its HIGHLIGHT. That is what these numbers
+    // are now set for.
+    //
+    // THE WHITE RECTANGLE ON THE CORRIDOR TOWER WAS THIS CELL. Four critics and
+    // two blind reviewers read it as a screen-space sprite; sanitize-probe.mjs
+    // cleared the NaN guard and whitebox-probe.mjs cleared bloom. It is one
+    // bayTower pane at mirror angle to an 8-degree sun, and it is not subtle:
+    // raycast at 260,360 hits facade:bayTower at rm (0.114, 0.831), the sun's
+    // half-vector sits 1.1 deg off that pane's normal, and GGX at alpha = r^2 =
+    // 0.013 returns ~1e6 cd/m2 there against an ACES white point of 30,000 and a
+    // post.js sanitize() ceiling of 60,000. All three channels land on the
+    // ceiling, which is exactly why it reads flat and ACHROMATIC rather than
+    // sun-coloured. debugSanitize paints 16.1% of the reviewers' box green.
+    //
+    // A BROADER LOBE MAKES IT WORSE, and that is worth stating because it is the
+    // opposite of what everyone (me included) expected. Above the white point the
+    // clipped patch is an area, not a peak, and its angular radius goes as
+    // sqrt(0.31 * alpha * sqrt(F0) - alpha^2) - it GROWS with roughness until
+    // alpha ~ 0.084 (r ~ 0.29). Measured on the corridor box, glass texels only,
+    // one page session, bloom at the shipped 0.4:
+    //
+    //   r      0.052  0.065  0.085  0.114*  0.15   0.24   0.32   0.40
+    //   white  9.3%   11.0%  26.8%  21.6%   27.4%  12.6%  10.1%  3.5%
+    //
+    // (* the value this line used to write.) Only r >= 0.32 beats r = 0.052, and
+    // at 0.32 the applyGlazingEnv glass mask starts fading (it wants < 0.34) and
+    // at 0.40 the whole district's glazing reads as satin panel - the crop shows
+    // dark reveals turning milky. So: DOWN, to just above three.js' own 0.0525
+    // floor, where the lobe is narrow enough that the pane keeps a gradient
+    // instead of a plateau.
+    //
+    // Metalness carries the other half. F0 = mix(0.04, albedo, metalness), so
+    // 0.80-0.88 made every pane in the district - 1920s shopfronts and stucco
+    // houses included - a 25-31% mirror, which is coated-curtain-wall territory.
+    // 0.62-0.70 puts F0 at 0.15-0.25 and costs almost nothing in brightness,
+    // because what leaves the specular term arrives in the diffuse remainder
+    // (1 - metalness, 0.30-0.38 now): measured box luma 176.0 -> 169.1 for the
+    // metalness step alone. It is also the one lever that moves the noon colour
+    // residual, because at noon the reflected radiance is B/R 2.53 while the
+    // irradiance a pane stands in is 1.76 - so shifting weight from mirror to
+    // diffuse warms the pane - while at golden the two are 1.429 and 1.433, i.e.
+    // the same, so golden's B/R is invariant to the split. Both numbers are off
+    // the chrome ball and the diffuse ball in docs/measurements/pane-tint-eng-*.
+    //
+    // Still true, and why this did not go lower: the lobe has to stay wide enough
+    // that a street lamp reflects as a smear rather than an invisible point, and
+    // the diffuse remainder has to be big enough that an unlit pane still answers
+    // the ambient after the sky has gone.
     rm.g.fillStyle = rmColor(0.07 + r() * 0.06, 0.80 + jr() * 0.08, 0.9);
     rm.g.fillRect(gx, gy, gw, gh);
   }
@@ -555,8 +720,12 @@ function drawOpening(L, rec, cell, r) {
   // Blinds. Three states, not two: none, half-drawn, and fully drawn. A fully
   // drawn blind still passes light at night, so it is stored on the cell rather
   // than punched out of the emissive the way Phase 1 did it.
+  // Hoisted, because the reveal shading below has to punch the blind back into
+  // its clip and needs the height this actually drew - not a re-rolled one. A
+  // second r() here would also shift every subsequent draw in the panel.
+  let bh = 0;
   if (cell.blind > 0) {
-    const bh = cell.blind === 2 ? gh : gh * (0.28 + r() * 0.34);
+    bh = cell.blind === 2 ? gh : gh * (0.28 + r() * 0.34);
     al.g.fillStyle = cell.blind === 2 ? 'rgba(216,208,192,0.88)' : 'rgba(198,192,178,0.8)';
     al.g.fillRect(gx, gy, gw, bh);
     al.g.strokeStyle = 'rgba(120,114,102,0.35)';
@@ -585,6 +754,43 @@ function drawOpening(L, rec, cell, r) {
   // gradient on one side only (light comes from one direction), and a bright sill
   // with its own drop shadow. It is baked into albedo rather than left to aoMap
   // because aoMap needs a uv1 attribute the streamer does not currently emit.
+  //
+  // IT MUST NOT REACH THE GLASS, AND FOR THREE ROUNDS IT DID. A pane is written
+  // at metalness 0.80-0.88 twenty lines above, and three.js builds
+  //
+  //   material.specularColor = mix( vec3( 0.04 ), diffuseColor.rgb, metalness )
+  //
+  // so on a pane this albedo is not a shade over a diffuse surface - it IS the
+  // mirror's reflectance. Painted at full strength over the top 42% of the
+  // opening it took the coating the recipe authors (157,151,145 -> F0 0.290) down
+  // to 157*0.38 = 60 -> F0 0.044 at the head: a 6.6x cut in how much sky a pane
+  // can return, deepest exactly where a pane returns the most of it. That is the
+  // whole of the "vertical profile is backwards - dark at the head, bright at the
+  // cill" that three independent reviewers measured off the frame and read, quite
+  // reasonably, as ambient occlusion on a diffuse surface. It was ambient
+  // occlusion, on a mirror.
+  //
+  // It is also why the environment term already in the shader did not show:
+  // applyGlazingEnv was compiled, bound and directionally correct (glaz-probe:
+  // 4 programs carry it, and pane radiance tracks reflected elevation), and it
+  // was being multiplied by an F0 six times too small. Measured, both halves, in
+  // tools/glass-f0.mjs (atlas) and tools/glaz-probe.mjs (frame).
+  //
+  // So the masonry keeps this and the glazing does not. The fill is clipped to
+  // the reveal - the opening rect with the glazing punched out of it, even-odd -
+  // and a drawn blind is punched back IN, because a blind is cloth and does want
+  // its lintel shadow. Three rects, odd crossings inside: reveal 1, glass 2,
+  // blind 3.
+  al.g.save();
+  al.g.beginPath();
+  al.g.rect(x, y, w, h);
+  if (rec.shape !== 'deck') {
+    // A parking deck is a hole, not glazing: its cell is rough and dielectric, so
+    // its albedo really is a diffuse surface and really does want the occlusion.
+    al.g.rect(gx, gy, gw, gh);
+    if (bh > 0) al.g.rect(gx, gy, gw, bh);
+  }
+  al.g.clip('evenodd');
   const head = al.g.createLinearGradient(0, y, 0, y + h * 0.42);
   head.addColorStop(0, 'rgba(0,0,0,0.62)');
   head.addColorStop(1, 'rgba(0,0,0,0)');
@@ -596,6 +802,28 @@ function drawOpening(L, rec, cell, r) {
   jamb.addColorStop(1, 'rgba(0,0,0,0)');
   al.g.fillStyle = jamb;
   al.g.fillRect(x, y, w * 0.3, h);
+  al.g.restore();
+
+  // The pane's own share of it, at the depth of the actual reveal instead of at
+  // 42% of a storey. A pane set back behind a reveal does darken at its head and
+  // at its return jamb - but as a MIRROR, because what it reflects there is the
+  // soffit and the jamb return rather than the sky, and the soffit is only
+  // `reveal` deep. So: the same cue, one order of magnitude smaller, and it
+  // stops at the band a 0.16 m reveal can actually subtend.
+  if (rec.shape !== 'deck' && bh < gh) {
+    const gy0 = gy + bh;
+    const soffitH = Math.min(gh - bh, rev * 2.6);
+    const soffit = al.g.createLinearGradient(0, gy0, 0, gy0 + soffitH);
+    soffit.addColorStop(0, 'rgba(0,0,0,0.30)');
+    soffit.addColorStop(1, 'rgba(0,0,0,0)');
+    al.g.fillStyle = soffit;
+    al.g.fillRect(gx, gy0, gw, soffitH);
+    const ret = al.g.createLinearGradient(gx, 0, gx + rev * 2.2, 0);
+    ret.addColorStop(0, 'rgba(0,0,0,0.20)');
+    ret.addColorStop(1, 'rgba(0,0,0,0)');
+    al.g.fillStyle = ret;
+    al.g.fillRect(gx, gy0, Math.min(gw, rev * 2.2), gh - bh);
+  }
 
   // Sill: proud of the wall, so it catches light on top and casts below.
   const sillH = Math.max(2, 5 * (L.P / 1024));
@@ -883,15 +1111,40 @@ function drawAccents(L, rec, cells, cols, rows, r, ex) {
         break;
       }
       case 'awningStub': {
-        // The shadow an awning throws on the wall, for the bays that have one.
+        // The shadow an awning throws ON THE WALL, for the bays that have one -
+        // and on the wall is the whole of it. This runs after every drawOpening,
+        // so at full strength it was also painting 0.45 black over the shopfront
+        // GLAZING of the ground floor, where albedo is F0 (see the long note in
+        // drawOpening) and a shadow is a 45% cut in the mirror. This is the same
+        // defect as the reveal gradient, one bay lower, and it lands on exactly
+        // the shopfront panes a street-level frame is mostly made of.
+        //
+        // The awning does darken the pane under it - a canopy soffit is what a
+        // shopfront reflects at an upward angle - so it is kept over the glass at
+        // a third of the strength, with the two-thirds difference falling only on
+        // the masonry. Same three-rect even-odd trick as the reveal.
+        const groundRow = (rows - 1) * cols;
         for (let i = 0; i < cols; i++) {
           if (((i * 7 + 3) % 5) > 2) continue;
           const y = P - fh * 0.82;
-          const g0 = al.g.createLinearGradient(0, y, 0, y + fh * 0.5);
-          g0.addColorStop(0, 'rgba(0,0,0,0.45)');
-          g0.addColorStop(1, 'rgba(0,0,0,0)');
-          al.g.fillStyle = g0;
-          al.g.fillRect(ex[i], y, ex[i + 1] - ex[i], fh * 0.5);
+          const glass = cells[groundRow + i];
+          const paint = (alpha) => {
+            const g0 = al.g.createLinearGradient(0, y, 0, y + fh * 0.5);
+            g0.addColorStop(0, `rgba(0,0,0,${alpha})`);
+            g0.addColorStop(1, 'rgba(0,0,0,0)');
+            al.g.fillStyle = g0;
+            al.g.fillRect(ex[i], y, ex[i + 1] - ex[i], fh * 0.5);
+          };
+          if (!glass || rec.shape === 'deck') { paint(0.45); continue; }
+          const rv = rec.win.reveal * (P / 1024);
+          al.g.save();
+          al.g.beginPath();
+          al.g.rect(ex[i], y, ex[i + 1] - ex[i], fh * 0.5);
+          al.g.rect(glass.x + rv, glass.y + rv, glass.w - rv * 2, glass.h - rv * 1.4);
+          al.g.clip('evenodd');
+          paint(0.45);
+          al.g.restore();
+          paint(0.15);
         }
         break;
       }
@@ -1086,13 +1339,94 @@ export const TRIM = {
 const TRIM_GRID = 4;
 const TRIM_PAD = 0.004;   // keeps mip sampling inside the cell
 
+// ------------------------------------------------- the lit half of UV space
+//
+// THE DISTRICT'S SHOPFRONT GLASS IS ON THIS ATLAS and the atlas had no emissive
+// map, so no shopfront in the district could be lit from inside. Measured at the
+// night corridor camera (tools/glass-owner.mjs): 56.4% of the shopfront row is
+// the trim material, 46.2% of it is storefront recess surface - glass 23.2%,
+// jamb and soffit 22.0%, stallriser 1.0% - and the facade atlas, which owns all
+// of the lit-window machinery, reaches 7.7%. Lighting the facade atlas harder
+// cannot fix this because the facade atlas is not what is in frame.
+//
+// The problem with simply adding an emissive map is that it would light EVERY
+// shop equally, and a row of identically glowing windows is its own defect: the
+// whole point of rec.lit[t] and cell.rank is that some tenancies are dark. What
+// is needed is a per-tenancy switch, and there is nowhere to put one. There is
+// no spare vertex attribute (the streamer emits position, normal, uv and colour,
+// and streaming.js is not this file), the vertex colour is already carrying the
+// lot's masonry tint, and a fourth atlas cell for "lit glass" cannot exist: the
+// 4x4 grid is full, and its own comment records that there was no free cell to
+// put a purpose-painted door in either.
+//
+// So the switch is carried in the INTEGER PART OF V, which was previously always
+// zero and is therefore free.
+//
+//   v in [0, 1)   NOT A SHOPFRONT. Every other use of this atlas in the district
+//                 - awnings, cornices, roof plant, railings, balcony
+//                 balustrades, kerb furniture, entrance doorways - lives here
+//                 and this block is black, so none of them can ever glow.
+//   v in [1, 2)   shopfront, CLOSED AND DARK
+//   v in [2, 3)   shopfront, CLOSED WITH A LIGHT ON
+//   v in [3, 4)   shopfront, OPEN
+//
+// The albedo and rm atlases wrap (wrapT = RepeatWrapping), so v, v + 1 and v + 2
+// sample exactly the same texel in them: all three states are BIT IDENTICAL in
+// albedo, roughness and metalness. That is what makes the daylight proof trivial
+// rather than approximate - at noon and golden there is no emissive intensity at
+// all (see TRIM_EMISSIVE), and the only other maps any state can reach are the
+// same ones.
+//
+// FOUR BLOCKS, and the count went 2 -> 3 -> 4 under measurement rather than by
+// design, which is worth writing down because each step was a wrong model caught
+// by a frame.
+//
+// Two (lit / unlit, 42% lit) put the whole near row of the corridor hero - the
+// CASSAVA / LUMEN CAMERA frontage three reviewers named - into the dark state
+// together while the far row drew lit together. Legal under a coin, still a black
+// row.
+//
+// Three (open / closed-with-a-light / dark) fixed the odds but not the model, and
+// the frame said so again: base9 against lit9 read EXACTLY 0.0 over x 0-500,
+// y 300-800, and glass-owner found all 602 glass hits in that box sitting in the
+// dark block. Two adjacent tenancies drawing dark at a 23% share is a 5% roll -
+// bad luck, not a bug, verified three ways - but a shopfront whose interior is
+// LITERALLY ZERO cannot answer the complaint "black glass, no interior light"
+// however rarely it comes up. And it is not true either: a shop at night is
+// essentially never pitch black inside. There is an exit sign, a till light, a
+// door left open to a lit back room.
+//
+// So the dark block is split in two. v in [0,1) stays black and stays out of
+// reach of any shopfront - it is what the REST of the kit samples, and keeping it
+// black is what stops a cornice or a balcony balustrade glowing. Shopfronts start
+// at v + 1, and their darkest state is faint rather than absent. The result is
+// that NO shopfront in the district is pure black, and there are still three
+// plainly different levels above zero.
+//
+// The EMISSIVE atlas is therefore the trim grid four times over, 4 x 16, sampled
+// with repeat.y = 1/4 so that v / 4 lands in it. Canvas rows 0-3 are OPEN, 4-7
+// CLOSED-WITH-A-LIGHT, 8-11 CLOSED-AND-DARK, 12-15 black.
+//
+// Cost: ONE 256x1024 RGBA texture, 1.33 MB with its mip chain. The comment at
+// EMISSIVE_INTENSITY refuses 7 MB for a third FACADE emissive atlas; this is 19%
+// of that, because the trim atlas is one shared 512 px atlas for the whole
+// district rather than a 1024 px panel per recipe. No triangles, no attributes,
+// no second material and no second draw call.
+export const TRIM_NONE = 0, TRIM_DARK = 1, TRIM_DIM = 2, TRIM_LIT = 3;
+export const TRIM_STATES = 4;
+
 // UV rect for a trim cell. Canvas rows run top-down, texture v runs bottom-up.
-export function trimCell(cell) {
+// `state` is TRIM_NONE / TRIM_DARK / TRIM_DIM / TRIM_LIT and shifts v by whole
+// units, which is the one shift a RepeatWrapping albedo sampler cannot see.
+// TRIM_NONE is the default so that every existing caller in the kit - and there
+// are dozens - keeps the black block without being edited.
+export function trimCell(cell, state = TRIM_NONE) {
   const [ix, iy] = cell;
   const s = 1 / TRIM_GRID;
+  const dv = state | 0;
   return {
     u0: ix * s + TRIM_PAD, u1: (ix + 1) * s - TRIM_PAD,
-    v0: 1 - (iy + 1) * s + TRIM_PAD, v1: 1 - iy * s - TRIM_PAD,
+    v0: 1 - (iy + 1) * s + TRIM_PAD + dv, v1: 1 - iy * s - TRIM_PAD + dv,
   };
 }
 
@@ -1102,23 +1436,33 @@ export function trimCell(cell) {
 // front of the camera is already sampling mip 5, where a 128 px cell is 4 texels
 // and the brick swatch two cells away is bleeding into the concrete. Packing each
 // level from per-cell downscales removes that entirely and costs ~1 ms.
-function packedMips(cells, grid, cellSize) {
+//
+// `gx` and `gy` are separate because the EMISSIVE atlas is not square: it is the
+// trim grid twice over, 4 x 8, so that one UV can address a lit tenancy and an
+// unlit one. See TRIM_LIT_V. The albedo and rm atlases still pass 4 and 4 and
+// get byte-identical output to the square version this replaced - checked by
+// eye on the level sizes, which run 512, 256, ... 4, then 2x2 and 1x1 exactly as
+// before.
+function packedMips(cells, gx, gy, cellSize) {
   const mips = [];
   let cs = cellSize;
   while (cs >= 1) {
-    const c = canvas(grid * cs), g = c.getContext('2d');
+    const c = canvas(gx * cs, gy * cs), g = c.getContext('2d');
     g.imageSmoothingQuality = 'high';
     for (let i = 0; i < cells.length; i++) {
-      g.drawImage(cells[i], (i % grid) * cs, ((i / grid) | 0) * cs, cs, cs);
+      g.drawImage(cells[i], (i % gx) * cs, ((i / gx) | 0) * cs, cs, cs);
     }
     mips.push(c);
     cs = Math.floor(cs / 2);
   }
-  // Below one texel per cell the atlas is 4 px across and nothing can bleed that
-  // is not already a single average colour, so finish the chain conventionally.
+  // Below one texel per cell the atlas is a few px across and nothing can bleed
+  // that is not already a single average colour, so finish the chain
+  // conventionally. Both axes halve, and the loop runs until BOTH reach 1 -
+  // three.js wants a complete chain, and a 4x8 base that stopped when the width
+  // hit 1 would hand it a 1x2 top level and sample garbage at distance.
   let last = mips[mips.length - 1];
-  while (last.width > 1) {
-    const c = canvas(Math.max(1, last.width >> 1));
+  while (last.width > 1 || last.height > 1) {
+    const c = canvas(Math.max(1, last.width >> 1), Math.max(1, last.height >> 1));
     c.getContext('2d').drawImage(last, 0, 0, c.width, c.height);
     mips.push(c);
     last = c;
@@ -1359,22 +1703,271 @@ function buildTrimAtlas() {
 
   // Split the finished atlas back into cells so the mip chain can be packed
   // per-cell rather than across cell boundaries.
-  const cut = (src) => {
+  const cut = (src, grid, cs) => {
     const out = [];
-    for (let iy = 0; iy < TRIM_GRID; iy++) {
-      for (let ix = 0; ix < TRIM_GRID; ix++) {
-        const c = canvas(C);
-        c.getContext('2d').drawImage(src, ix * C, iy * C, C, C, 0, 0, C, C);
+    for (let iy = 0; iy < grid[1]; iy++) {
+      for (let ix = 0; ix < grid[0]; ix++) {
+        const c = canvas(cs);
+        c.getContext('2d').drawImage(src, ix * cs, iy * cs, cs, cs, 0, 0, cs, cs);
         out.push(c);
       }
     }
     return out;
   };
+  const em = buildTrimEmissive(C / 2);
   return {
-    albedo: al, rm,
-    albedoMips: packedMips(cut(al), TRIM_GRID, C),
-    rmMips: packedMips(cut(rm), TRIM_GRID, C),
+    albedo: al, rm, emissive: em,
+    albedoMips: packedMips(cut(al, [TRIM_GRID, TRIM_GRID], C), TRIM_GRID, TRIM_GRID, C),
+    rmMips: packedMips(cut(rm, [TRIM_GRID, TRIM_GRID], C), TRIM_GRID, TRIM_GRID, C),
+    emissiveMips: packedMips(cut(em, [TRIM_GRID, TRIM_GRID * TRIM_STATES], C / 2),
+      TRIM_GRID, TRIM_GRID * TRIM_STATES, C / 2),
   };
+}
+
+// ------------------------------------------------------- the lit shop interior
+//
+// The emissive part of the trim atlas: 4 x 12 cells at HALF the albedo cell size,
+// because a glow through a shop window carries no high-frequency detail worth
+// paying for - the same argument layers() makes for the facade panels' emScale.
+// Canvas rows 0-3 are the OPEN variant of trim rows 0-3, rows 4-7
+// closed-with-a-light, rows 8-11 closed-and-dark, and rows 12-15 the block every
+// non-shopfront part of the kit samples, which stays black. See TRIM_NONE for how
+// one v addresses all four.
+//
+// What is painted here is a photograph of Main Street after dark, read the way
+// the albedo glass cell is read - top to bottom, because the ORDER is the effect:
+//
+//   the head of the pane is the darkest part of a lit shop, not the brightest.
+//   Nobody puts a light in a transom. Above the fittings there is only the
+//   ceiling, seen edge-on and in its own shade, and painting the top of the pane
+//   bright is the single quickest way to make a shopfront look like a lightbox.
+//   The old flat emissive panels the reviewers preferred to this row did exactly
+//   that, and it is why they read as signs rather than as rooms.
+//
+//   the display zone at the shelf is the brightest thing in the window, by some
+//   way. A shop lights its goods, not its air. This is the "display lighting near
+//   the window" a review round asked for and it is a band, not a wash.
+//
+//   the floor is bright but not as bright as the shelf, and it falls off hard
+//   into the cill shadow at the very bottom, which is what stops the pane
+//   reading as a slab of light sitting ON the pavement.
+//
+// The colour is 2700-3000 K throughout - warm, and warmer low, because the
+// fittings deep in a shop are usually older and yellower than the display track
+// at the window. Values are sRGB bytes: three.js decodes the map (colorSpace is
+// set in trimMaps) and multiplies by emissive x TRIM_EMISSIVE[time].
+function buildTrimEmissive(E) {
+  const GX = TRIM_GRID, GY = TRIM_GRID * TRIM_STATES;
+  const c = canvas(GX * E, GY * E);
+  const g = c.getContext('2d');
+  // Black is the default and it is load-bearing: a dark tenancy, and every kit
+  // part in the district that is not a shopfront, multiplies its emissive by the
+  // texel it finds here. A cell nobody painted cannot glow.
+  g.fillStyle = '#000';
+  g.fillRect(0, 0, c.width, c.height);
+  // Canvas row for a cell in a given state. LIT is the top block because reading
+  // the atlas top to bottom then runs brightest to darkest, which is the order
+  // anyone opening it in an image viewer will expect.
+  const at = (cell, state) => ({
+    x: cell[0] * E,
+    y: (cell[1] + (TRIM_LIT - state) * TRIM_GRID) * E,
+  });
+  const clip = (x, y, fn) => {
+    g.save();
+    g.beginPath(); g.rect(x, y, E, E); g.clip();
+    fn();
+    g.restore();
+  };
+  const warm = (k) => (a, b, cc) =>
+    `rgb(${Math.round(a * k)},${Math.round(b * k)},${Math.round(cc * k)})`;
+
+  // --- the pane itself
+  //
+  // `k` scales the whole interior: 1.0 is a shop that is open and trading, 0.30 a
+  // closed one showing a security light. The DIM state is not a dimmer copy of
+  // the lit one though - it also drops the display band and the shelf silhouettes
+  // to a fraction, because what is on after hours is the back-of-house light, not
+  // the display track. A uniformly scaled copy would read as the same shop seen
+  // through sunglasses.
+  const pane = (state, k, disp) => {
+    const { x, y } = at(TRIM.glass, state);
+    const w = warm(k);
+    clip(x, y, () => {
+      const gl = g.createLinearGradient(0, y, 0, y + E);
+      gl.addColorStop(0.00, w(3, 2, 1));         // above the transom: nothing lit
+      gl.addColorStop(0.08, w(22, 15, 7));       // ceiling, edge-on and in shade
+      gl.addColorStop(0.22, w(74, 51, 26));      // the soffit inside starts to catch
+      gl.addColorStop(0.44, w(104, 73, 37));     // back of the shop
+      gl.addColorStop(0.58, w(158, 115, 60));    // rising into the display zone
+      gl.addColorStop(0.655, w(126, 91, 47));    // under the shelf, in its shadow
+      gl.addColorStop(0.80, w(116, 83, 43));     // floor
+      gl.addColorStop(0.94, w(62, 43, 21));
+      gl.addColorStop(1.00, w(9, 6, 3));         // cill shadow
+      g.fillStyle = gl;
+      g.fillRect(x, y, E, E);
+
+      // The display lighting. A track over the shelf throws a hard bright band at
+      // the shelf line and a short falloff above it; the shelf itself then cuts
+      // the light off below. Both edges are drawn because a band with only a top
+      // edge reads as a horizon. `disp` is what separates an open shop from a
+      // closed one far more than the overall level does.
+      if (disp > 0) {
+        const band = g.createLinearGradient(0, y + E * 0.50, 0, y + E * 0.645);
+        band.addColorStop(0, 'rgba(255,214,150,0)');
+        band.addColorStop(0.72, `rgba(255,214,150,${(0.58 * disp).toFixed(3)})`);
+        band.addColorStop(1, `rgba(255,228,174,${(0.95 * disp).toFixed(3)})`);
+        g.fillStyle = band;
+        g.fillRect(x, y + E * 0.50, E, E * 0.145);
+      }
+
+      // THE SHELF EDGE, and it is a hard line on purpose.
+      //
+      // An emissive that is all smooth gradient ADDS A WASH to a textured albedo
+      // and lowers its relative contrast, which is measurable and was measured:
+      // on one CASSAVA pane the local-contrast RMS fell 0.2091 unlit to 0.1805
+      // lit, while the pane got brighter. Brightness was never the complaint -
+      // "dim grey with faint shelves" is a complaint about STRUCTURE. Gradients
+      // are also the first thing minification destroys, so what carries at 23 m
+      // and survives at 12 m is an EDGE, not a ramp.
+      g.fillStyle = 'rgba(0,0,0,0.55)';
+      g.fillRect(x, y + E * 0.632, E, Math.max(1, E * 0.022));
+      // The counter front below it, catching the display light from above: the
+      // one bright hard edge in the lower half, so the eye has a horizontal to
+      // read the depth of the shop against.
+      g.fillStyle = `rgba(255,226,178,${(0.30 * Math.max(0.35, disp)).toFixed(3)})`;
+      g.fillRect(x, y + E * 0.654, E, Math.max(1, E * 0.016));
+
+      // Goods on the shelf, as silhouettes AGAINST the display light rather than
+      // as lit objects: this is the same seven-object shelf the albedo cell
+      // draws, and it has to occlude here or the two layers disagree about where
+      // the merchandise is. Drawn from a stream re-seeded per state so both
+      // states put their stock in the SAME places - a shop does not rearrange its
+      // window when it closes. Deepened from 0.35-0.65 alpha: at a 64 px cell an
+      // object is two or three texels, and at that size a half-transparent
+      // silhouette is gone by the time the mip chain and the bloom have had it.
+      const jr = rng(hash32('shelf'));
+      for (let i = 0; i < 7; i++) {
+        const sw = E * (0.035 + jr() * 0.055), sh = E * (0.06 + jr() * 0.09);
+        g.fillStyle = `rgba(8,5,2,${(0.62 + jr() * 0.3).toFixed(3)})`;
+        g.fillRect(x + jr() * (E - sw), y + E * 0.632 - sh, sw, sh);
+      }
+
+      // The stile. A shop window this wide is always divided, the albedo cell
+      // draws one at 48.5%, and a mullion in front of a lit interior is a dark
+      // line - so it has to be dark HERE too or the glow crosses it.
+      g.fillStyle = 'rgba(0,0,0,0.72)';
+      g.fillRect(x + E * 0.485, y, E * 0.03, E);
+      // Head rail of the shop's own frame, same place the albedo puts it.
+      g.fillStyle = 'rgba(0,0,0,0.8)';
+      g.fillRect(x, y + E * 0.05, E, E * 0.04);
+    });
+  };
+
+  // --- the recess the pane sits in
+  //
+  // Jambs and soffit share the stucco cell, and the two want opposite gradients:
+  // a jamb's u runs wall-to-glass while a soffit's v runs street-to-shop. One
+  // cell cannot be right for both, so it is deliberately NOT directional - a soft
+  // vignette at a level that reads as bounce rather than as a source. This is the
+  // surface storefront()'s own comment calls "the one that catches shop light",
+  // and at night it was pure black.
+  //
+  // THE LEVEL HERE IS THE ONE THING THE FIRST CAPTURE GOT WRONG. At 92/66/38 the
+  // wash reached the pilasters between bays and the whole frontage read flooded -
+  // an interior spilling onto its own front wall as hard as the window itself,
+  // which is not what a recess does. It is bounce off a plastered return a metre
+  // from the source, so it is cut to about 45% and pulled tighter, and the pane
+  // is left as the brightest thing in the elevation by a clear margin.
+  const recess = (state, k) => {
+    const { x, y } = at(TRIM.stucco, state);
+    const w = warm(k);
+    clip(x, y, () => {
+      const rg2 = g.createRadialGradient(x + E * 0.5, y + E * 0.58, E * 0.04,
+        x + E * 0.5, y + E * 0.58, E * 0.62);
+      rg2.addColorStop(0, w(42, 30, 16));
+      rg2.addColorStop(0.5, w(26, 18, 10));
+      rg2.addColorStop(1, w(6, 4, 2));
+      g.fillStyle = rg2;
+      g.fillRect(x, y, E, E);
+    });
+  };
+
+  // --- the stallriser under the pane and the threshold slab in front of it.
+  //
+  // This is the spill, and it is as far as the spill can go: the slab runs from
+  // the glass line out to the wall line, 0.42-0.88 m of recess floor depending on
+  // the lot. The public pavement beyond it is a different material owned by
+  // src/materials.js' ground, and putting light on it would need either a real
+  // emitter - the pool is ten slots against 1,228 lamps, so no - or a new quad per
+  // bay, which is triangles this budget does not have.
+  const spill = (state, k) => {
+    const { x, y } = at(TRIM.bulkhead, state);
+    const w = warm(k);
+    clip(x, y, () => {
+      const gl = g.createLinearGradient(0, y, 0, y + E);
+      gl.addColorStop(0, w(58, 41, 21));
+      gl.addColorStop(0.6, w(36, 25, 13));
+      gl.addColorStop(1, w(12, 8, 4));
+      g.fillStyle = gl;
+      g.fillRect(x, y, E, E);
+    });
+  };
+
+  // OPEN AND TRADING: full interior, full display track, bounce on the recess.
+  pane(TRIM_LIT, 1, 1);
+  recess(TRIM_LIT, 1);
+  spill(TRIM_LIT, 1);
+  // CLOSED, LIGHT LEFT ON: a tube left burning over the window rather than the
+  // whole display run, and little on the recess because there is not much source
+  // to bounce.
+  // 0.78, raised from 0.60 with the night intensity cut. That cut was aimed at
+  // the OPEN state, which was the one clipping at 12 m, but TRIM_EMISSIVE scales
+  // all three states together and took closed-with-a-light down 38% with it -
+  // and closed-with-a-light is exactly what the rows the reviewer called "not
+  // selected" are now made of (the CASSAVA row's glass is 51% dim after the run
+  // cap, against 0% before it). So the two changes were pulling on that row in
+  // opposite directions and it barely moved.
+  //
+  // Raising DIM rather than the global intensity is what keeps this isolable: the
+  // blown bay and the good bay are both glass@LIT by raycast, so neither can move
+  // by a single grey level from this, and the next capture is a test of that as
+  // much as of the row. 0.78 * 2.9 = 2.26 against the 0.60 * 4.65 = 2.79 that
+  // shipped, so a closed-with-a-light shop still ends up dimmer than it was.
+  pane(TRIM_DIM, 0.78, 0.14);
+  recess(TRIM_DIM, 0.42);
+  spill(TRIM_DIM, 0.42);
+  // CLOSED AND DARK: an exit sign, a till display, a door left open to a lit back
+  // room. Not a shop you would say is lit, and not black either - which is the
+  // whole reason this state exists rather than reusing TRIM_NONE. No display
+  // track at all: that band is what says "open", and it is the difference between
+  // the states far more than the level is.
+  //
+  // THE LEVEL HERE WAS MEASURED THREE TIMES AND RAISED TWICE. The CASSAVA /
+  // LUMEN CAMERA row draws this state on every visible lot - the same unlucky run
+  // every version of this has had, because tenancyState's hash never changed and
+  // only its thresholds moved - so it is the one place this state is on show, and
+  // it is the row three reviewers named. Against the baseline, on a
+  // shopfront-only rect:
+  //
+  //     0.085   mean 0.323, max 4      one pane 35.84 -> 36.2
+  //     0.20    mean 0.901, max 9      one pane 35.84 -> 37.48
+  //     0.32    the level shipped
+  //
+  // A state that exists in the atlas, is correctly addressed by the geometry, and
+  // cannot be seen is the same defect as not having it. What this level has to
+  // buy is not brightness - the reviewers' complaint was that the row reads
+  // "muddy, neither open-and-lit nor closed-and-dark" - it is DEPTH ORDERING: a
+  // soffit, a back wall, a shelf line and a floor, so the eye reads a room rather
+  // than a grey panel. The display band stays at zero, because that band is what
+  // says OPEN and it separates the states far more than the level does.
+  pane(TRIM_DARK, 0.32, 0);
+  recess(TRIM_DARK, 0.14);
+  spill(TRIM_DARK, 0.09);
+  // TRIM_NONE is the black the canvas was filled with, and it is what every
+  // non-shopfront part of the kit samples. Nothing is drawn for it, on purpose: a
+  // state defined by an absence should not have a painter that could drift away
+  // from zero.
+  return c;
 }
 
 // ------------------------------------------------------------------- textures
@@ -1421,8 +2014,8 @@ export function facadeMaps(name) {
 export function trimMaps() {
   return memo('trim', () => {
     const a = buildTrimAtlas();
-    const mk = (c, mips, srgb) => {
-      const t = toTexture(c, { srgb });
+    const mk = (c, mips, srgb, repeatV = 1) => {
+      const t = toTexture(c, { srgb, repeatV });
       t.mipmaps = mips;
       t.generateMipmaps = false;
       t.minFilter = THREE.LinearMipmapLinearFilter;
@@ -1432,8 +2025,53 @@ export function trimMaps() {
     return {
       map: mk(a.albedo, a.albedoMips, true),
       rmMap: mk(a.rm, a.rmMips, false),
+      // repeatV 1/3 is the whole mechanism, and it is three.js' own per-map UV
+      // transform doing it - the vertex shader computes
+      // `vEmissiveMapUv = ( emissiveMapTransform * vec3( uv, 1 ) ).xy`, so this
+      // map alone sees v / 3 while map and rmMap see v. A quad at v + 2 lands in
+      // the top third of a 4 x 12 atlas, at v + 1 in the middle third, at v in
+      // the black bottom third; and because map and rmMap WRAP, all three are
+      // identical in albedo, roughness and metalness. No shader patch is
+      // involved, which is deliberate: the alternative was rewriting
+      // <emissivemap_fragment>, and a hand-written sample would also have had to
+      // reproduce three.js' sRGB decode of the texel, which is exactly the sort
+      // of thing that drifts.
+      emissiveMap: mk(a.emissive, a.emissiveMips, true, 1 / TRIM_STATES),
     };
   });
+}
+
+/**
+ * #36: THE ROOM BEHIND A RECIPE'S GLASS, in the metres of the facade texture's own v.
+ *
+ * Read off the recipe's window layout rather than chosen, because the only thing a room
+ * has to get right to read as a room is where its floor and ceiling are against the window
+ * you see it through. buildPanel draws floor band rr from the top of a 1024 px panel, and the
+ * canvas texture is flipped, so in v the bands sit on whole multiples of floorM and a
+ * window's head is (1 - win.top) * floorM above its band's foot, its sill
+ * (1 - win.top - win.h) * floorM. The ceiling goes 0.12 m above the head - a soffit, not
+ * a slab in the middle of the pane - and the floor 0.10 m above the band's foot, the slab
+ * top, which is under every sill in RECIPES (the lowest, bayTower's, is 0.91 m up).
+ *
+ * The plan is the coarse half and says so: rooms two bays wide (an office's partition every
+ * other mullion, a flat's room per pair of windows) and 6 m deep, the depth daylight
+ * reaches into a side-lit room before it is gone. Neither moves a reading this round
+ * measures - both are parallax, not level - and both are uniforms, so a round that wants
+ * them per recipe changes this function and nothing else.
+ */
+export function glassRoomGeometry(rec) {
+  const fm = rec.floorM;
+  const head = (1 - rec.win.top) * fm;
+  const sill = (1 - rec.win.top - rec.win.h) * fm;
+  return {
+    floorM: fm,
+    head, sill,
+    ceiling: Math.min(head + 0.12, fm - 0.02),
+    floor: 0.10,
+    tileV: rec.floors * fm,
+    width: (2 * rec.tileU) / rec.rhythm.length,
+    depth: 6.0,
+  };
 }
 
 /**
@@ -1444,7 +2082,7 @@ export function trimMaps() {
 export function facadeMaterial(name, { time = 'night' } = {}) {
   const mat = memo(`mat:${name}`, () => {
     const m = facadeMaps(name);
-    return new THREE.MeshStandardMaterial({
+    const glazed = new THREE.MeshStandardMaterial({
       // Named so a raycast readback can say WHICH material it hit. Every audit of
       // this district has had to identify glazing by guessing at texel values;
       // the name costs nothing and makes the measurement unambiguous.
@@ -1457,6 +2095,21 @@ export function facadeMaterial(name, { time = 'night' } = {}) {
       emissiveIntensity: 0,
       vertexColors: true,
     });
+    // Glazing on this atlas is the smooth metallic cell drawOpening writes -
+    // roughness 0.07-0.13 at metalness 0.80-0.88, against a wall at 0.62-0.82 and
+    // metalness 0-0.06 - so the shader can find its own panes without a second
+    // material, a second draw call or a UV set the streamer does not emit.
+    // Measured on a 54 m tower: without this the pane reflected the bright band
+    // of sky just above the horizon at EVERY floor and the elevation read
+    // brightest at the pavement. See applyGlazingEnv in src/materials.js.
+    applyGlazingEnv(glazed, { glassTexelsOnly: true });
+    // #36: a room behind the glass, registered to THIS recipe's floor bands. See
+    // glassRoomGeometry above and applyGlassRoom in src/materials.js.
+    const g = glassRoomGeometry(m.recipe);
+    return applyGlassRoom(glazed, {
+      geo: { value: new THREE.Vector4(g.floorM, g.floor, g.ceiling, g.tileV) },
+      dim: { value: new THREE.Vector2(g.width, g.depth) },
+    });
   });
   setFacadeTime(name, time);
   return mat;
@@ -1464,14 +2117,77 @@ export function facadeMaterial(name, { time = 'night' } = {}) {
 
 /** Trim material, shared across all recipes: one draw call for the whole kit. */
 export function trimMaterial() {
-  return memo('mat:trim', () => {
+  const mat = memo('mat:trim', () => {
     const t = trimMaps();
-    return new THREE.MeshStandardMaterial({
+    const m = new THREE.MeshStandardMaterial({
       name: 'trim',
       map: t.map, roughnessMap: t.rmMap, metalnessMap: t.rmMap,
       roughness: 1, metalness: 1, vertexColors: true,
+      // Exactly facadeMaterial's arrangement: a white emissive scaled by an
+      // intensity that is ZERO at noon and golden, so the map is bound at every
+      // hour and reaches a pixel at none of the daylight ones. That is what makes
+      // the daylight claim provable rather than argued - see setTrimTime.
+      emissiveMap: t.emissiveMap,
+      emissive: 0xffffff,
+      emissiveIntensity: 0,
     });
+    // THE DISTRICT'S SHOPFRONT GLASS IS ON THIS MATERIAL, and until now it had no
+    // reflectance model at all: `trim` was the one atlas material with no glazing
+    // patch on it (glaz-probe printed `trim=(none)` beside five patched facade
+    // materials, every round), so every recessed shop window storefrontBays draws
+    // reflected the bare sky dome and nothing of the street it stands in. That is
+    // the glass a street-level frame is mostly made of, and it is the glass a
+    // review round measured its "dark at the head, bright at the cill" profile
+    // down - see applyStorefrontCoating in materials.js, which has the numbers.
+    //
+    // The mask window is on ROUGHNESS here, not metalness. In this atlas the
+    // glazing cell (0.09, 0.45) is the only one under roughness 0.25, while
+    // mullion (0.30, 0.90), steel (0.38, 0.92), dark metal (0.44, 0.85) and
+    // louvre (0.50, 0.80) are all MORE metallic than the glass and none of them
+    // is a window. The facade atlas' default window would have caught all four.
+    const glassWindow = {
+      glassTexelsOnly: true, roughLo: 0.16, roughHi: 0.24, metalLo: 0.25, metalHi: 0.35,
+    };
+    applyStorefrontCoating(m, glassWindow);
+    // paneMetres is the shopfront module rather than the curtain-wall one: a Main
+    // Street bay is about 1.15 m of glass on a 2.6 m storey, which is what
+    // MaterialRegistry's own glassStorefront is built with.
+    return applyGlazingEnv(m, { ...glassWindow, paneMetres: [1.15, 2.6] });
   });
+  // The hour the world is at, applied whether this call created the material or
+  // found it in the cache. The streamer calls trimMaterial() with no arguments
+  // from every chunk build, so this may NOT default to a time the way
+  // facadeMaterial does - defaulting to 'night' would let a chunk that streams in
+  // at noon relight the whole district, since there is exactly one trim material
+  // and the last caller would win. Instead the hour is remembered from the last
+  // setTrimTime and re-applied here, which also closes the reverse ordering hole:
+  // a material created after the time was pushed would otherwise sit at
+  // intensity 0 until the next preset change.
+  setTrimTime(trimTime);
+  return mat;
+}
+
+// The hour the trim atlas is currently lit for. Module state rather than a
+// parameter for the reason above; 'noon' is the safe initial value because its
+// intensity is 0, so a trim material that is somehow never told the time is dark
+// rather than glowing in daylight.
+let trimTime = 'noon';
+
+/**
+ * Swap the shopfront glow for a time of day. Same contract as setFacadeTime, and
+ * loud for the same reason: `?? 0` would turn an hour merely missing from the
+ * table into an hour with every shop in the district dark, which reads as a
+ * content bug rather than as a table with a hole in it.
+ */
+export function setTrimTime(time) {
+  if (!(time in TRIM_EMISSIVE)) {
+    throw new Error(`trim has no emissive intensity for time of day: ${time}`);
+  }
+  trimTime = time;
+  const m = cache.get('mat:trim');
+  if (!m) return;
+  m.emissiveIntensity = TRIM_EMISSIVE[time];
+  m.needsUpdate = true;
 }
 
 /**
@@ -1495,9 +2211,18 @@ export function setFacadeTime(name, time) {
   m.needsUpdate = true;
 }
 
-/** Apply a time of day to every recipe material that has been created. */
+/**
+ * Apply a time of day to every recipe material that has been created, and to the
+ * shared trim material with it.
+ *
+ * The trim call belongs HERE rather than in the streamer because the streamer is
+ * not this file: src/streaming.js' setFacadeTime is the one place the world
+ * pushes an hour into the texture library, and hanging the shopfronts off it
+ * means there is one path, not two that can disagree about what time it is.
+ */
 export function setAllFacadeTimes(time) {
   for (const n of RECIPE_NAMES) setFacadeTime(n, time);
+  setTrimTime(time);
 }
 
 /**
@@ -1560,22 +2285,73 @@ export function pickRecipe(b) {
   return 'retailStrip';
 }
 
-// Per-building colour, applied as vertex colours so a whole chunk keeps one
-// material. Linear-space RGB, since three.js treats vertex colours as linear.
-function tintOf(rec, r) {
-  const base = pick(r, rec.palette);
+// One palette entry, as a vertex colour. Linear-space RGB, since three.js treats
+// vertex colours as linear.
+//
+// The baked wall colour is divided out so the entry is a true recolour, and the
+// result is clamped at 1, so an entry can only ever DARKEN the painted wall. That
+// is deliberate and it is why the palettes read: a brick block needs to go down
+// from the panel's value, not up. `v` is the value nudge that keeps two
+// neighbours in the same colourway from being identical.
+function paletteTint(rec, base, v) {
   const c = new THREE.Color();
   c.setHSL(base.h / 360, base.s / 100, base.l / 100, THREE.SRGBColorSpace);
   const wall = new THREE.Color();
   wall.setHSL(rec.wall.h / 360, rec.wall.s / 100, rec.wall.l / 100, THREE.SRGBColorSpace);
-  // Divide out the baked wall colour so the tint is a true recolour, then nudge
-  // the value so no two neighbours are identical even within one colourway.
-  const v = 0.9 + r() * 0.22;
   return [
     clamp01((c.r / Math.max(0.02, wall.r)) * v),
     clamp01((c.g / Math.max(0.02, wall.g)) * v),
     clamp01((c.b / Math.max(0.02, wall.b)) * v),
   ];
+}
+
+// Rec. 709 relative luminance of a vertex tint. Used to prove that two lots
+// actually differ on screen rather than merely differing in the table.
+const lum = (c) => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+
+// Per-building colour. Returns the ENTRY INDEX as well as the colour, because
+// the lot pass needs to know which colourway the block as a whole is in so its
+// shopfronts can vary around it instead of away from it.
+//
+// Draws from `r` exactly twice, in this order: the palette index, then the value
+// nudge. buildingStyle's random stream is the building's identity and every
+// consumer downstream of this call would shift if that changed.
+function tintOf(rec, r) {
+  const i = Math.min(rec.palette.length - 1, (r() * rec.palette.length) | 0);
+  const v = 0.9 + r() * 0.22;
+  return { tint: paletteTint(rec, rec.palette[i], v), idx: i, v };
+}
+
+/**
+ * The highest a shopfront head may sit on this recipe without DELETING the
+ * window band above it.
+ *
+ * facadeEdge skips any band whose bottom is under `ground.top + 0.14`, so a head
+ * set over a band bottom does not push that band up - it removes it, and leaves
+ * blank wall from the fascia to the next band instead of a sill course.
+ *
+ * Nothing noticed because the flat 4.0 m head only ever met recipes whose first
+ * qualifying band bottom is well above it: retailStrip 5.23 m, deco 5.13,
+ * midOffice 4.97. bayTower's is 4.06 - its floorM is 3.15 and its win.top 0.09,
+ * so its ground band runs 0.91-2.87 m - and a 4.0 m head there swallows BOTH
+ * bands and leaves 3.2 m of blank wall over the fascia, which is the "1970s
+ * parking deck" reading arriving by a different route. So this is a latent bug
+ * that only had no subject until towers were given a shopfront.
+ *
+ * 0.72 is the fascia's own maximum depth (0.58) plus the 0.14 clearance
+ * lotPlanFor already keeps between a fascia top and the sill above it.
+ *
+ * @returns {number} metres, or Infinity when no band would be at risk
+ */
+export function headCapFor(rec, height) {
+  const nF = Math.floor(height / rec.floorM);
+  for (let F = 0; F < nF; F++) {
+    const bt = rec.floorM * (F + 1 - rec.win.top);
+    if (bt > height - 0.06) break;
+    const bb = bt - rec.floorM * rec.win.h;
+    if (bb >= 2.9) return bb - 0.72;
+  }
+  return Infinity;
 }
 
 /**
@@ -1596,17 +2372,77 @@ export function buildingStyle(b) {
 
   const commercialGround = name === 'retailStrip' || name === 'deco' ||
     (name === 'midOffice' && r() < 0.7);
+  // A TOWER ON A COMMERCIAL STREET TRADES AT STREET LEVEL; a tower on a
+  // residential street has a lobby. `b.z` is baked OSM landuse, so this is the
+  // district's own answer and not a roll: of the 32 bayTowers, 25 stand in the
+  // commercial zone and 7 do not, and those 7 keep the single recessed entrance
+  // they have always had. Counted with tools/frontage-stats.mjs --census.
+  const towerGround = name === 'bayTower' && (b.z ?? '') === 'commercial';
+  // The tower base draws from its OWN stream. `r` is the building's identity and
+  // every draw after this point - fabric, fire escape, BALCONIES, roof units -
+  // shifts if a new draw is spliced into it. Splicing would have reshuffled the
+  // balconies of 25 towers whose upper floors this change does not touch, and a
+  // before/after in which the massing moved as well as the base is one nobody
+  // can read. Isolate one term at a time.
+  const gr = rng(hash32('towerbase', seed));
   // Drawn in this order because the random stream is the building's identity:
   // tintOf consumes from `r` first, exactly as it did when the storefront was
   // built inline in the object literal below.
   const tint = tintOf(rec, r);
-  const shop = commercialGround && h > 4.2
-    ? { head: Math.min(4.0, h - 0.8), depth: 0.55 + r() * 0.35, bulkhead: 0.42 }
+  // headCapFor is applied to the TOWER case only, and I got that wrong once:
+  // capping every recipe moved 40-odd midOffice lots' heads from 4.36 to 4.25 m
+  // - a real 11 cm change to buildings this round is not about, riding along
+  // unmeasured under a commit that claimed it was a no-op. The cap reserves the
+  // fascia's full 0.58 depth, and midOffice's first qualifying band bottom is
+  // 4.968, so its cap is 4.248 and the stepped head can reach 4.36. It was never
+  // the no-op I asserted; tools/lot-shots.mjs --report printed 4.25 where the
+  // committed number was 4.36 and that is how it was caught. Loosening the cap
+  // to bb - 0.34 would clear midOffice but leaves a bayTower fascia 0.20 m deep,
+  // under the 0.24 m signage.js needs to letter it, so the shops would lose
+  // their names. Gating on the case that needs it is the honest fix.
+  const shop = (commercialGround || towerGround) && h > 4.2
+    ? { head: towerGround
+          ? Math.max(2.9, Math.min(4.0, h - 0.8, headCapFor(rec, h)))
+          : Math.min(4.0, h - 0.8),
+        depth: 0.55 + (commercialGround ? r() : gr()) * 0.35, bulkhead: 0.42,
+        // A TOWER'S GROUND FLOOR IS GLAZED IN BIG PANES, not in 3.2 m shop bays.
+        // 07-1777-Main-Street's base is one recessed storey of wide panels
+        // between wide piers, and 08-1819-Main-Street's is a single glazed wall
+        // under a canopy - neither is a row of 3.2 m display windows. So the
+        // tower takes its own bay module. It is also where a third of this
+        // change's triangles were: storefront() emits per BAY, and the bay count
+        // over 1,596 m of tower frontage does not care how the tenancies are cut.
+        ...(towerGround ? { bayM: 4.8 } : {}) }
     : null;
+  // Hoisted out of the literal below so `groundLots` can be stated against it.
+  const lots = !!rec.lotM && h <= 22;
 
   return {
     recipe: name, rec, seed, height: h, floors,
-    tint,
+    tint: tint.tint, tintIdx: tint.idx,
+    // TWO QUESTIONS, AND CONFLATING THEM IS WHAT MADE #76 A PARKING DECK.
+    //
+    // `lots`: is this footprint MANY PROPERTIES? A tower, a parking deck, a shed
+    // and a house are each ONE property and must stay one wall; a low-rise
+    // downtown block is a row of tenancies and reads wrong as anything else.
+    // `lotM` on the recipe is the gate, height is the second: a 22 m commercial
+    // block is a single development, not a parade. Unchanged, and it should be -
+    // that reasoning is about the UPPER FLOORS, which is all it now governs.
+    lots,
+    // `groundLots`: is the frontage SUBDIVIDED AT STREET LEVEL? A different
+    // question with a different answer, because a tall building on a retail
+    // street still has a row of shops at its foot. What varies per tenancy is
+    // what a TENANT owns - the shopfront recess, the street door, the fascia and
+    // its colour, the awning, the sign, whether the lights are on after dark -
+    // and a pier stands between neighbours. What does not vary is anything above
+    // the fascia: one wall colour, one parapet line, one window rhythm, one
+    // spandrel stripe, because up there it is one building. See lotPlanFor,
+    // which builds both plans, and appendBuilding, which emits ONE facadeEdge
+    // per elevation for a ground plan against one per lot for a property plan.
+    //
+    // Never both: a footprint that is many properties already subdivides its
+    // ground floor with them.
+    groundLots: !lots && !!shop && !!(rec.groundM ?? rec.lotM),
     // A parapet is nearly universal on a flat-roofed building and is the single
     // cheapest silhouette upgrade: without it every roof is a bare cut edge.
     parapet: { height: name === 'deco' ? 1.5 : name === 'bayTower' ? 0.95 : 1.15,
@@ -1630,6 +2466,364 @@ export function buildingStyle(b) {
     roofUnits: name === 'stuccoHouse' ? 0
       : Math.min(9, Math.max(1, Math.round((area / 420) * (0.6 + r())))),
   };
+}
+
+// ------------------------------------------------------------------------ lots
+//
+// THE defect this section exists to fix, measured twice.
+//
+// An independent fidelity review against Mapillary photographs found that 380 m
+// of Main Street east is seven footprints, two of them running 181 m and 106 m of
+// continuous frontage "at one height, one recipe and one colour", where
+// reference/sarasota/mapillary/views/1110353507514779-L.png shows THREE separate
+// shopfronts inside a 24.5 m frame, each with its own fascia, parapet step,
+// colour and sign. Re-measured independently over data/district.json: twelve
+// footprints touch the band, mean street frontage 78.8 m, longest 181.4 m.
+//
+// The footprint is not the fault and is not the fix. data/district.json is baked
+// OSM and authoritative (binding constraint 10), a re-bake moves every building
+// in the district and invalidates every committed comparison, and the complaint
+// itself is about APPEARANCE inside a footprint: "one continuous tan wall, one
+// flat parapet, one string course, identical bays running the whole block with no
+// door, sign or colour change."
+//
+// So a footprint is a PROPERTY and a lot is an APPEARANCE UNIT inside it. One
+// footprint carries many lots; each lot gets its own wall colour, parapet height,
+// shopfront head, recess depth, texture phase, awning and street door, and a
+// party pier stands at every boundary. Nothing here touches a coordinate.
+//
+// Three rules this had to get right, and each is a way to make it look worse:
+//
+//   COLOUR STAYS INSIDE THE RECIPE. RECIPES carries researched Sarasota colour
+//   and a fidelity review said in as many words not to touch it. A lot draws a
+//   palette ENTRY of its own recipe and a value nudge, exactly what tintOf
+//   already did per building. No new hues enter the district.
+//
+//   ADJACENT LOTS DIFFER, BUT THE BLOCK IS STILL ONE STREET. If every lot drew
+//   independently across the full range the block would read as a harlequin,
+//   which is a different and worse failure than a blank wall. So there is a run
+//   rule: a lot most often takes the block's own colourway, sometimes repeats its
+//   neighbour's (two shops in one paint), and only sometimes strikes out. What
+//   always differs between neighbours is the value.
+//
+//   CORNERS AND ENDS ABSORB, THEY DO NOT SLIVER. A boundary landing 30 cm from a
+//   building corner is a defect, so cuts are clamped to a minimum lot width from
+//   both ends. And the FIRST and LAST lot of every edge keep the building's own
+//   parapet height, so at a corner this edge's parapet meets the returning edge's
+//   at exactly the height it always did - no open end-cap where two walls meet.
+//   Every interior step is closed by its own return quad.
+
+export const LOT = {
+  min: 6.2,          // a narrower tenancy than this is a sliver, not a shop
+  max: 11.5,         // wider than this and the row stops reading as a row
+  minEdge: 13.0,     // an edge shorter than this is already one shopfront
+  jitter: 0.30,      // boundary wander, as a fraction of the nominal lot width
+  // A GROUND tenancy under a tower is not a platted 1920s shopfront and does not
+  // cap at the same width. A tower's structural bay is 9-10 m and a tenancy
+  // under one spans one or two of them; 11.5 m forced #76's 79.9 m elevation
+  // into eight units where six is the honest number. It is also the single
+  // biggest lever on what this costs: every boundary buys a pier, a fascia, a
+  // sign, and a piece of shopfront furniture, so tenancy COUNT is the price.
+  groundMax: 13.5,
+};
+
+/**
+ * Cut a frontage into lots. Deterministic in `seed`.
+ *
+ * The count is chosen first so no lot is narrower than LOT.min or wider than
+ * LOT.max, then the interior boundaries wander, then each wandered boundary is
+ * clamped so neither it nor anything after it can produce a sliver. That last
+ * pass is the one that matters: jitter alone will eventually put a cut 30 cm off
+ * a corner, and a 30 cm lot is a defect, not a variation.
+ *
+ * @param {number} len   frontage length in metres
+ * @param {number} seed  32-bit seed
+ * @returns {Array<[number,number]>} [start,end] pairs covering 0..len exactly
+ */
+export function lotCuts(len, seed, opts = {}) {
+  const m = opts.m ?? 8.4;
+  const min = opts.min ?? LOT.min, max = opts.max ?? LOT.max;
+  if (!(len > min * 2)) return [[0, len]];
+  let n = Math.max(1, Math.round(len / m));
+  while (n > 1 && len / n < min) n--;
+  while (len / n > max) n++;
+  const base = len / n;
+  // Both bounds have to be feasible for the count that was chosen, or the clamp
+  // below would fight itself and produce the sliver it exists to prevent.
+  const minLot = Math.min(min, base * 0.75);
+  const maxLot = Math.max(max, base * 1.05);
+  const r = rng(seed);
+  const cuts = [0];
+  for (let i = 1; i < n; i++) cuts.push(base * i + (r() - 0.5) * base * (opts.jitter ?? LOT.jitter));
+  cuts.push(len);
+  // Clamp each boundary against BOTH what it leaves behind it and what it leaves
+  // in front: `lo` keeps this lot from being a sliver and keeps enough room for
+  // the lots after it, `hi` keeps this lot from swallowing the block.
+  for (let i = 1; i < n; i++) {
+    const lo = Math.max(cuts[i - 1] + minLot, len - (n - i) * maxLot);
+    const hi = Math.min(cuts[i - 1] + maxLot, len - (n - i) * minLot);
+    cuts[i] = Math.max(lo, Math.min(hi, cuts[i]));
+  }
+  const out = [];
+  for (let i = 0; i < n; i++) out.push([cuts[i], cuts[i + 1]]);
+  return out;
+}
+
+/**
+ * A slice of an edge, in the shape edgesOf() returns, so every helper in this
+ * file can be handed a lot exactly where it would be handed a wall.
+ */
+export function subEdge(e, s0, s1) {
+  return {
+    a: [e.a[0] + e.tx * s0, e.a[1] + e.tz * s0],
+    b: [e.a[0] + e.tx * s1, e.a[1] + e.tz * s1],
+    len: s1 - s0, i: e.i,
+    tx: e.tx, tz: e.tz, nx: e.nx, nz: e.nz,
+  };
+}
+
+const PARAPET_STEP = [-0.32, -0.16, 0, 0.20, 0.44];
+const HEAD_STEP = [-0.38, -0.20, 0, 0.18, 0.36];
+// Pick from a table, never the same entry twice running: the whole point of a
+// step is that the neighbour did something else.
+const stepAfter = (r, table, prev) => {
+  let v = table[(r() * table.length) | 0];
+  if (v === prev) v = table[(table.indexOf(v) + 1 + ((r() * (table.length - 1)) | 0)) % table.length];
+  return v;
+};
+
+// Which bay of the painted rhythm a lot starts on.
+//
+// Free choice here is what de-aligns one lot's windows from its neighbour's, but
+// it is not free of consequence: openingsAlong drops an opening that would break
+// a corner, so an unlucky phase can leave a 7 m lot with no window at all above
+// its shopfront. So the phases are scored and the choice is made among those
+// within one opening of the best - varied, and never blank.
+function phaseFor(rec, len, r) {
+  const ex = bayEdges(rec.rhythm, 1);
+  const cand = [], counts = [];
+  let best = -1;
+  for (let j = 0; j < rec.rhythm.length; j++) {
+    const u0 = ex[j] * rec.tileU - 0.34;
+    const n = openingsAlong(rec, len, { u0, margin: 0.34 }).length;
+    cand.push(u0); counts.push(n);
+    if (n > best) best = n;
+  }
+  const keep = cand.filter((_, j) => counts[j] >= best - 1);
+  return keep[(r() * keep.length) | 0];
+}
+
+/**
+ * The lot plan for one building: which frontages are subdivided and what each
+ * lot looks like. Consumed by appendBuilding, by signage.js so a shop's fascia
+ * and awning land on ITS lot rather than straddling two, and by
+ * tools/frontage-stats.mjs so the claim can be measured.
+ *
+ * @param {Array<[number,number]>} ring   footprint
+ * @param {Object} style   buildingStyle result
+ * @param {number} height  building height
+ * @param {Array} fronts   the edges that carry frontage (street-facing first)
+ * @returns {Map<number, {e:Object, lots:Array}>} keyed by ring edge index
+ */
+export function lotPlanFor(ring, style, height, fronts) {
+  const plan = new Map();
+  // GROUND-ONLY. Same cutting, same tenancy structure, same party lines - and
+  // then everything belonging to the BUILDING rather than to the tenant is held
+  // at the building's own value. See buildingStyle's `groundLots`.
+  const ground = !style.lots && !!style.groundLots;
+  if (!style.lots && !ground) return plan;
+  const rec = style.rec, pal = rec.palette;
+  const baseParapet = style.parapet?.height ?? 1.15;
+  const shop = style.storefront;
+  // The bottom of every window band facadeEdge will emit, so a fascia can be
+  // sized to stop clear of the one above it instead of growing into it. Same
+  // arithmetic as facadeEdge, kept here because the lot has to decide its own
+  // fascia height and signage.js has to be able to read it back.
+  const bandBottoms = [];
+  for (let F = 0; F < Math.floor(height / rec.floorM); F++) {
+    const bt = rec.floorM * (F + 1 - rec.win.top);
+    if (bt > height - 0.06) break;
+    bandBottoms.push(bt - rec.floorM * rec.win.h);
+  }
+
+  // A two- or three-storey block subdivides at SHOPFRONT scale whatever its wall
+  // is made of. The recipe carries the module for its own stock; a low building
+  // of any recipe was built on the narrower lots the street was platted in, which
+  // is why the reference photograph shows three tenancies in 24.5 m of a block
+  // this kit had drawn as one 181 m wall.
+  const lotM = ground ? (rec.groundM ?? rec.lotM) : rec.lotM * (height <= 12 ? 0.88 : 1);
+  // See headCapFor. buildingStyle already caps `shop.head` on a tower; this caps
+  // the value AFTER the per-lot step, which can add 0.36. GROUND-ONLY, for the
+  // reason spelled out at that call: the cap reserves a full-depth fascia, and
+  // midOffice's cap of 4.25 m sits UNDER its maximum stepped head of 4.36, so
+  // applying it everywhere silently reheads every tall midOffice lot in the
+  // district. A ground-only frontage takes no step at all, so the two caps agree
+  // there and this line is belt and braces.
+  const headCap = ground ? headCapFor(rec, height) : Infinity;
+
+  for (const e of fronts) {
+    if (e.len < LOT.minEdge) continue;
+    const cuts = lotCuts(e.len, hash32('lot', style.seed, e.i),
+      ground ? { m: lotM, max: LOT.groundMax } : { m: lotM });
+    if (cuts.length < 2) continue;
+    const r = rng(hash32('lotstyle', style.seed, e.i));
+    const lots = [];
+    let prevIdx = -1, prevV = -1, prevPar = null, prevHead = null;
+    // Consecutive closed-and-dark tenancies placed so far on THIS edge. Reset per
+    // edge rather than per building: a corner site's two frontages are two
+    // streets and a run does not carry round the corner.
+    let darkRun = 0;
+    for (let k = 0; k < cuts.length; k++) {
+      const [s0, s1] = cuts[k];
+      const len = s1 - s0;
+
+      // Colourway. Mostly the block's own, sometimes the neighbour's again, and
+      // sometimes another entry of the same recipe. Never a new hue.
+      //
+      // A GROUND-ONLY frontage skips every line of this and takes the building's
+      // own colour, unchanged, on every tenancy. The wall over these shopfronts
+      // is ONE wall and appendBuilding emits it as one facadeEdge, so a per-lot
+      // tint here would be a colour nothing draws with - and if anything ever
+      // did draw with it, it would be the full-height parade this split exists
+      // to prevent. The distinct-wall-colour count for such a frontage is 1 by
+      // construction, and tools/frontage-stats.mjs --selftest asserts it.
+      let idx = style.tintIdx ?? 0;
+      let tint = style.tint;
+      if (!ground) {
+        if (k && r() < 0.30) idx = prevIdx;
+        else if (r() < 0.55) idx = style.tintIdx ?? 0;
+        else idx = (((style.tintIdx ?? 0) + 1 + ((r() * (pal.length - 1)) | 0)) % pal.length);
+        // The VALUE, and then the check that actually matters. Two lots that draw
+        // different palette entries can still land on the same brightness - most of
+        // midOffice's palette clamps against its own wall colour, so four authored
+        // colourways collapse to about two - and a party line you cannot see is not
+        // a party line. So the luminance of the finished tint is compared with the
+        // neighbour's and pushed apart until it reads. The lever is the value nudge
+        // tintOf already applies per building, widened from +-11% to +-18%; no hue
+        // moves, no entry is added, RECIPES is untouched.
+        let v = 0.86 + r() * 0.28;
+        tint = paletteTint(rec, pal[idx], v);
+        if (k) {
+          // Push AWAY from the neighbour, whichever side of it this lot fell on, so
+          // the rule does not quietly darken every lotted frontage in the district;
+          // reverse at the clamp, because an entry already clamped to white cannot
+          // be separated by going brighter. The floor sits further from 1 than the
+          // ceiling on purpose: midOffice's palette entry 2 divides out ABOVE 1 in
+          // every channel, so it is white for any nudge over about 0.80, and
+          // darkening is the only lever that entry leaves.
+          let dir = lum(tint) >= prevV ? 1 : -1;
+          for (let g = 0; g < 8 && Math.abs(lum(tint) - prevV) < 0.055; g++) {
+            if (v + dir * 0.09 > 1.18 || v + dir * 0.09 < 0.70) dir = -dir;
+            v = Math.max(0.70, Math.min(1.18, v + dir * 0.09));
+            tint = paletteTint(rec, pal[idx], v);
+          }
+          // Last resort: if the nudge cannot separate them - both entries clamp to
+          // white whatever it does - take the palette's most contrasting entry
+          // instead. Still this recipe's own colour, and it beats two identical
+          // shops sharing a party pier.
+          if (Math.abs(lum(tint) - prevV) < 0.055) {
+            let bj = idx, bd = 0;
+            for (let j = 0; j < pal.length; j++) {
+              const dd = Math.abs(lum(paletteTint(rec, pal[j], 0.92)) - prevV);
+              if (dd > bd) { bd = dd; bj = j; }
+            }
+            if (bd >= 0.055) { idx = bj; v = 0.92; tint = paletteTint(rec, pal[idx], v); }
+          }
+        }
+      }
+
+      // The tenancy's after-dark state, capped so a camera cannot land on a long
+      // dead run. Computed before the lot object so darkRun is advanced exactly
+      // once per lot however the object below is edited.
+      let litState = TRIM_NONE;
+      if (shop) {
+        const capped = tenancyStateCapped(darkRun, style.seed, e.i, k);
+        litState = capped.state;
+        darkRun = capped.run;
+      }
+
+      // Parapet. Pinned to the building's own height at both ends of the edge so
+      // the corners meet the returning walls exactly as they did before lots.
+      // A ground-only frontage never steps at all: that parapet is 30 m over the
+      // shopkeeper's head and belongs to the tower, not to the shop.
+      const end = k === 0 || k === cuts.length - 1;
+      const pstep = (ground || end) ? 0 : stepAfter(r, PARAPET_STEP, prevPar);
+      const parapetH = Math.max(0.55, baseParapet + pstep);
+
+      // Shopfront head - the fascia line, and the horizontal the eye reads first.
+      // It was Math.min(4.0, h - 0.8) for every shopfront in the district, which
+      // is precisely the "constant storey height to the pavement" finding.
+      let head = null, depth = null, doorSpan = null, fasciaY = null;
+      if (shop) {
+        // ONE HEAD FOR THE WHOLE ELEVATION on a ground-only frontage. A tower
+        // has one continuous soffit over its shops - 07-1777-Main-Street and
+        // 08-1819-Main-Street both carry a dead-level band over a subdivided
+        // base - and a stepped one would put the building straight into the "row
+        // of sheds" failure the lot pass already had to avoid. It also keeps the
+        // wall over the shopfronts a single uncut run, which is what makes this
+        // nearly free in triangles.
+        const hstep = ground ? 0 : stepAfter(r, HEAD_STEP, prevHead);
+        head = Math.max(2.9, Math.min(Math.min(4.6, height - 0.7, headCap), shop.head + hstep));
+        prevHead = hstep;
+        depth = 0.42 + r() * 0.46;
+        // MUST use the same module storefront() will, or the door lands where
+        // there is no bay to put it in.
+        const bays = storefrontBays(len, shop);
+        if (bays.length) {
+          const bi = r() < 0.72 ? (r() < 0.5 ? 0 : bays.length - 1) : ((r() * bays.length) | 0);
+          const [b0, b1] = bays[bi];
+          const dw = Math.min(1.35, (b1 - b0) * 0.5);
+          // Not every lot: a run of shopfronts where every single unit has its
+          // own door at the same spacing is its own kind of regularity, and two
+          // adjacent lots trading as one unit is ordinary on a real high street.
+          if (dw > 0.85 && r() < 0.82) doorSpan = bi === 0 ? [b0, b0 + dw] : [b1 - dw, b1];
+        }
+        // The fascia band over the shopfront: as deep as it can be without
+        // reaching the first-floor sill above it.
+        let ceil = height - 0.18;
+        for (const bb of bandBottoms) if (bb >= head + 0.2) { ceil = Math.min(ceil, bb - 0.14); break; }
+        const fh = Math.min(0.58, ceil - head);
+        if (fh >= 0.2) fasciaY = [head, head + fh];
+      }
+
+      lots.push({
+        i: e.i, k, s0, s1, len, sub: subEdge(e, s0, s1),
+        tint,
+        tintIdx: idx,
+        // The fascia is PAINTED joinery, not masonry, so it takes its own entry
+        // of the same palette and is allowed to go darker than a wall would.
+        // This is the band the shop's name sits on and it is what makes one
+        // tenancy legible from across the street.
+        fasciaTint: paletteTint(rec, pal[(r() * pal.length) | 0], 0.68 + r() * 0.34),
+        // Texture phase: which bay of the painted rhythm this lot starts on, less
+        // a pier's width so the first opening clears the party line. Adjacent
+        // lots therefore do not line their windows up, which is the single
+        // cheapest cue that two neighbours were built by different people.
+        // A ground-only lot does not choose a phase: the window rhythm above it
+        // belongs to the BUILDING and is emitted once for the whole elevation.
+        u0: ground ? undefined : phaseFor(rec, len, r),
+        parapetH, head, depth, doorSpan, fasciaY,
+        // Open, closed-with-the-light-on, or dark? Off a separate hash stream, so
+        // the whole sequence above - colourway, value nudge, parapet step, head
+        // step, recess depth, door bay - draws exactly the numbers it drew before
+        // and every daylight frame is untouched. See tenancyState, and
+        // MAX_DARK_RUN for why the raw roll is capped along the frontage.
+        litState: litState,
+        awning: !!shop && len > 3.8 && r() < 0.46,
+        // A lot with no shopfront still meets the street somewhere, but an office
+        // block has fewer street doors than a retail row.
+        entrance: !shop && r() < 0.34,
+      });
+      prevIdx = idx; prevV = lum(tint); prevPar = pstep;
+    }
+    // `ground` is on the PLAN, not only on the lots, because every consumer
+    // decides per elevation: facadeWalls emits one wall or many, parapet() steps
+    // or does not, appendBuilding stops the party piers at the fascia or carries
+    // them to the cornice. tools/frontage-stats.mjs reads it to keep the two
+    // kinds of run apart in its counts.
+    plan.set(e.i, { e, lots, ground });
+  }
+  return plan;
 }
 
 // ------------------------------------------------------------- geometry helpers
@@ -1865,31 +3059,63 @@ export function parapet(ring, y, pos, nrm, uv, idx, opts = {}) {
   const h = opts.height ?? 1.1, proj = opts.project ?? 0.22;
   const cell = opts.cell ?? TRIM.stone;
   const c = trimCell(cell);
+  const q = [c.u0, c.v0, c.u1, c.v1];
   const col = opts.col, t = opts.tint ?? [1, 1, 1];
   const edges = edgesOf(ring, { minLen: 0.6 });
+  // The cornice line comes from the BUILDING's parapet height, not the lot's, so
+  // that one horizontal still runs the length of the block. Only the top steps.
+  // A block whose cornice AND parapet both jumped at every party line would be a
+  // row of sheds, not a row of shops.
   const cornice = y - h * 0.35;
 
-  for (const e of edges) {
-    // Projecting cornice: soffit, face, and the top wash.
+  // The projecting cornice: soffit, face and top wash. Its line and its
+  // projection are the same for every lot, so it is emitted once per EDGE and
+  // keeps the building's own colour - a continuous cornice is what stops a row of
+  // stepped parapets reading as a row of sheds, and it is three quads a lot
+  // saved on the most-instanced kit part in the district.
+  const corniceRun = (e, tint) => {
+    const o = { ...opts, tint };
     const ox = e.nx * proj, oz = e.nz * proj;
     const ax = e.a[0], az = e.a[1], bx = e.b[0], bz = e.b[1];
     quad(pos, nrm, uv, idx,
       [bx, cornice, bz], [ax, cornice, az], [ax + ox, cornice, az + oz], [bx + ox, cornice, bz + oz],
-      [0, -1, 0], [c.u0, c.v0, c.u1, c.v1], col, t);
-    bandAlong(e, cornice, y, proj, cell, pos, nrm, uv, idx, opts, 0);
+      [0, -1, 0], q, col, tint);
+    bandAlong(e, cornice, y, proj, cell, pos, nrm, uv, idx, o, 0);
     quad(pos, nrm, uv, idx,
       [ax + ox, y, az + oz], [bx + ox, y, bz + oz], [bx, y, bz], [ax, y, az],
-      [0, 1, 0], [c.u0, c.v0, c.u1, c.v1], col, t);
-    // Parapet above the cornice: outer face, cap, inner face.
-    const top = y + h;
-    bandAlong(e, y, top, 0, cell, pos, nrm, uv, idx, opts, 0);
+      [0, 1, 0], q, col, tint);
+  };
+  // The parapet standing on it: outer face, cap, inner face. THIS is what steps.
+  const run = (e, ph, tint) => {
+    const o = { ...opts, tint };
+    const ax = e.a[0], az = e.a[1], bx = e.b[0], bz = e.b[1];
+    const top = y + ph;
+    bandAlong(e, y, top, 0, cell, pos, nrm, uv, idx, o, 0);
     const ix = -e.nx * 0.26, iz = -e.nz * 0.26;
     quad(pos, nrm, uv, idx,
       [ax, top, az], [bx, top, bz], [bx + ix, top, bz + iz], [ax + ix, top, az + iz],
-      [0, 1, 0], [c.u0, c.v0, c.u1, c.v1], col, t);
+      [0, 1, 0], q, col, tint);
     quad(pos, nrm, uv, idx,
       [bx + ix, y, bz + iz], [ax + ix, y, az + iz], [ax + ix, top, az + iz], [bx + ix, top, bz + iz],
-      [-e.nx, 0, -e.nz], [c.u0, c.v0, c.u1, c.v1], col, t);
+      [-e.nx, 0, -e.nz], q, col, tint);
+  };
+
+  for (const e of edges) {
+    const lots = opts.lots?.get(e.i);
+    corniceRun(e, t);
+    if (!lots || lots.length < 2) { run(e, h, t); continue; }
+    for (const L of lots) run(L.sub, L.parapetH, L.tint);
+    // Close every interior step. The parapet is a 0.26 m slab; where the lot on
+    // one side is taller its slab has an open END, and an open end is a hole you
+    // can see the sky through from the pavement opposite.
+    for (let k = 1; k < lots.length; k++) {
+      const a = lots[k - 1], b = lots[k];
+      const d = a.parapetH - b.parapetH;
+      if (Math.abs(d) < 0.02) continue;
+      const lo = y + Math.min(a.parapetH, b.parapetH), hi = y + Math.max(a.parapetH, b.parapetH);
+      jambQ(e, b.s0, lo, hi, 0, -0.26, d > 0 ? -1 : 1, q, pos, nrm, uv, idx,
+        { col, tint: (d > 0 ? a : b).tint });
+    }
   }
 
   if (opts.stepped) {
@@ -1916,6 +3142,159 @@ export function parapet(ring, y, pos, nrm, uv, idx, opts = {}) {
  * Call this on the street-facing edges only (opts.edges), otherwise every
  * building gets shops on its back alley.
  */
+// WHICH SHOPS ARE ON after dark, as cumulative shares of all ground-floor
+// tenancies.
+//
+//   0.00 - 0.30   OPEN. Trading, full interior, display track running.
+//   0.30 - 0.72   CLOSED WITH THE LIGHT ON. One tube over the window, or a
+//                 back-of-house light seen down the shop. This is the COMMON
+//                 case and it is the one the binary version of this got wrong by
+//                 not having: a shopfront that is fully black at night is the
+//                 exception on a real high street, because insurers and
+//                 ordinances want a lit interior.
+//   0.72 - 1.00   CLOSED AND DARK. Vacant, shuttered, or a unit that switches
+//                 off - but still not BLACK: see TRIM_DARK, which is an exit
+//                 sign and a till light, at 8.5% of an open shop.
+//
+// retailStrip's own lit.night of 0.34 is the figure for the flats and offices
+// STACKED ON a shop, which go dark when the last person leaves; the ground floor
+// does not behave like its upper storeys and does not share its number. These
+// are the levers to move if a later round says the street is too bright or too
+// dead. `lit.night` itself is untouched and means what it always meant.
+export const TENANCY_MIX = { open: 0.30, dimTo: 0.72 };
+
+/**
+ * Which state is this tenancy in? TRIM_DARK, TRIM_DIM or TRIM_LIT - never
+ * TRIM_NONE, which is reserved for everything that is not a shopfront at all.
+ * Deterministic,
+ * and drawn from its OWN hash stream rather than from the lot planner's `r`.
+ *
+ * That is not a style preference. drawOpening records the same rule for panes and
+ * the reason is identical: the lot sequence decides colourway, parapet step,
+ * shopfront head, recess depth and door position, in that order, off one stream,
+ * and taking one extra number out of it would re-roll every one of those for
+ * every lot after this one - which would change the DAYLIGHT frames this change
+ * has to leave untouched. Keyed on the building seed as well as the edge and lot
+ * index, or every building's first lot on its first edge would light in unison
+ * across the whole district.
+ */
+export function tenancyState(...parts) {
+  const x = rng(hash32('shoplit', ...parts))();
+  if (x < TENANCY_MIX.open) return TRIM_LIT;
+  if (x < TENANCY_MIX.dimTo) return TRIM_DIM;
+  return TRIM_DARK;
+}
+
+// How many closed-and-dark tenancies may stand in a row before the next one is
+// promoted to closed-with-a-light.
+//
+// THIS IS THE ONE RULE HERE THAT IS ABOUT THE CAMERA RATHER THAN ABOUT SARASOTA,
+// and it is worth being honest about that. A street-level camera sees roughly
+// four to six tenancies across a near frontage, so an independent-per-lot roll
+// with a 27.5% dark share puts a run of four at about 0.6% per starting lot -
+// rare per lot, and a near certainty somewhere in 2,127 of them. It duly landed
+// on the hero frame: the CASSAVA / LUMEN CAMERA row drew dark on every visible
+// lot in FOUR successive versions of this change, because tenancyState's hash
+// never moved, only its thresholds. Three reviewers named that row; two rounds
+// measured it unchanged.
+//
+// A real high street does have dead runs. It does not have them uniformly at
+// random, because a landlord who lets one unit lets the ones beside it, and a
+// dark run that long is a distinctive thing rather than a background texture. So
+// 2 is a cap and not a tuning: in any four bays a camera can see, at least two
+// now carry an interior. The census reports the resulting run histogram, and it
+// still contains runs of 2 - the rule removes the tail, not the variation.
+export const MAX_DARK_RUN = 2;
+
+/**
+ * tenancyState, with the run cap applied along a frontage.
+ *
+ * `run` is the number of consecutive TRIM_DARK tenancies already placed on this
+ * edge; the caller carries it. Returns the state and the new run length together
+ * so the caller cannot update one and forget the other, which is exactly the bug
+ * a pair of parallel variables invites.
+ */
+export function tenancyStateCapped(run, ...parts) {
+  let st = tenancyState(...parts);
+  if (st === TRIM_DARK && run >= MAX_DARK_RUN) st = TRIM_DIM;
+  return { state: st, run: st === TRIM_DARK ? run + 1 : 0 };
+}
+
+/**
+ * The after-dark state of every bay on an UNLOTTED frontage, in bay order.
+ *
+ * This was inline in storefront()'s bay loop and is out here for the reason
+ * build-cost.js capStyle() is: signage.js has to know which shop is lit before
+ * it can spill light onto the pavement in front of it or onto the soffit of its
+ * awning, and a second hand-copy of this rule is two answers the moment either
+ * is edited. tools/awning-overlap.mjs's header already names that failure - "a
+ * second copy of `r() < 0.42` is the thing most likely to drift". The LOTTED
+ * case needs nothing like this: the lot object carries `litState` and both kits
+ * read the one field.
+ *
+ * The rule itself is unchanged. Bays are grouped in PAIRS - retailStrip's lotM
+ * is 7.6 m against a 3.2 m bay, so a pair is about one tenancy - and each pair
+ * decides for itself off the building seed, the edge index and the pair index,
+ * with MAX_DARK_RUN applied along the edge. `lastPair` exists because a pair is
+ * decided ONCE and then reused by its second bay: without it the same pair would
+ * be rolled twice and would advance darkRun twice, capping at 1 instead of 2.
+ *
+ * @param {Object} e     the edge; only e.i is read
+ * @param {number} nBays storefrontBays(e.len, style.storefront).length
+ * @param {number} seed  buildingStyle seed, as storefront() is handed it
+ * @returns {number[]}   TRIM_DARK / TRIM_DIM / TRIM_LIT, one per bay
+ */
+export function impliedBayStates(e, nBays, seed = 0) {
+  const out = new Array(nBays);
+  let darkRun = 0, lastPair = -1, pairState = TRIM_NONE;
+  for (let bi = 0; bi < nBays; bi++) {
+    if (bi >> 1 === lastPair) { out[bi] = pairState; continue; }
+    const capped = tenancyStateCapped(darkRun, seed, e.i, bi >> 1);
+    darkRun = capped.run;
+    lastPair = bi >> 1; pairState = capped.state;
+    out[bi] = capped.state;
+  }
+  return out;
+}
+
+/**
+ * The street door for an IMPLIED tenancy, on a frontage with no lot plan.
+ *
+ * A lotted frontage gets its door from the lot planner, which hands storefront()
+ * one `doorSpan`. An unlotted one was handed nothing, so `opts.doorSpan ?? null`
+ * resolved to null and NO DOOR WAS EMITTED ANYWHERE ON IT. Measured before this
+ * existed: 139 of 387 street edges and 1,166 m of the district's 8,397 m of
+ * frontage — 13.9% — carried display glazing, a bulkhead, a transom and a
+ * threshold, and no way in. The lot pass fixed "the ground floor does not meet
+ * the street" for the frontages it cut and left the rest exactly as it found
+ * them, which is why the finding kept coming back for the shorter buildings.
+ *
+ * Same rule as lotPlanFor's, deliberately, so the two paths cannot drift into
+ * two different-looking high streets: a bay biased to the end of the unit, a
+ * leaf half the bay wide capped at 1.35 m, a minimum of 0.85 m so a narrow bay
+ * does not get a door too thin to walk through, and 82% of units rather than all
+ * of them — a row where every single unit has its own door at the same spacing
+ * is its own kind of regularity, and two units trading as one is ordinary.
+ *
+ * Pure in (seed, edge, pair), like tenancyState: there is no rng STREAM in this
+ * loop to advance, and adding one would have resequenced every lit-tenancy
+ * decision in the district.
+ *
+ * @returns {[number,number]|null} the door span in edge metres, or null
+ */
+export function impliedDoor(seed, ei, pair, bays) {
+  if (!bays.length) return null;
+  const r = rng(hash32('shopdoor', seed, ei, pair));
+  const lo = pair * 2, hi = Math.min(lo + 1, bays.length - 1);
+  if (lo > hi) return null;
+  const atEnd = r() < 0.72;
+  const bi = atEnd ? (r() < 0.5 ? lo : hi) : lo + ((r() * (hi - lo + 1)) | 0);
+  const [b0, b1] = bays[Math.min(bi, bays.length - 1)];
+  const dw = Math.min(1.35, (b1 - b0) * 0.5);
+  if (!(dw > 0.85) || !(r() < 0.82)) return null;
+  return bi === lo ? [b0, b0 + dw] : [b1 - dw, b1];
+}
+
 export function storefrontBays(len, opts = {}) {
   const bayM = opts.bayM ?? 3.2, pier = opts.pier ?? 0.32;
   const bays = Math.max(1, Math.round((len - pier * 2) / bayM));
@@ -1929,17 +3308,47 @@ export function storefrontBays(len, opts = {}) {
 
 export function storefront(ring, pos, nrm, uv, idx, opts = {}) {
   const head = opts.head ?? 3.6, depth = opts.depth ?? 0.6, bulk = opts.bulkhead ?? 0.42;
-  const glass = trimCell(opts.glassCell ?? TRIM.glass);
-  const bulkC = trimCell(opts.bulkheadCell ?? TRIM.bulkhead);
-  const jambC = trimCell(opts.jambCell ?? TRIM.stucco);
   const col = opts.col, t = opts.tint ?? [1, 1, 1];
+  // Both states of every cell this function draws with, resolved once. A lit
+  // tenancy takes the second column and that is the ENTIRE cost of lighting it:
+  // the same quads, the same count, four different numbers in the UV rect - the
+  // trick the door leaf below already uses to stop being a window. See
+  // TRIM_LIT_V for why v + 1 is free.
+  const cells = (c) => [trimCell(c, TRIM_NONE), trimCell(c, TRIM_DARK),
+    trimCell(c, TRIM_DIM), trimCell(c, TRIM_LIT)];
+  const glassC = cells(opts.glassCell ?? TRIM.glass);
+  const bulkCs = cells(opts.bulkheadCell ?? TRIM.bulkhead);
+  const jambCs = cells(opts.jambCell ?? TRIM.stucco);
   const edges = opts.edges ?? edgesOf(ring, { minLen: 4, longest: opts.faces ?? 2 });
+  // Where this tenancy's own street door goes, in edge metres. A separate
+  // fidelity finding - "the ground floor does not meet the street: no doors, no
+  // entrances" - is answered here and nowhere else, because before the lot pass
+  // a shopfront building had NO door at all: buildingStyle only gives an
+  // `entrance` to buildings with no shopfront.
+  // A LOTTED frontage is handed one door span by the lot planner. An UNLOTTED
+  // one is handed nothing, and used to get no door at all; impliedDoor() gives
+  // each implied tenancy its own, on the same rule. `null` here now means "work
+  // it out per pair" rather than "there is no door on this elevation".
+  const door = opts.doorSpan ?? null;
+  const doorSeed = opts.seed ?? 0;
 
   for (const e of edges) {
     const P = (x) => [e.a[0] + e.tx * x, e.a[1] + e.tz * x];
     const back = (p, d) => [p[0] - e.nx * d, p[1] - e.nz * d];
 
-    for (const [s0, s1] of storefrontBays(e.len, opts)) {
+    const bays = storefrontBays(e.len, opts);
+    // A LOTTED frontage is one tenancy and lights as one - opts.state is the lot
+    // planner's decision for it, and every bay of that shop agrees, because a
+    // shop with the lights on in half its window is not a thing. An UNLOTTED
+    // frontage has no tenancy structure to inherit and implies one per PAIR of
+    // bays; that loop is now impliedBayStates(), so signage.js can ask for the
+    // same answer rather than keeping a second copy of it. See there.
+    const implied = opts.state === undefined
+      ? impliedBayStates(e, bays.length, opts.seed ?? 0) : null;
+    for (let bi = 0; bi < bays.length; bi++) {
+      const [s0, s1] = bays[bi];
+      const st = implied ? implied[bi] : opts.state;
+      const glass = glassC[st], bulkC = bulkCs[st], jambC = jambCs[st];
       const o0 = P(s0), o1 = P(s1);            // opening edges at the wall line
       const g0 = back(o0, depth), g1 = back(o1, depth);
 
@@ -1963,12 +3372,103 @@ export function storefront(ring, pos, nrm, uv, idx, opts = {}) {
       quad(pos, nrm, uv, idx,
         [o0[0], head, o0[1]], [o1[0], head, o1[1]], [g1[0], head, g1[1]], [g0[0], head, g0[1]],
         [0, -1, 0], [jambC.u0, jambC.v0, jambC.u1, jambC.v1], col, t);
-      // Threshold slab.
+      // Threshold slab. The only horizontal in the kit that a lit shop can spill
+      // onto - it runs from the glass line out to the wall line, which is the
+      // whole of the recess floor and as far as this mechanism reaches.
       quad(pos, nrm, uv, idx,
         [g0[0], 0.02, g0[1]], [g1[0], 0.02, g1[1]], [o1[0], 0.02, o1[1]], [o0[0], 0.02, o0[1]],
         [0, 1, 0], [bulkC.u0, bulkC.v0, bulkC.u1, bulkC.v1], col, t);
+
+      // The door, if it falls in this bay. Its leaf stands 5 cm STREET-WARD of
+      // the display glazing rather than behind it: that is where a door in its
+      // frame actually sits, it occludes the pane instead of z-fighting it, and
+      // it needs no second copy of the bay to make room.
+      //
+      // Lotted: one span for the elevation, from the lot planner. Unlotted: one
+      // per implied pair, decided by the same hash that decided the pair's lit
+      // state, so a unit's door and its lights agree about where it begins.
+      const bayDoor = door ?? impliedDoor(doorSeed, e.i, bi >> 1, bays);
+      if (bayDoor && bayDoor[0] >= s0 - 1e-6 && bayDoor[1] <= s1 + 1e-6) {
+        const o2 = { col, tint: t };
+        const dOut = -(depth - 0.05);
+        const leaf = Math.min(2.35, head - 0.5);
+        const kick = Math.min(0.92, leaf * 0.4);
+        // THE DOOR HAS TO LOOK DIFFERENT FROM THE WINDOW BESIDE IT.
+        //
+        // A blind reviewer searched roughly 300 m of modelled frontage and could
+        // not find a single door: "no door leaf, no recessed entry, no
+        // threshold, no mat, no step". The geometry was there the whole time --
+        // leaf, kick panel, jambs, head, threshold slab, standing 5 cm proud of
+        // the display glazing. What was missing is that every one of those
+        // quads sampled the SAME atlas cells as the shopfront around it, so a
+        // door was a window with a bulkhead under it, which is what a display
+        // bay already is.
+        //
+        // What makes a real shopfront door read at street distance is not the
+        // glass, which is the same glass. It is the FRAME: a dark stile-and-rail
+        // outline and a kick plate, against the pale jamb and pale bulkhead of
+        // the bay. So the leaf keeps the glass cell -- it is glass -- and the
+        // frame and kick take painted metal.
+        //
+        // Costs nothing. Same quads, same count, different four numbers in the
+        // UV rect, and the trim atlas is a full 4x4 grid with no free cell to
+        // add a purpose-painted door to.
+        const frameC = trimCell(TRIM.metalDark);
+        const gq = [glass.u0, glass.v0, glass.u1, glass.v1];
+        const fq = [frameC.u0, frameC.v0, frameC.u1, frameC.v1];
+        faceQ(e, bayDoor[0], bayDoor[1], 0.02, kick, dOut, fq, pos, nrm, uv, idx, o2);
+        faceQ(e, bayDoor[0], bayDoor[1], kick, leaf, dOut, gq, pos, nrm, uv, idx, o2);
+        jambQ(e, bayDoor[0], 0.02, leaf, -depth, dOut, -1, fq, pos, nrm, uv, idx, o2);
+        jambQ(e, bayDoor[1], 0.02, leaf, -depth, dOut, 1, fq, pos, nrm, uv, idx, o2);
+        shelfQ(e, bayDoor[0], bayDoor[1], leaf, -depth, dOut, -1, fq, pos, nrm, uv, idx, o2);
+        shelfQ(e, bayDoor[0], bayDoor[1], 0.02, -depth, dOut, 1, fq, pos, nrm, uv, idx, o2);
+      }
     }
   }
+}
+
+/**
+ * The pilaster at a party line. A lot boundary that is only a colour change is a
+ * stripe painted on a wall; what makes two neighbours read as two BUILDINGS is a
+ * vertical element between them, and it does a second job as well - it stands
+ * proud of both the plinth and the fascia band, so the seam where two lots'
+ * texture phases meet is behind something solid rather than on show.
+ *
+ * @param {Object} e    the PARENT edge (not the lot), so `s` is in edge metres
+ * @param {number} s    boundary position along the edge
+ * @param {number} top  height to carry the pier to - the roof, under the cornice
+ */
+export function partyPier(e, s, top, pos, nrm, uv, idx, opts = {}) {
+  const w = opts.width ?? 0.44, out = opts.project ?? 0.16, y0 = opts.base ?? 0.02;
+  const c = trimCell(opts.cell ?? TRIM.stone);
+  const q = [c.u0, c.v0, c.u1, c.v1];
+  const o = { col: opts.col, tint: opts.tint ?? [1, 1, 1] };
+  const s0 = Math.max(0.02, s - w / 2), s1 = Math.min(e.len - 0.02, s + w / 2);
+  if (s1 - s0 < 0.1 || top <= y0) return;
+  faceQ(e, s0, s1, y0, top, out, q, pos, nrm, uv, idx, o);
+  jambQ(e, s0, y0, top, 0, out, -1, q, pos, nrm, uv, idx, o);
+  jambQ(e, s1, y0, top, 0, out, 1, q, pos, nrm, uv, idx, o);
+  shelfQ(e, s0, s1, top, 0, out, 1, q, pos, nrm, uv, idx, o);
+}
+
+/**
+ * The lintel band over one shopfront - the fascia a shop's name goes on.
+ *
+ * This is the horizontal that carries the row. Every shopfront head in the
+ * district was Math.min(4.0, h - 0.8), i.e. 4.00 m on every building over 4.8 m
+ * tall, so the one line the eye follows down a block was dead level for 380 m.
+ * A lot sets its own head, and this band makes the step visible instead of
+ * merely present.
+ */
+export function fasciaBand(e, s0, s1, y0, y1, pos, nrm, uv, idx, opts = {}) {
+  if (s1 - s0 < 0.4 || y1 - y0 < 0.12) return;
+  const out = opts.project ?? 0.13;
+  const c = trimCell(opts.cell ?? TRIM.stucco);
+  const q = [c.u0, c.v0, c.u1, c.v1];
+  const o = { col: opts.col, tint: opts.tint ?? [1, 1, 1] };
+  faceQ(e, s0, s1, y0, y1, out, q, pos, nrm, uv, idx, o);
+  shelfQ(e, s0, s1, y1, 0, out, 1, q, pos, nrm, uv, idx, o);
+  shelfQ(e, s0, s1, y0, 0, out, -1, q, pos, nrm, uv, idx, o);
 }
 
 /**
@@ -2456,20 +3956,26 @@ const paintedSill = (rec) => (5 / 1024) * rec.floors * rec.floorM;
  * Openings that would break a corner are dropped rather than clipped: a
  * half-opening at a party wall is a hole in the silhouette.
  *
+ * `u0` is the texture origin for this run of wall. It defaults to the centred
+ * origin extrudeFacade uses, and a LOT passes its own so its window rhythm
+ * starts on a different bay from its neighbour's. Whatever it is, it is the same
+ * number facadeEdge writes into the UVs, so paint and geometry cannot disagree.
+ *
  * @param {Object} rec    recipe
  * @param {number} len    edge length in metres
  * @returns {Array<[number,number]>} sorted [start, end] pairs
  */
-export function openingsAlong(rec, len, { margin = 0.32 } = {}) {
+export function openingsAlong(rec, len, { margin = 0.32, u0 = null } = {}) {
   const ex = bayEdges(rec.rhythm, 1);          // bay boundaries as 0..1 fractions
-  const u0 = -((len % rec.tileU) / 2);         // extrudeFacade's centred origin
+  const org = u0 ?? -((len % rec.tileU) / 2);  // extrudeFacade's centred origin
   const out = [];
-  const kMax = Math.ceil((len - u0) / rec.tileU);
-  for (let k = -1; k <= kMax; k++) {
+  const k0 = Math.floor(org / rec.tileU) - 1;
+  const k1 = Math.ceil((org + len) / rec.tileU) + 1;
+  for (let k = k0; k <= k1; k++) {
     for (let i = 0; i < rec.rhythm.length; i++) {
       const ins = (ex[i + 1] - ex[i]) * rec.win.inset;
-      const s0 = (k + ex[i] + ins) * rec.tileU - u0;
-      const s1 = (k + ex[i + 1] - ins) * rec.tileU - u0;
+      const s0 = (k + ex[i] + ins) * rec.tileU - org;
+      const s1 = (k + ex[i + 1] - ins) * rec.tileU - org;
       if (s1 - s0 < 0.35) continue;
       if (s0 < margin || s1 > len - margin) continue;
       out.push([s0, s1]);
@@ -2532,7 +4038,7 @@ function jambQ(e, s, y0, y1, oA, oB, dir, uvq, pos, nrm, uv, idx, o) {
  */
 export function facadeEdge(e, height, rec, pos, nrm, uv, idx, opts = {}) {
   const o = { col: opts.col, tint: opts.tint ?? [1, 1, 1] };
-  const u0 = -((e.len % rec.tileU) / 2);
+  const u0 = opts.u0 ?? -((e.len % rec.tileU) / 2);
   const dep = rec.depth;
   const D = opts.reveal ?? dep.reveal;
   const sp = opts.sill ?? dep.sill, sd = dep.sillDrop;
@@ -2651,14 +4157,45 @@ export function facadeWalls(ring, height, rec, pos, nrm, uv, idx, opts = {}) {
       faceQ(e, 0, e.len, 0, height, 0, [u0, 0, u0 + e.len, height], pos, nrm, uv, idx, o);
       continue;
     }
-    // Openings depend only on the edge LENGTH, and a rectangular block has two
-    // pairs of equal edges, so caching halves the arithmetic on the commonest
-    // footprint in the district.
-    const key = e.len.toFixed(3);
-    let ops = opCache.get(key);
-    if (!ops) { ops = openingsAlong(rec, e.len); opCache.set(key, ops); }
+    // Openings depend only on the edge LENGTH and the texture origin, and a
+    // rectangular block has two pairs of equal edges, so caching halves the
+    // arithmetic on the commonest footprint in the district.
+    const opsFor = (len, u0) => {
+      const key = `${len.toFixed(3)}:${u0 === undefined ? '-' : u0.toFixed(3)}`;
+      let ops = opCache.get(key);
+      if (!ops) {
+        ops = openingsAlong(rec, len, u0 === undefined ? {} : { u0, margin: 0.34 });
+        opCache.set(key, ops);
+      }
+      return ops;
+    };
+    // A LOT is a run of this wall with its own colour, its own texture phase and
+    // its own ground floor. Emitting one facadeEdge per lot is what turns a 181 m
+    // frontage into a row: the wall below the windows, the sill course, the
+    // glazing plane and the head soffit are all cut at the party line, so the
+    // colour change runs the full height of the building rather than stopping at
+    // a course, and the window rhythm restarts on the far side of it.
+    // ... and a GROUND-ONLY subdivision is the opposite instruction. Its lots
+    // are tenancies inside ONE building, so the wall over them is emitted once
+    // for the whole elevation - one tint, one texture phase, one window rhythm,
+    // one spandrel stripe running the full length - with every tenancy's
+    // shopfront bays cut out of its street level as a single gap list that
+    // appendBuilding assembled. Falling into the per-lot branch here is exactly
+    // the parade the split exists to avoid, and it would cost the extra sill
+    // course, glazing plane and head soffit at every party line for the whole
+    // height of a tower.
+    if (p.lots && p.lots.length > 1 && !p.groundOnly) {
+      for (const L of p.lots) {
+        facadeEdge(L.sub, height, rec, pos, nrm, uv, idx, {
+          col: o.col, tint: L.tint, u0: L.u0,
+          openings: opsFor(L.len, L.u0),
+          ground: L.ground, slot: L.slot, bandFloors: opts.bandFloors,
+        });
+      }
+      continue;
+    }
     facadeEdge(e, height, rec, pos, nrm, uv, idx, {
-      ...o, openings: ops, ground: p.ground, slot: p.slot, bandFloors: opts.bandFloors,
+      ...o, openings: opsFor(e.len), ground: p.ground, slot: p.slot, bandFloors: opts.bandFloors,
     });
   }
 }
@@ -2675,24 +4212,35 @@ export function plinth(ring, pos, nrm, uv, idx, opts = {}) {
   const q = [c.u0, c.v0, c.u1, c.v1];
   const o = { col: opts.col, tint: opts.tint ?? [1, 1, 1] };
   const plan = opts.plan ?? new Map();
-  for (const e of opts.edges ?? edgesOf(ring, { minLen: 1.2 })) {
-    if (e.len < 1.2) continue;
-    // Both kinds of street-level opening have to interrupt the base course: a
-    // shopfront bay, and the entrance slot. Running a 0.7 m stone band across a
-    // doorway is exactly the sort of thing that reads as a bug from the pavement.
-    const p = plan.get(e.i);
-    const gaps = [...(p?.ground?.gaps ?? [])];
-    if (p?.slot) gaps.push([p.slot.s0, p.slot.s1]);
+  // Both kinds of street-level opening have to interrupt the base course: a
+  // shopfront bay, and the entrance slot. Running a 0.7 m stone band across a
+  // doorway is exactly the sort of thing that reads as a bug from the pavement.
+  const band = (e, src, tint) => {
+    const gaps = [...(src?.ground?.gaps ?? [])];
+    if (src?.slot) gaps.push([src.slot.s0, src.slot.s1]);
     gaps.sort((a, b) => a[0] - b[0]);
     const segs = [];
     let cur = 0;
     for (const [a, b] of gaps) { if (a > cur) segs.push([cur, a]); cur = Math.max(cur, b); }
     if (cur < e.len) segs.push([cur, e.len]);
+    const oo = { col: o.col, tint };
     for (const [s0, s1] of segs) {
       if (s1 - s0 < 0.2) continue;
-      faceQ(e, s0, s1, 0.02, h, out, q, pos, nrm, uv, idx, o);
-      shelfQ(e, s0, s1, h, 0, out, 1, q, pos, nrm, uv, idx, o);
+      faceQ(e, s0, s1, 0.02, h, out, q, pos, nrm, uv, idx, oo);
+      shelfQ(e, s0, s1, h, 0, out, 1, q, pos, nrm, uv, idx, oo);
     }
+  };
+  for (const e of opts.edges ?? edgesOf(ring, { minLen: 1.2 })) {
+    if (e.len < 1.2) continue;
+    const p = plan.get(e.i);
+    // A ground-only frontage falls through to the whole-edge band: one base
+    // course in the building's colour, interrupted by every tenancy's bays,
+    // because a plinth under one tower is one plinth.
+    if (p?.lots && p.lots.length > 1 && !p.groundOnly) {
+      for (const L of p.lots) band(L.sub, L, L.tint);
+      continue;
+    }
+    band(e, p, o.tint);
   }
 }
 
@@ -2945,9 +4493,31 @@ export function appendBuilding(ring, height, style, wall, trim, opts = {}) {
   const rec = style.rec;
   const t = style.tint;
   const allEdges = edgesOf(ring, { minLen: 0.05 });
-  const streetEdges = opts.street
-    ? facingEdges(ring, opts.street[0], opts.street[1], { minLen: 4, max: opts.faces ?? 2 })
-    : edgesOf(ring, { minLen: 4, longest: opts.faces ?? 2 });
+  // A corner site fronts TWO streets and needs the shopfront kit on both. One
+  // direction plus facingEdges' 0.35 cone can only ever admit one of them: the
+  // perpendicular elevation dots to ~0 and is dropped, and widening the cone
+  // past 90 degrees would start admitting the back wall. So the caller passes
+  // every street it stands on and the sets are unioned.
+  //
+  // Bounded deliberately. Each direction contributes at most `faces` edges and
+  // the union is capped one above that, so a corner building gets its second
+  // elevation without a four-sided building acquiring shopfronts all the way
+  // round -- the facade kit is the expensive part of the triangle budget.
+  const dirs = opts.streets?.length ? opts.streets : (opts.street ? [opts.street] : null);
+  const faces = opts.faces ?? 2;
+  let streetEdges;
+  if (dirs) {
+    const seen = new Map();
+    for (const d of dirs) {
+      for (const e of facingEdges(ring, d[0], d[1], { minLen: 4, max: faces })) {
+        if (!seen.has(e.i)) seen.set(e.i, e);
+      }
+    }
+    streetEdges = [...seen.values()].sort((a, b) => b.len - a.len)
+      .slice(0, dirs.length > 1 ? faces + 1 : faces);
+  } else {
+    streetEdges = edgesOf(ring, { minLen: 4, longest: faces });
+  }
 
   // Where the wall is cut at street level. The wall pass (facade buffer) and the
   // kit standing inside the cut (trim buffer) read the SAME plan, so a hole and
@@ -2962,14 +4532,64 @@ export function appendBuilding(ring, height, style, wall, trim, opts = {}) {
   const plan = new Map();
   const fronts = frontEdges(ring, allEdges, streetEdges, opts.detailFaces ?? 3);
   for (const e of fronts) plan.set(e.i, { detail: true });
+
+  // LOTS. See the lot section for why a footprint is not the same thing as a
+  // building. Every frontage long enough to hold more than one tenancy is cut
+  // into lots here, and from this point on the lot - not the edge - is the unit
+  // the wall, the plinth, the parapet, the shopfront and the signage all work in.
+  // Street-facing frontages only. frontEdges also admits a long rear or party
+  // elevation so it gets built depth, and a parade of shopfronts down an alley is
+  // both wrong and paid for out of the same triangle budget as the high street.
+  const streetSet = new Set(streetEdges.map((e) => e.i));
+  const lotPlan = lotPlanFor(ring, style, height, fronts.filter((e) => streetSet.has(e.i)));
+  for (const [i, lp] of lotPlan) {
+    const p = plan.get(i) ?? {};
+    p.lots = lp.lots;
+    plan.set(i, p);
+    // GROUND-ONLY: the tenancies are a row of shopfronts at the foot of ONE
+    // wall. Their bays are collected into a single edge-metres gap list, which
+    // is what facadeWalls cuts the street level with and what plinth() steps
+    // around; the lot keeps its own lot-metres copy because storefront() and
+    // fasciaBand() below are handed L.sub and work in its coordinates.
+    if (lp.ground) {
+      p.groundOnly = true;
+      const gaps = [];
+      for (const L of lp.lots) {
+        // storefront() below is handed `...style.storefront`, so the bay module
+        // is whatever that object carries; the wall must be cut on the same one.
+        L.ground = { top: L.head, gaps: storefrontBays(L.len, style.storefront) };
+        for (const [a, b] of L.ground.gaps) gaps.push([L.s0 + a, L.s0 + b]);
+      }
+      // Every head on a ground plan is the same by construction (lotPlanFor
+      // holds it at the building's value), so lots[0] is the elevation's head.
+      p.ground = { top: lp.lots[0].head, gaps };
+      continue;
+    }
+    for (const L of lp.lots) {
+      if (style.storefront && streetSet.has(i)) {
+        L.ground = { top: L.head, gaps: storefrontBays(L.len, style.storefront) };
+      } else if (L.entrance) {
+        const ops = openingsAlong(rec, L.len, { u0: L.u0, margin: 0.34 });
+        const top = rec.floorM * (1 - rec.win.top);
+        if (ops.length && top >= 2.2 && top <= height - 0.5) {
+          const pick = ops[(ops.length / 2) | 0];
+          L.slot = { e: L.sub, s0: pick[0], s1: pick[1], top };
+        }
+      }
+    }
+  }
+
   if (style.storefront) {
     for (const e of streetEdges) {
       const p = plan.get(e.i) ?? {};
-      p.ground = { top: style.storefront.head, gaps: storefrontBays(e.len) };
+      if (!p.lots) p.ground = { top: style.storefront.head, gaps: storefrontBays(e.len, style.storefront) };
       plan.set(e.i, p);
     }
   }
-  const door = style.entrance ? entrancePlan(ring, rec, height, style, fronts) : null;
+  // The single building entrance is what a frontage with no lots gets. A lotted
+  // frontage puts a door on its own tenancies instead, which is the whole point.
+  const door = style.entrance && !lotPlan.size
+    ? entrancePlan(ring, rec, height, style, fronts) : null;
   if (door) {
     const p = plan.get(door.e.i) ?? {};
     p.slot = door;
@@ -2990,8 +4610,13 @@ export function appendBuilding(ring, height, style, wall, trim, opts = {}) {
 
   const tArgs = { col: trim.col, tint: [1, 1, 1] };
   if (style.parapet) {
+    // Only PROPERTY lots step the parapet. A ground-only frontage is one
+    // building and its parapet is one line, 30 m over the shopkeeper's head.
+    const stepped = new Map();
+    for (const [i, lp] of lotPlan) if (!lp.ground) stepped.set(i, lp.lots);
     parapet(ring, height, trim.pos, trim.nrm, trim.uv, trim.idx, {
       ...style.parapet, cell: TRIM.stone, ...tArgs, tint: t,
+      lots: stepped.size ? stepped : null,
     });
   }
   if (style.plinth) {
@@ -3002,13 +4627,88 @@ export function appendBuilding(ring, height, style, wall, trim, opts = {}) {
   if (door) {
     doorway(door.e, door.s0, door.s1, door.top, trim.pos, trim.nrm, trim.uv, trim.idx, tArgs);
   }
+  // Party piers, one per interior lot boundary, carried to the roof so they die
+  // under the cornice the way a pilaster does. Tinted with the lot on their LEFT,
+  // so the colour change lands on the pier's far edge and the pier belongs to a
+  // building rather than floating between two.
+  // parapet() puts the cornice soffit at height - parapetHeight * 0.35; a
+  // pilaster stops UNDER a cornice, so the pier top is that line and not the roof
+  // slab, or its last 0.4 m stands inside the cornice band and crosses its soffit.
+  const pierTop = height - (style.parapet?.height ?? 0) * 0.35;
+  for (const [, lp] of lotPlan) {
+    // A PROPERTY boundary is a pilaster to the cornice. A TENANCY boundary
+    // inside one building is a SHOPFRONT PIER and stops at the top of the
+    // fascia, because above that line there is one building and not two -
+    // carrying it up a 35 m tower would draw 30 m of party wall between two
+    // shops that share a landlord, which is the parade in a different costume.
+    const L0 = lp.lots[0];
+    const top = lp.ground
+      ? (L0.fasciaY ? L0.fasciaY[1] : (L0.head ?? 0) + 0.2)
+      : pierTop;
+    for (let k = 1; k < lp.lots.length; k++) {
+      partyPier(lp.e, lp.lots[k].s0, top, trim.pos, trim.nrm, trim.uv, trim.idx,
+        { col: trim.col, tint: lp.lots[k - 1].tint });
+    }
+  }
+  for (const [, lp] of lotPlan) {
+    for (const L of lp.lots) {
+      // Per-lot street door for a frontage with no shopfront.
+      if (L.slot) {
+        doorway(L.slot.e, L.slot.s0, L.slot.s1, L.slot.top,
+          trim.pos, trim.nrm, trim.uv, trim.idx, tArgs);
+      }
+      if (!L.ground) continue;
+      storefront(ring, trim.pos, trim.nrm, trim.uv, trim.idx, {
+        ...style.storefront, head: L.head, depth: L.depth, doorSpan: L.doorSpan,
+        edges: [L.sub], state: L.litState, ...tArgs,
+      });
+      // The fascia stops short of the piers at both ends, so what you see between
+      // two shops is the pilaster and not two signboards butted together.
+      if (L.fasciaY) {
+        fasciaBand(L.sub, 0.24, L.len - 0.24, L.fasciaY[0], L.fasciaY[1],
+          trim.pos, trim.nrm, trim.uv, trim.idx,
+          { col: trim.col, tint: L.fasciaTint, cell: TRIM.stucco });
+      }
+    }
+  }
   if (style.storefront) {
-    storefront(ring, trim.pos, trim.nrm, trim.uv, trim.idx, {
-      ...style.storefront, edges: streetEdges, ...tArgs,
-    });
-    if (style.awnings) {
+    // Frontages with no lots keep the whole-edge shopfront they always had.
+    const plainEdges = streetEdges.filter((e) => !lotPlan.has(e.i));
+    if (plainEdges.length) {
+      storefront(ring, trim.pos, trim.nrm, trim.uv, trim.idx, {
+        // No lot plan on these edges, so no `state`: storefront() implies a tenancy
+        // per pair of bays off this seed instead. See the bay loop.
+        ...style.storefront, edges: plainEdges, seed: style.seed, ...tArgs,
+      });
+    }
+    // AWNINGS BELONG TO signage.js, and `opts.awnings` is how a caller says it
+    // is not running signage. Default off, because the shipped path always is.
+    //
+    // The guard here used to be `plainEdges` alone -- no facade cloth over a
+    // LOTTED bay, because there the lot plan holds one flag both kits read.
+    // That covered half the problem. On an UNLOTTED frontage signage.js still
+    // plans a tenancy per bay and still decides awning-or-fascia per tenancy
+    // (`t.lot ? t.lot.awning : aw < 0.48`), so both kits were rolling their own
+    // dice over the same wall. tools/awning-overlap.mjs measured the result
+    // district-wide by intersecting what the two emitters actually put on the
+    // wall, not by re-deriving their selection:
+    //
+    //   facade-kit cloth      286.2 m   5,562 triangles
+    //   double-covered wall   130.0 m   26 edges on 23 buildings
+    //   fascia under cloth    145.3 m
+    //   redundant             275.4 m   96.2% of it, 5,352 triangles
+    //
+    // The second line is the one that matters more than the triangles. A tenant
+    // "either awns or plates its fascia, never both", so signage.js chooses one
+    // to keep the NAME readable -- and the facade kit's independent dice were
+    // hanging a canopy over 145.3 m of the wordmarks it had just placed. Ten
+    // point eight metres of the district's facade cloth was doing anything at
+    // all, and this is the integration step signage.js's own header has asked
+    // callers to perform since it was written ("set style.awnings = false").
+    // Making it the default is what stops the next caller forgetting again.
+    if (opts.awnings === true && style.awnings && plainEdges.length) {
       awnings(ring, trim.pos, trim.nrm, trim.uv, trim.idx, {
-        head: style.storefront.head, edges: streetEdges, cell: style.fabric,
+        head: style.storefront.head, edges: plainEdges, cell: style.fabric,
         seed: style.seed, ...tArgs,
       });
     }

@@ -30,6 +30,2311 @@ at night, bloom + height fog in.
 | Wanted system | parallel | M3 |
 | Mission scripting | parallel | M3 |
 
+## The white rectangle was the NaN guard after all - it was MAKING them, one line
+
+`sanitize()` in `src/post.js` exists to keep non-finite values out of the frame.
+It was written with `mix()`, and `mix(x, y, a)` is `x*(1-a) + y*a` - so for a
+channel that FAILS the test, `a` is 0 and the second term is `y * 0.0`. When `y`
+is `+Inf`, that is **NaN**. NaN itself came through correctly (GLSL `max(x, y)`
+is `y < x ? x : y` and every comparison against NaN is false, so `max(NaN, 0.0)`
+is 0 and the mix returned the ceiling), but every INFINITY the guard caught left
+it as a NaN. The guard was manufacturing exactly what it exists to remove.
+
+**What that is worth, pass by pass** (`tools/nan-probe.mjs`, golden, whitebox
+camera, frame-wide):
+
+| pass | before | after |
+|---|---|---|
+| hdr scene target | 6,924 NaN + **11 Inf** | 6,942 NaN + 10 Inf (untouched) |
+| bright | **1 NaN** at (158,370) | **0** |
+| blurA | **312 NaN**, box [134,358]-[180,382] | **0** |
+| blurB | **675 NaN**, box **[132,344]-[180,396]** | **0** |
+
+Eleven Inf channels in the scene target become ONE NaN texel in the bright pass,
+and four separable blur passes at +-1.4 and +-3.2 texels, run twice at double
+step, spread it into a 49x53 half-res block. **NaN does not blur** - any tap
+touching one makes the whole result NaN - so the block has a hard edge and a
+rectangular support rather than a falloff. The composite then sanitizes it back
+to the 60,000-nit ceiling and ADDS it at `bloomStrength`: **+24,000 nits flat**,
+2.49 in exposed units at golden, over about 2,700 full-resolution pixels that owe
+nothing to the geometry underneath them.
+
+**That is the intermittent additive block**, whose report reads "2,890 px at
+(137,349)-(216,402)" against a measured NaN blob at (132,344)-(180,396) and 675
+half-res texels x 4 = 2,700 px. It is intermittent because it is seeded by the
+ELEVEN Inf channels in a frame: a frame with none has no block, which is how ten
+consecutive captures of the same box went 0.1012-0.1023 eight times and 0.2430
+twice. **It has corrupted every measurement of that box anyone has taken**,
+including the 24.8% the sanitize round recorded - and that round's own conclusion,
+"roughly a third of its whiteness is bloom fed by an overflow the guard is
+catching a hundred pixels away", was RIGHT about the mechanism and wrong only in
+thinking the guard was innocent.
+
+It also settles the disagreement between the two blind reviewers and the round
+that audited them. The reviewers said screen-space sprite: hard edge, axis
+aligned, zero slope where the string course drops four pixels, painted over a
+pier and a spandrel in FRONT of the glass. All of that is true of this block and
+none of it is true of a specular highlight. The audit's refutation - "bloom OFF
+leaves the box 11.8% white and `hardStepCols` goes 0 to 46" - was reading the
+same thing backwards: turning bloom off removes the NaN BLOCK (the block *is*
+bloom), which uncovers the pane underneath it and its own hard edge. Bloom was
+never softening anything.
+
+The fix is to stop multiplying. A ternary selects the ceiling for anything that
+failed the test, so nothing non-finite is ever an operand; finite pixels are
+returned bit-for-bit, and NaN still lands on the ceiling rather than on black.
+Both copies of the guard - the composite's `sanitize()` and the bright pass's
+inlined one - are corrected.
+
+## The blown pane is a HALF-FLOAT fault, and the rolloff is what post can still do
+
+The pane is real and it is not the block. `tools/highlight-probe.mjs` renders the
+same camera into a **FloatType** target - no half-float saturation, no tonemap -
+and reads the radiance behind it: mean **643,000 cd/m2** over the left pane, peak
+**14,287,888** over the right, against a display-white radiance of 29,800 at
+golden's 1/9,649. And it is not achromatic light: **B/R 0.227**, the sun's own
+colour, over every one of the ceiling-clamped regions.
+
+**None of that reaches `post.js`.** The scene target is `HalfFloatType`, so every
+channel past 65,504 stores saturated, and `sanitize()` then pins every channel
+past 60,000 onto one number. By the time the composite runs the pane is
+(60000, 60000, 60000): flat, achromatic, and bit-identical to the sun disc, which
+`sky.js` clamps to the same 60,000. **So no curve in the composite can shrink that
+pane and none can give it its colour back** - both were destroyed upstream of the
+file this round was scoped to, and post cannot tell the pane from the sun because
+they arrive as the same number. That is the finding; the paragraph below is what
+was still available.
+
+7,840 px past the ceiling against 14,066 past the display-white radiance, so 44%
+of what reads as white DOES still carry a gradient, and the composited value -
+scene PLUS bloom - was leaving this shader at a literal 255,255,255 (254 with
+bloom off), i.e. the ceiling was reading as the display maximum. A **highlight
+rolloff** in front of the ACES fit puts that band back inside the range:
+
+    f(x) = x                            x <= K
+    f(x) = K + S(x-K)/(S + (x-K))       x >  K,   S = C - K
+
+per channel, on the EXPOSED value, so one pair of constants is correct at every
+preset and nothing in `daynight.js` moves. **C is not a taste**: the four tools
+that recover radiance from a byte have to invert this at byte 255, which decodes
+to the fit's own white point 7.2416, and the inverse only exists for y < C. So
+C = 8.0 - which also keeps display 255 reachable, so "clipped" keeps its meaning.
+K = 0.5 is then the only free parameter: at C = 8.0 byte 255 lands on 253.6 with
+K = 3.0, 252.1 with K = 0.5 and 252.0 with K = 0.35, so 0.5 is where the return
+stops and where the cost stops. **The whole effect is one byte-to-byte map:**
+
+    in   210    220    230    240    245    250    252    254    255
+    out  210.0  219.7  229.2  238.5  243.1  247.6  249.4  251.2  252.1
+
+### Measured, at the whitebox box and at all four presets
+
+`tools/whitebox-probe.mjs`'s box at golden, one camera:
+
+| bloom ON | white (>250) | >=245 | >=240 | mean luma | hard-step cols |
+|---|---|---|---|---|---|
+| before | 0.1633 | 0.3993 | 0.4291 | 202.4 | 1 |
+| NaN guard fixed | 0.1146 | 0.2163 | 0.2505 | 193.3 | 0 |
+| + rolloff | **0.1087** | **0.2043** | **0.2366** | 192.5 | 0 |
+
+The guard is worth 45% of the near-white area in that box and the rolloff another
+6%. With bloom OFF - where the NaN block cannot exist, because the block IS bloom
+- the rolloff is the whole of the change and it is visible in the EDGE as well as
+the level: white 0.1107 -> **0.0740**, and the columns that step from under 200 to
+over 250 in a single pixel go **42 -> 24**. Ten repeat captures on the fixed build
+(`tools/whitebox-repeat.mjs`) span 0.1084-0.1087, a spread of 0.03 points against
+the 14.2 points the block used to add. Frame-wide at the sweep camera, the committed frames against the re-run
+sweep - **noon, dusk and night are unchanged inside the run-to-run spread this
+ledger already records**:
+
+| preset | mean | p50 | p95 | clipped | >250 | <16/255 |
+|---|---|---|---|---|---|---|
+| noon | 113.3 -> 114.6 | 125 -> 127 | 170 -> 170 | 0 -> 0 | 0 -> 0 | 1.75 -> 1.66% |
+| golden | 128.8 -> 129.3 | 115 -> 116 | 230 -> 229 | **2,072 -> 0** | **16,756 -> 11,829** | 0.44 -> 0.41% |
+| dusk | 107.2 -> 107.7 | 86 -> 86 | 207 -> 207 | 0 -> 0 | 0 -> 0 | 1.33 -> 1.23% |
+| night | 26.9 -> 27.0 | 21 -> 21 | 63 -> 63 | 0 -> 0 | 2 -> 0 | 40.94 -> 40.86% |
+
+The sweep was run twice on the fixed build, because the district has traffic and
+a crowd in it and the frame mean moves without the renderer moving: 113.6 then
+114.6 at noon, 128.8 then 129.3 at golden. Every "after" figure above reproduced
+inside that. The one column that did NOT move between the two runs is golden's
+>250 count - 11,829 both times - because what it measures is deterministic
+glazing rather than anything that walks through frame.
+
+### And the things that are SUPPOSED to be at the top of the range
+
+`tools/rolloff-ab.mjs` swaps the two uniforms inside ONE session, arms asserted
+distinct, and reports the ten brightest connected regions found on the ARM WITH
+THE ROLLOFF OFF - **the same pixel set in both arms**, because a curve that moves
+a region out of the top decile would otherwise re-sort the population and measure
+a different object.
+
+- **Night** (lamp lenses, lit windows, signage): seven of the ten regions are
+  bit-identical; the other three move 197.1 -> 197.1, 244.3 -> 242.3 and
+  231.9 -> 230.9 on the peak. Frame mean 21.73 -> 21.66.
+- **The sun disc**, camera pointed at it at golden: peak **255 -> 252.9**, its
+  region mean 220.3 -> 219.7, frame mean 139.68 -> 139.62. It still reads as a
+  disc.
+- **Noon**: brightest peaks move <= 2.1; frame mean 112.01 -> 111.95.
+- **Dusk**: brightest peaks move <= 1.4; frame mean 98.83 -> 98.74.
+
+And the guard fix cannot touch night at all, which is measured rather than
+argued: `NP_TIME=night node tools/nan-probe.mjs` reports zero non-finite values
+in every pass and a peak scene radiance of **10 nits** at that camera, four
+orders of magnitude under the 65,504 where the fault lives.
+
+### What it cost, and what is left open
+
+Zero triangles, zero draw calls, zero new post passes (8 either side) and two new
+uniforms; the composite is one `min`, one `max` and one divide longer.
+`gates:static` PASS and the LIGHTING SWEEP PASS with **both** negative tests
+firing.
+
+The four tools that carry this chain's inverse move with it:
+`critic-metrics.mjs` (`unDisplay` gains `rollInverse`, `acesFlat` added for
+frames captured between the encode and the rolloff), `pane-tint.mjs` (same, plus
+a self-test arm that puts a value ABOVE the knee through the whole chain and
+requires the two inverses to disagree - the existing arms all sit at 0.04-0.30 in
+ACES input, under the knee, and would have passed either way), `glaz-probe.mjs`
+and `transfer-audit.mjs` (a third named chain, `srgb-aces-roll`, now the
+default). `pane-tint --selftest` 18 passed, 0 failed.
+
+**Open, and sized.** The pane's colour is recoverable only before the half-float
+write. Two routes, neither taken here: a highlight compression in the material,
+or an `RGBA32F` scene target - which is 2x the bandwidth on the biggest target in
+the build and puts float MSAA and `OES_texture_float_linear` on the critical
+path. The pane's AREA is not recoverable at all from post: the whole cell sits
+above the ceiling, so post sees one flat number across it.
+
+## The frame was never missing light. It was missing a display transfer function
+
+The fidelity reviewer's headline finding was that everything out of direct sun is
+two to three times too dark and has swung from warm to cold, with two candidate
+causes: **A**, no bounce fill, so a sky dome is the only ambient and every shaded
+surface is lit blue and dim; **B**, no display transfer function, deferred and
+documented in the noon-exposure round's own commit. They are not mutually
+exclusive and the fixes have nothing in common, so `tools/transfer-audit.mjs`
+separates them with three measurements before anything changed.
+
+**The separator, and neither hypothesis can hide from it.** A is a claim about
+RADIANCE and B is a claim about the ENCODE, so remove both exposure and the encode
+and only A can still be there.
+Normalise each frame's scene-linear luminance by its own p90 and exposure drops
+out; invert each image with its own transfer and the encode drops out. What is
+left is the scene's own contrast. Over the 18 matched noon photograph/render
+pairs, median of each frame's own normalised quantiles:
+
+| | p05 | p10 | p25 | p50 | p75 |
+|---|---|---|---|---|---|
+| photographs | 0.0195 | 0.0397 | 0.1022 | 0.2968 | 0.5546 |
+| engine | 0.0594 | 0.0864 | 0.1418 | 0.4535 | 0.7114 |
+
+**The engine's dark tail was SHORTER than the photographs', not longer** — and at
+golden hour, over 52 pairs, the two rows agree: p25 0.1419 photo against 0.1413
+engine, p50 0.2998 against 0.3071, i.e. 0.4% and 2.4% apart. A
+photograph's own tone curve compresses and cannot be inverted from here, so this
+comparison is biased *toward* finding the engine too contrasty. It did not. There
+was no radiance deficit to find.
+
+**B is the whole of the level fault, and it is arithmetic.** `src/post.js`'s
+composite is a `RawShaderMaterial`, so three.js substitutes no
+`<colorspace_fragment>` into it and the byte was `aces(radiance * exposure)` with
+no encode; the display then applied its own ~2.2 decode to a value nothing had
+encoded. At the corridor camera the sky-lit facade and the sunlit road sat at ACES
+input 0.0796 and 0.4473 — 2.49 stops apart in radiance. At **one stop**, so only
+the encode differs:
+
+```
+aces only          23.0 and 147.7 of 255  ->  6.41:1 apart,  1.076 display stops per scene stop
+srgb(aces())       84.8 and 200.3 of 255  ->  2.36:1 apart,  0.498 display stops per scene stop
+```
+
+Same light, same exposure, same tonemap; **2.16x the tonal separation from the
+encode alone.** That is "two to three times too dark", exactly.
+
+**What A does explain.** The other half of the complaint — warm to cold — is real
+and B cannot touch it. Scene-linear blue/red, each frame referenced to itself so
+exposure, encode and white balance all cancel: photographs put their darkest 30%
+at **0.68x** their own frame's B/R (shadows warmer than the picture, which is what
+light bouncing off pale pavement does); the engine at noon puts them at **0.98x** —
+no warm bounce at all, and at golden 0.84 against 0.62. That is A, it is a COLOUR
+deficit rather than a level one, and it is left standing with its measurement
+rather than folded into this change. Its likely site: `src/sky.js`'s
+`uGroundAlbedo` is `0x6b6455`, linear luminance **0.129**, while the district's own
+ground renders at an effective **0.18** (plaza 6,017 nits under 105,244 lux at
+noon, road 6,262) — the dome tells every wall in the city that the street below it
+is darker than the street actually is.
+
+### The re-grade, and the rule it used
+
+Adding the encode without moving the stops would have blown all four presets, so
+every camera stop, every bloom threshold, both fog clamps and three audit gates
+moved with it. The stops were not fitted by eye. **Because the old byte WAS
+`aces(radiance * exposure)`, inverting it recovers the exact radiance behind every
+pixel**, so re-tonemapping a shipped frame at a candidate stop gives the frame that
+build would actually produce (`tools/transfer-audit.mjs --solve`). The criterion:
+*the transfer must correct the toe, not re-grade the picture* — hold each frame's
+median display value where the author put it.
+
+| preset | old stop | new stop | stops | pi/E | offset from pi/E |
+|---|---|---|---|---|---|
+| noon | 1/14,000 | **1/33,500** | -1.26 | 1/33,500 | 0.00 (was +1.26) |
+| golden | 1/4,152 | **1/9,649** | -1.22 | 1/3,954 | -1.29 (was -0.07) |
+| dusk | 1/719 | **1/1,947** | -1.44 | 1/448 | -2.12 (was -0.68) |
+| night | 1/1.15 | **1/5.378** | -2.23 | 1/0.220 | -4.61 (was -2.39) |
+
+Noon is the check that the criterion is not merely "keep it looking the same":
+it is the one preset where `pi/E` is applicable, and the two routes land 0.2%
+apart — `pi/105,244 = 1/33,500` against the median criterion's `1/33,422`. Noon's
+`+1.26`-stop offset, sized by an acceptance test in an earlier round *because* the
+toe was crushed, is deleted; the preset now sits on the bare rule. Golden shows why
+`pi/E` is not the rule everywhere: it normalises to the illuminance on a
+HORIZONTAL surface, and an 8-degree sun puts 2.8x that on the vertical surfaces
+the frame is made of, so `pi/E` there renders frame mean 179 with 3.2% clipped.
+
+The offline predictor was checked against the real render before any of this was
+trusted: an identity run (same chain in and out) returns the stop it was given to
+within 0.01 stops, and the predicted frames match the rendered ones to about two
+display units at every preset (worst: golden's shaded facade, 54.1 predicted
+against 57.0 rendered, which is the bloom threshold the predictor does not model).
+
+### What it did, at the sweep camera
+
+`tools/tod-readability.mjs` on `docs/shots/tod-*.png`, HUD excluded:
+
+| preset | frame mean | p50 | p95 | <16/255 | <8/255 | >250 | sky-lit facade | sunlit road | sky |
+|---|---|---|---|---|---|---|---|---|---|
+| noon before | 112.9 | 129 | 178 | 8.16% | 3.12% | 0% | 23.8 | 127.6 | 166.5 |
+| noon **after** | 116.6 | 130 | 171 | **1.53%** | **0.14%** | 0% | **41.2** | 129.2 | 160.5 |
+| golden before | 129.7 | 139 | 238 | 4.22% | 1.94% | 2.08% | 35.4 | 64.7 | 194.5 |
+| golden **after** | 136.3 | 140 | 232 | **0.63%** | **0%** | **1.51%** | **57.0** | 80.2 | 188.9 |
+| dusk before | 111.7 | 92 | 220 | 3.40% | 1.55% | 0% | 62.7 | 47.2 | 205.6 |
+| dusk **after** | 113.1 | 96 | 207 | **0.99%** | 0.60% | 0% | **73.2** | 57.8 | 191.8 |
+| night before | 31.0 | 19 | 91 | 43.35% | 27.52% | 0% | 21.7 | 8.2 | 49.6 |
+| night **after** | 25.4 | 20 | 61 | 39.9% | 21.6% | 0% | 18.7 | 9.1 | 37.6 |
+
+Both rows are single renders and the district has traffic and a crowd in it, so
+the run-to-run spread is worth knowing: two renders of the unchanged build put
+noon's frame mean at 112.9 and 113.0, golden's at 129.4 and 129.7. Every "after"
+figure above is reproduced within that on a second sweep.
+
+**Nothing about the light moved, and the audit is the proof.** Either side of the
+change, at every preset: sun lux authored and delivered identical, sky delivered
+identical over 1 path, lamp candela identical, draw calls identical, zero
+implausible flags. The radiance behind each region is the same to within the
+traffic moving through frame, and at noon it is the same to the last digit: the
+sky-lit facade 1,115 nits before and 1,115 after, the road 6,263 and 6,263, the
+sky 8,060 and 8,060, recovered through two DIFFERENT inverses because the chain
+changed underneath them. Only the camera moved.
+
+### Against the photographs, and a stale set found on the way
+
+`tools/pano-match.mjs` parks the camera where a Mapillary panorama stood, so the
+photograph and the frame differ only in what we built. The fidelity review's
+matched-pair statistic — photo mean luminance against engine mean luminance —
+comes from this set, and two things had to be sorted out before it could be read.
+
+**The committed set was two bakes stale.** `docs/shots/pano-match/index.json`
+records `mtime 2026-09-02` and carries no `sha256` at all (it predates the content
+hash); `data/district.json` was re-baked on 2026-09-04 by the roofline round.
+Rendering `1414553883288835-R` again returns a different building. So a straight
+before/after over that set would have mixed this change with a re-bake, and the
+review's own numbers were measured against a world that no longer exists. The set
+is re-rendered here — all 70 frames, 9 stations at noon and 26 at golden — with
+`--ids`, added so 35 stations do not cost 35 browser launches. It writes
+`index-ids9-*.json` and `index-ids26-*.json` rather than clobbering `index.json`,
+which keeps the guard the last round added; the consequence is that `index.json`
+is now the STALE record and those two files are the current one for every frame on
+disk. Four of the frames are force-added to git (the rest are ignored and
+regenerable) and they move with this commit, which is deliberate: a committed
+frame that provably does not match the bake is worse than no frame.
+
+**The transfer, isolated.** Take the OLD frames and re-tonemap them through the new
+chain at the new stop — identical geometry, identical light, only the chain moves:
+
+| noon, 18 pairs | photo | aces only | + sRGB encode |
+|---|---|---|---|
+| mean luminance, median | 116.1 | 70.6 | **79.2** |
+| mean luminance, range | 66.4–177.3 | **3.9**–109.3 | **9.9**–113.2 |
+| % below Y=48, median | 12.7 | 53.5 | **39.8** |
+| photo brighter by | — | 1.17 ± 1.27 stops | **0.86 ± 0.94** |
+
+| golden, 52 pairs | photo | aces only | + sRGB encode |
+|---|---|---|---|
+| mean luminance, median | 125.2 | 104.9 | **111.5** |
+| % below Y=48, median | 8.7 | 27.7 | **15.6** |
+| photo brighter by | — | 0.22 ± 0.40 stops | **0.12 ± 0.36** |
+
+**And re-rendered on the current bake**, over the same pairs:
+
+| re-rendered | noon (18) | golden (52) |
+|---|---|---|
+| mean luminance, median | 70.6 -> **82.4** (photo 116.1) | 104.9 -> **109.3** (photo 125.2) |
+| % below Y=48, median | 53.5 -> **31.3** (photo 12.7) | 27.7 -> **17.3** (photo 8.7) |
+| photo brighter by | 1.17 ± 1.27 -> **0.57 ± 0.38** stops | 0.22 ± 0.40 -> **0.18 ± 0.39** stops |
+| shadow warmth shift | 0.980 -> **0.909** (photo 0.679) | 0.843 -> **0.779** (photo 0.622) |
+| scene-linear p50 | 0.4535 -> 0.4174 (photo 0.2968) | 0.3071 -> 0.2973 (photo 0.2998) |
+
+Noon improves more than the offline isolation alone predicts (0.86 simulated
+against 0.57 measured), so the 2026-09-04 massing work is worth about as much
+again as the transfer is and the two are additive. Golden barely moves on the
+mean, because golden was never the complaint — its dark fraction is what moves,
+27.7% to 17.3%. And the scene-linear row does what it did before the change:
+nothing, because it cannot see an encode.
+
+**What that residual can and cannot mean.** 0.57 stops is inside the scatter, and
+the scatter has a floor under it that no exposure change can lift: the buildings
+are AUTHORED massing on real footprints (constraints 9 and 10), so the photograph
+and the render are of different buildings. Per pair the offset runs from **-0.02**
+stops (the render is already spot on) to **+1.47**, and station 546724041386806 —
+the one the review quoted a pixel from — is a white stucco block behind a large
+tree in the photograph and a two-storey red-brick shopfront in the render. A
+per-pixel comparison there measures massing, not shading. Before this round that
+spread was 1.17 ± **1.27** stops with one frame 5.10 stops out; it is now
+0.57 ± **0.38** with the worst at 1.47.
+
+### What it cost, stated rather than buried
+
+**Saturation, 16-20%.** HSV saturation over pixels with max >= 8: noon 24.8% ->
+20.9%, golden 21.8% -> 17.4%, dusk 40.2% -> 33.8%, night 48.3% -> 40.5%. An
+un-encoded ACES output carries artificially high chroma because the missing
+gamma expands channel ratios; this is that expansion going away. Against the
+photographs the engine is now less chromatic than they are (noon median chroma
+28.5 photo against 25.3 engine before), so a modest post-tonemap chroma lift is a
+defensible NEXT change - but it is a look decision on top of a correctness fix and
+it is not in this one.
+
+**Night's lamp-pool contrast, ~13%.** Brightest 5% of the night ground band
+against its median: **9.89x -> 8.53x**, pool 116.3 -> 109.6 and the road between
+lamps 11.8 -> 12.8. The run-to-run spread on this metric is worth stating beside
+it, because it is not small: two renders of the SAME unchanged build measured 9.89
+and 11.0, the traffic and the crowd having moved through the band. So the drop is
+real but it is only just outside the noise. Part of 9.89 was the missing transfer
+rather than the lamps in any case - the pool-to-road RADIANCE ratio is untouched -
+and a photograph of a lit street sits at 3-6x. Night's median held at 20/255, its
+blacks held (27.5% -> 21.8% below 8/255) and its window-luminance spread held (sd
+27.6 -> 26.5). It is a trade and it is recorded as one.
+
+**Emitters got brighter on the display, and the fix is in files this round was
+scoped out of.** `carbody.js`'s `lampEmissive()` divides a `display` constant by
+the camera stop, which holds an emitter at a fixed ACES INPUT - so a transfer
+function after the tonemap holds it at a brighter DISPLAY value than before.
+Measured at the corridor camera, the night traffic-signal lens: mean red 96 ->
+171, peak 238 -> 247, still not clipped, and the night frames read correctly,
+which is why it was left rather than rushed. The restatement if it is wanted is
+the same one the fog clamps got: `carbody.js` 2.6 -> 1.458, `streetfurniture.js`
+signal lens 1.9 -> 1.005 and parked-car lens 1.1 -> 0.545, each holding the
+display byte it held before (240, 232, 210).
+
+**What did NOT change is the reviewer's own headline region.** `[40,60,180x260]`
+on the corridor hero frame is 35-40% dark window GLASS, and that is most of what
+"sky-lit rgb 59,63,69" was measuring. Split by luminance inside the region at
+noon, before -> after: the glass goes 11,16,23 -> **26,32,41** (a 2.3x lift, which
+is where the crush was), and the stucco goes 102,103,110 -> 107,109,114 (already
+fine, and it moves 5%). The region mean therefore only goes L 25% -> 30% while the
+sweep camera's non-glazed shaded facade goes 23.8 -> 41.2. Both numbers are true;
+the second is the one about shading.
+
+**And the hue is untouched**, as the measurement said it would be: that stucco sits
+at hue 227 before and 228 after. The frames are no longer dark. They are still
+cool, and that is hypothesis A's to fix.
+
+### What A costs to fix, sized rather than promised
+
+`src/sky.js`'s dome fades into `groundRadiance() = uGroundAlbedo * E / PI` below
+the horizon, so it already HAS a bounce term — it is just too dark and, being
+proportionally too dark against a bright sky, too blue. The numbers, so the next
+round starts from arithmetic rather than from scratch:
+
+- `uGroundAlbedo` is `0x6b6455`, linear `[0.147, 0.127, 0.091]`, luminance **0.129**,
+  B/R 0.63. The district's own ground reads back at **0.18-0.19** effective albedo
+  — `nits*pi/E`, plaza 6,017 nits and road 6,262 under 105,244 lux at noon,
+  markings and sheen included. The dome is telling every wall in the city that the
+  street below it is a third darker than the street it is standing on.
+- On a wall the dome's two halves are near-equal at noon: the light meter reads
+  15,006 lux from the upper hemisphere, 15,736 from the lower and 17,084 on a
+  vertical (`tools/sky-once.mjs`, tabulated in `src/daynight.js`'s
+  `HemisphereLight` block). So raising the albedo to 0.19 is +47% on half the
+  wall's light: **+0.28 stops**, and it moves the shaded wall's blue/red from
+  ~1.12 toward ~1.00.
+- The acceptance test already exists: `tools/transfer-audit.mjs --colour` puts the
+  engine's noon shadow shift at **0.909** against the photographs' **0.679**.
+  Ground albedo alone will not close that — real warm shade in a street canyon is
+  also the sunlit facade opposite, which a dome cannot model — so the honest bar
+  is "move it, measure how far, and say what is left".
+- **It does NOT disturb the envelope.** `audit().skyLux` integrates the UPPER
+  hemisphere only (`_deriveFromProbe`, `y = H>>1` upward), so `PLAUSIBLE`'s
+  `skyLux` bounds and the sweep's second negative test are untouched by it. What
+  it DOES disturb is the light on every wall, which re-opens the four stops by a
+  few tenths — which is exactly why it is a separate round and not this one.
+
+## The trees do cast shadows and they do dapple - three of us measured the wrong ground
+
+Two independent reviewers reported that the canopy contributes nothing to the
+light, one calling it "the single most characteristic thing about that street and
+it is entirely absent". I verified their number and added my own: at noon the
+ground under the tree row read BRIGHTER than open pavement with similar local
+variance. Three separate observers, one conclusion, and it was wrong.
+
+`tools/canopy-shadow.mjs` isolates it properly. Prop buckets are welded, so
+per-mesh `castShadow` cannot separate a tree from a bin; instead the shared prop
+material's `alphaMap` is swapped **for the shadow pass only** for a copy whose
+foliage palette column is fully transparent. `alphaTest` then discards every
+foliage fragment in the depth pass while the colour pass never sees the swap, so
+both arms draw a bit-identical canopy and the only difference is what the canopy
+put in the shadow map. Nothing is chosen by eye: where the trees are is read from
+the shipped buffers by uv palette column, where the shadow must land is those
+vertices dropped along the light's own ray, and a pixel enters a mask only if a
+render says the camera sees ground down it.
+
+**At noon the canopy darkens 6,681 of 406,542 visible ground pixels by a mean
+72.1/255, worst 147** - and local SD goes 14.90 to 20.53, 38% more small-scale
+contrast, which is dapple rather than a flat blob. Aimed at the nearest live oak:
+9,403 pixels at mean 78.0, local SD 10.8 to 16.6.
+
+The reviewers' box `(620,560)-(960,760)` reads mean 0.057 because it is 340x200
+px of carriageway no canopy shades. A box 360 px to its left in the same frame
+reads 5.54 with a max of 147.
+
+**Golden hour genuinely shows none, for two compounding reasons that are not a
+bug.** The shadow is thrown 54 m toward bearing 224 degrees while the lens points
+358, so 1,482 of 1,642 canopy shadow points land outside the frame; and at 7.9
+degrees of elevation the street is already 90.7% building-shadowed, so a second
+shadow on shadowed ground is nothing. Forcing the azimuth to 178 moves it 65
+pixels into view.
+
+Three candidate causes are dead with evidence: the LOD path at
+`src/streaming.js:415` is the building-chunk path and trees never go through it;
+1143/1143 and 1642/1642 canopy shadow points measure inside the sun's ortho
+frustum; and the noon shadow reaches full strength at 147/255, so bias is not
+peeling it.
+
+### The resolution limit, measured rather than asserted
+
+240 m over 2048 texels is **0.1172 m/texel**, and the vendored `PCFSoftShadowMap`
+taps -1..+2 per axis for 0.469 m of filter support. An oak leaf CLUMP is 1.3-3.4 m
+= 11-29 texels and is comfortably resolved. One stencil stamp texel spans
+0.020-0.053 m of world, so an individual leaf cut is 0.2-0.5 shadow texels and can
+never punch a separate light spot. **The district resolves foliage at clump scale,
+not leaf scale.**
+
+That is also why the bench frame looks leaf-shaped: `tree-look.mjs` uses a +/-30 m
+shadow box at 0.0293 m/texel, four times finer. Matching it across the district
+needs 8192 squared - sixteen times the texels - and this ledger records 3072
+(2.25x) already failing the chunk-stall gate in three of seven runs. Deliberately
+not shipped: it would trade the building colonnade's stripes for leaf detail.
+
+### The finding that is not about shadows
+
+The district plants **160 sabal, 135 queen palms and 12 live oaks**. The noon
+dapple in the hero frame is thrown by a QUEEN PALM. "Dappled oak shade is absent"
+is a species-mix observation, not a shadow one - and it compounds with the
+corridor camera not being on Main Street east, which is where the twelve oaks
+are. The oak asset works, the placement rule works, the shadow works; there are
+twelve of them and the hero cameras do not look at them.
+
+## Four reviewers on the wave: not markedly improved, and the corridor frame is not on the corridor
+
+Six blind pairs (`tools/blind-compare.mjs`, assignment balanced and hidden), three
+critics on the pairs and one on fidelity against the photographs.
+
+**Decoded: the new build won 4 of 6, tied 1, and lost corridor-golden.** Verdicts
+on the question asked - is it MARKEDLY improved:
+
+| reviewer | verdict |
+|---|---|
+| general | **no** - "a good change shipped with a regression riding along" |
+| architecture | **no** - "net architectural progress: zero" |
+| streetscape | **yes, but only where trees exist** - real gain in all three fivepoints pairs, zero change in all three corridor pairs |
+| fidelity | "a Sarasota resident would recognise the PLAN and would not recognise the STREET" |
+
+### The corridor hero frame is not on Main Street
+
+The fidelity reviewer checked where the camera actually stands: (-13.6, 3.0),
+with no Main Street edge within 45 m, nearest named edges South Pineapple Avenue
+33 m, McAnsh Square 21 m, South Lemon Avenue 42 m - and the blade legible in the
+frame reads MC ANSH SQUARE. Confirmed from the route: waypoint 2 is *labelled*
+"Main St @ Pineapple Ave" but sits 162 m from Five Points, and `hero-shots.mjs`
+backs the camera off another 16 m and aims diagonally across the block.
+
+This explains a finding that otherwise contradicted the tree work: the streetscape
+reviewer measured **0.097% foliage** in the corridor frame against **1.835%** at
+fivepoints and concluded the corridor has no street trees. It has none because the
+oak profile is on Main Street east and **that frame is not there**. The asset and
+the placement rule are both fine.
+
+Every visual round in this project has been judged partly on a frame that is
+misnamed and mis-sited. That is a harness fault, not a build fault, and it is
+older than this session.
+
+### The white rectangle, solved after four rounds
+
+Four critics reported it; `sanitize-probe.mjs` refuted the NaN-guard hypothesis
+and it stayed unexplained. Two blind reviewers now measured it worse after this
+wave - clipped-white in the box 13.2% -> 21.5% - and both read it as a
+screen-space sprite on good evidence ("top edge at y=341 at every x from 224 to
+260, zero slope" where the facade's string course drops four pixels).
+
+`whitebox-probe.mjs` refutes bloom too: 11.8% white with bloom at zero against
+13.2% with it on, and `hardStepCols` **0 -> 46 with bloom OFF**. Bloom was
+SOFTENING it, and every observer including me mistook the softened blob for the
+artifact. Unblurred it is **one glazing pane blown to pure white**, bounded by its
+own mullions and sill, in perspective. It is the glazing round's own named
+residual - too sharp a mirror - arriving as a visible defect.
+
+### The canopy contributes nothing to the ground
+
+Two reviewers independently. Verified: between the two builds the canopy region
+changed 30.87% of its pixels at mean |delta| 16.97 while the ground beneath
+changed 0.15% at mean **0.04**. At noon the ground under the tree row is
+*brighter* than open pavement (142.0 vs 116.3) with similar local variance (12.76
+vs 13.70) - no dapple where it should be strongest. Under isolation now.
+
+### The fidelity reviewer's two single-cause faults
+
+1. **Everything not in direct sun is 2-3x too dark and has gone blue.** Same wall
+   in `m3after-corridor-*`: sunlit rgb 199,177,146 at hue 36; sky-lit rgb
+   59,63,69 at hue **221**. Four matched noon pairs: photo mean luminance
+   111.7-144.0, engine 57.2-105.9. The palette is not the problem - it is
+   researched and it appears the moment sun hits it. Candidate cause is no bounce
+   fill, so ACES plus the physical exposure crushes anything lit only by the dome.
+   **Cheapest of the five and it changes every daylight frame at once.**
+2. **380 m of Main Street is 7 footprints**, two of them running 181 m and 106 m
+   of continuous frontage at one height, one recipe, one colour, where the
+   photographs show 6-8 m shopfronts each with its own fascia, parapet step and
+   sign. Even the facade kit's 16.8 m tile is 2-3x the real lot module.
+
+### What it says NOT to spend effort on
+
+Streetwall height (analytic roofline median engine-minus-photo **-2.5 degrees**),
+the facade palettes (correct in sun), canopy density at the census hotspot (44.0%
+against 42.0%), brick pavers, sky hue (H 214 against 222), and **night, which is
+the best frame in the set** - "it reads as Main Street after dark far better than
+any daylight frame".
+
+### A flaw in my own blind protocol
+
+The streetscape reviewer de-blinded itself by fingerprinting pedestrian layout,
+which is deterministic per build and identical across a pair's time-of-day
+variants. Its grouping was correct and its foliage reasoning stands on its own,
+but the protocol leaks and crowd placement has to be frozen before the next round.
+
+## A browser at 0.7 fps cannot measure traffic overlap, and I reported that it could
+
+`tools/smoke.mjs` printed `overlap 0%` at every time of day and I read that as
+"junction arbitration holds in the browser rather than only in the headless sim -
+the first time that has been checked". It was not a check. It was an artifact,
+and the way it came apart is worth recording.
+
+Building `junction-shot.mjs` to make the fix visible, I captured the same
+junction at 60 cars with the shipped code and with `301ae39`'s single-occupant
+reservation restored in a worktree. **Both arms reported 0% overlap** - against a
+headless measurement of 65.38% for that same old code. A before/after that shows
+no difference where a difference is known to exist is an instrument failure, not
+a null result.
+
+The cause, probed directly: **`frames: 29` after forty seconds.** This browser
+renders about 0.7 fps under SwiftShader, so traffic ticks 29 times where
+`traffic-sim.mjs` ticks 7,200 for a 120 s window - a sample 250 times smaller.
+Worse than small, it is coarse in the wrong dimension: at `dt` = 1.38 s a car at
+31 km/h covers **12 m between samples** while the overlap threshold is 2.5 m, so
+two cars pass clean through each other and nothing is counted. The statistic is
+not noisy at this frame rate; it is structurally blind.
+
+Both tools now say so. `smoke.mjs` reports the traffic tick count and explicitly
+does not print overlap; `junction-shot.mjs` keeps the capture, because
+queue-versus-crossing is a geometric arrangement rather than a sampled statistic,
+and prints a NOTE beside the number whenever the tick count is under 500.
+
+The general lesson, which this ledger has now paid for in a fourth distinct form:
+a measurement inherits the sampling rate of whatever drives it. The headless
+harness exists precisely because the AI needs no GL context, and the reason it
+was written - "turns a 40 s capture into a 2 s run" - is the same reason the
+browser cannot substitute for it.
+
+## audio.js and wanted.js reach the game, with zero diff to either module
+
+88 KB built and verified on 2026-09-02, then deliberately shelved while the
+budget gate was red at 18.5 ms, and never picked back up when it went green.
+Neither was referenced anywhere in `district/main.js`.
+
+**Both were as finished as the ledger claimed**: `src/audio.js`, `src/wanted.js`,
+`src/hud.js` and `src/pursuit.js` all have zero diff. Everything wiring needed
+was already public and behaved as documented. Only `district/main.js` and
+`tools/wanted-test.mjs` changed.
+
+`bindPursuit` is duck-typed and `PursuitUnits` implements none of its vocabulary,
+so the shim lives in main.js - the file that already owns the pursuit lifecycle -
+rather than making either owner's module learn about the other. It honours fleet
+size, convergence target, speed multiplier and give-up radius, and deliberately
+omits the per-unit intercept and search-ring roles because PursuitUnits drives
+every car greedily at one target. `wantedReport().notHonoured` says so, rather
+than a recorder quietly faking it.
+
+`getUnitPositions()` skips empty fleet slots: their hide-matrix translation is the
+world origin, so feeding them back would park a phantom officer at 0,0 holding
+contact forever and no chase would ever decay.
+
+The HUD already drew five stars, animated the escalation flash and exposed
+`setWanted()`. The meter was simply never fed.
+
+### A false alarm, and the recalibration that found it
+
+The first "is the static capture unchanged?" run reported **14% of pixels
+different, reproducibly**. It was the harness: the camera was derived from
+`vehicle.position`, sampling the suspension mid-settle, which landed 0.43 mm
+apart between loads - a 0.01 px shift, invisible as a shift but 1 LSB across the
+whole frame. The giveaway was that a control run of the OLD code clustered with
+the new one. Camera pinned to the spawn constant, both arms re-run:
+
+| | before | after |
+|---|---|---|
+| draw calls / scene calls | 75 / 67 | 75 / 67 |
+| triangles | 293,707 | 293,707 |
+| objects / meshes / instanced / lights | 261 / 181 / 5 / 12 | 261 / 181 / 5 / 12 |
+| camera children | 0 | 0 |
+| pursuit / audio built | null / false | null / false |
+
+Cross-arm difference 2,090 px (0.41%) against 985-1,171 within-load and up to
+4,080 cross-load on the same build - renderer non-determinism, quantified and
+bounded rather than asserted. **The instrument was verified in both directions**:
+40 pedestrians move 2,049-2,741 px and the police fleet adds +3 draw calls and
++11,208 triangles. The first camera tried was BLIND - the fleet changed zero
+pixels there - which is why it was recalibrated instead of the null being
+believed. Strongest single result: within one load, `reportCrime` -> 6 cars ->
+`clearWanted` returned calls and triangles to exactly their idle values and the
+PNG to a byte-identical hash.
+
+### Cost and behaviour
+
+Wanted idles at 0.31-0.41 us per update with zero allocations. Audio idles at
+exactly zero because the object does not exist: nothing is built until the first
+`pointerdown`/`keydown`/`touchstart`, so a headless capture creates no
+AudioContext, no nodes, no `THREE.AudioListener` and no camera child. First
+gesture costs 87.5 ms under SwiftShader, and `__district.initAudio()` exists to
+move that behind the loading screen.
+
+`wanted-test` is now 97 checks (was 83), adding the partial-setter shape main.js
+actually presents and a cross-file invariant that the response table never
+outgrows the wired fleet capacity.
+
+A bug the browser probe caught: sirens kept wailing after the level cleared,
+because `updatePursuit` only runs while a fleet exists, so voices held their last
+wail forever. Silenced on the edge.
+
+### The decision this round did NOT make
+
+**Nothing in the game reports a crime automatically.** `vehicle.js` has no
+collision detection and peds and traffic never collide with the player, so the
+police are reachable only through `__district.reportCrime()` or `setWanted()`. A
+speed-based `reckless` trigger was considered and rejected as a silent decision:
+the drive-through autopilot crosses 108 km/h, so it would spawn police inside the
+budget gate. Making the wanted system reachable in play needs collision detection
+first, and that is its own round.
+
+## Glass: bronze, and half the recorded finding did not reproduce
+
+Recorded as "engine B/R 1.49-2.07 against a reference of 0.67-0.83, and pane:wall
+0.49 against 0.12. Not started."
+
+**The reference band is confirmed** - an independent detector over 317
+photographs puts the median at **0.804**, stable at 0.796-0.899 across all four
+corridor legs. **The pane:wall half does not reproduce.** Measured before the fix
+it was 0.231 engine against 0.247 reference on the same detector: the
+environment term added two rounds ago had already closed it, and the ledger had
+simply never been updated.
+
+### The capture nearly straddled a change, and the defence is now structural
+
+The noon exposure fix landed in the shared tree *while this round's before arm
+was being captured*. I flagged it; the arm was straddling, so it was discarded
+and re-shot. `glaz-probe` now hashes `daynight.js`, `materials.js`, `facades.js`,
+`post.js` and `sky.js` at page load AND at every shot, stamps both into each
+capture's meta, and prints a loud SOURCE DRIFT line if they diverge mid-run. Both
+final arms carry one identical stamp and only `materials.js` / `facades.js`
+differ between them.
+
+### Cause: both halves, and "too much sky" was wrong
+
+- **City share was already 0.53-0.90** (median 0.66), measured per pixel from the
+  world-height pass. The panes were already reflecting mostly the opposite
+  facade, so "not enough opposite-facade" was the wrong hypothesis.
+- **The opposite facade was itself rendered blue.** A chrome-ball probe measures
+  sky irradiance on a vertical surface at B/R 1.402; `urbanAlbedo` is 0.777; so
+  `urbanAlbedo x iblIrradiance` came out at B/R **1.098** - a city no warmer than
+  an overcast day, because the sun that actually lights it was missing.
+- **The coating was blue**: seven recipes authored at F0 B/R 1.17-1.53.
+- 1.45 x 1.37 = 1.99 against a measured 2.03. The model predicts the measurement.
+
+Verified by one-lever A/Bs on identical masks with the wall as a x1.000 control:
+coating alone 2.405 -> 1.341 at luminance x0.99; sun term alone 1.272 -> 1.091.
+
+**A near-miss worth recording.** The first sun A/B came back null and the
+environment term was nearly filed as inert. It was the DIAGNOSTIC that was wrong:
+`daynight.follow()` moves the sun light *and its target* with the viewer, so the
+direction is `position - target`, not `normalize(position)`, and at a station
+360 m from the origin those differ by **70 degrees**. The A/B had been run on the
+one view in the set where the shader correctly does nothing. The tool now reports
+per capture what fraction of pane pixels see a sunlit wall opposite - 0% to 100%
+across the 12 views - so a null can be read correctly rather than believed.
+
+### Result
+
+| | glass B/R | shift | pane:wall |
+|---|---|---|---|
+| reference, 317 photographs | **0.804** | **0.915** | **0.247** |
+| noon before -> after | 2.028 -> **1.298** | 1.811 -> **1.113** | 0.375 -> 0.461 |
+| golden before -> after | 1.183 -> **0.819** | 1.363 -> **0.885** | 0.398 -> 0.436 |
+
+Golden lands essentially on the reference. Wall B/R is unchanged either side
+(1.139 -> 1.137 noon, 0.856 -> 0.854 golden), which is the control saying only
+the glass moved.
+
+The change adds the sun to the wall opposite - the opposite wall's normal is
+`-geN`, so it is lit exactly when this one is not, needing no new parameter - and
+subtracts this side's own shadow across the street using the H and D already
+derived from 2,962 baked edges. At noon's 75.6 degrees the shadow line is below
+the pavement; at golden's 8 degrees it stands at 12.9 m, which is what stops
+golden hour reading as two sunlit walls facing each other. `directionalLights[0]`
+is the scene's only directional light and three.js folds intensity into colour,
+so **zero new uniforms, materials, textures, programs or draw calls** - captures
+report calls 179 and 59 programs identically either side.
+
+The seven recipes were re-authored at **constant linear luminance**, so the hue
+change and the environment change stay separable, and as a distribution rather
+than one value: midOffice 1.53 -> 0.65 (bronze, the 1970s precast era),
+retailStrip 1.42 -> 0.81, warehouse 1.17 -> 0.96, and **bayTower kept cool at
+1.21** because the reference has a genuine blue tail - 11% of views above 1.2 -
+and the condo towers are it.
+
+### Open, and why it was not chased
+
+Noon still sits at 1.299 against 0.804 on the same detector. The coating lever is
+exhausted: measured response is `pane_BR proportional to coating_BR^0.68`, so
+closing it by colour alone needs a district-wide coating at B/R ~0.49 - uniform
+reflective bronze, hitting the number by flattening exactly the variety the round
+was told to preserve. The real cause is that our glazing is a **stronger, cleaner
+mirror than Sarasota's stock** (F0 0.22-0.30 at roughness 0.07-0.13, with no
+interior term on the facade atlas at all), so it returns the sky's saturated blue
+where a real window shows a dark room. That is a mirror-strength fix, and it
+would re-open the earlier "every window is a flat dark fill" finding.
+
+Also open: H and D remain district-wide constants, so a bayfront pane still gets
+a 16 m skyline opposite; no night A/B (the sun term is arithmetically inert at
+0.6 lux but unmeasured); and shopfront `TRIM.glass` is deliberately untouched,
+sitting below the horizon and outside the measured band in both domains.
+
+`tools/pane-tint.mjs` is 16 self-tests including an opposite-reading pair, a
+flat-field refusal, and one asserting that reading an ACES-encoded frame with the
+sRGB inverse gives a different, wrong answer - 0.722 against 0.572. The transfer
+choice is load-bearing and now tested.
+
+## Canopy mass: the obvious remedy was the one thing that did not work
+
+The `xings` decomposition said the canopy was too thin inside an envelope that
+was already the right size - `covered` 0.454 against the photographs' 0.576 at a
+matching span and a matching 24 px mean run. The obvious fix is more clumps.
+
+**More clumps is precisely what fails.** +50% on the same branch lines took the
+tunnel `covered` 0.454 -> 0.482 and `meanRun` 23.8 -> 28.5 px, with `xings` going
+the WRONG way, 38.6 -> 33.7. It buys mass by MERGING. Every later count step
+reproduced it.
+
+The diagnosis that mattered: the crown had **seventeen branch lines to hang 101
+pillows on**, so the nearest other clump to the median clump sat at 0.12 of the
+two radii - concentric, not adjacent. The frames showed it plainly: four or five
+fat sausages of leaf with open sky between them. The lever is DISPERSION, not
+quantity.
+
+`OAK_TWIGS` 3 -> 6 secondaries; the far tier gets a web of its own (a move
+between tiers, not new tubes); `CLUMP_HUG` 0.42 -> 0.90 re-expressed against each
+clump's own smallest half-extent so the attach ratio is 0.900 by identity rather
+than as a worst case; `CLUMP_SIDES` 4 -> 6; the ring band retuned at an unchanged
+outer figure; counts 52/46 -> 65/58.
+
+`CLUMP_SIDES` 4 -> 6 is the note from two rounds ago coming due. It was set at
+four with the comment "if the crown is ever short of mass again this is a real
+lever", after that round measured it buying mass and nothing on straightness.
+This is that round, and it is the only mass lever that does not coarsen the
+grain: it moves no clump, changes no world-space size and touches no stencil - it
+stops a four-gon biting chords out of a mask already cut.
+
+### Result: coverage up, and grain UNCHANGED
+
+| | span | runs/row | meanRun | skyInSpan | covered |
+|---|---|---|---|---|---|
+| photographs | 0.909 | 25.7 | 22.8 | 0.326 | 0.576 |
+| up | 0.765 -> **0.811** | 11.25 -> **14.03** | 43.6 -> **39.6** | 0.370 -> **0.317** | 0.482 -> **0.554** |
+| row | 0.935 -> **0.966** | 16.25 -> **19.47** | 32.3 -> **29.8** | 0.440 -> **0.421** | 0.524 -> **0.560** |
+| tunnel | 0.896 -> **0.904** | 19.70 -> **20.84** | 23.8 -> **23.3** | 0.493 -> **0.477** | 0.454 -> **0.473** |
+
+`meanRun` FALLS on all six frames across both hours and `xings` rises on all six.
+oak-up's `skyInSpan` is past the photographs at both hours. `straightFracInner`
+improves on up (0.112 -> 0.087) and row; `texture` on up goes 0.2466 -> 0.3402.
+
+**Cost: 954.9 -> 1745.3 triangles per oak (+790.4), district props 287,732 ->
+297,182 (+9,450).** Palms bit-identical at 295.1, md5-matched frame for frame.
+`CLUMP_SIDES` is 512 of that 790 and is the only change raising coverage and
+porosity together; the bough web is the bargain at +0.039 of `covered` for 13.4
+triangles a tree. Two of the shipped changes COST coverage and are in anyway,
+because they are what holds `meanRun` under its starting value.
+
+### A setting that scored better was rejected on looking at it
+
+83/74 clumps reaches `covered` 0.602/0.566/0.497 - past target on two frames - at
+`meanRun` 54.2/36.7/28.7 and `xings` **below the baseline's**. That is the
+solid-green-blob failure, and the metric rewards it. Shipped setting is the one
+where `meanRun` falls everywhere.
+
+### And there is an analytic ceiling behind the residual
+
+For n independent stencilled plates of duty q, coverage is `1-(1-q)^n` and the
+mean gap is `g0/n`, so `covered` and `meanRun` are LOCKED: at this stencil's
+q = 0.381, `covered` 0.576 arrives with `meanRun` near 26 px however the mass is
+paid for. Dispersion moves that frontier - it is why 0.554 now comes at 39.6 px
+where 0.482 used to come at 43.6 - but does not remove it. Reaching 0.576 on
+every frame at unchanged grain needs a FINER stencil, which is the round the
+plates were fixed in and was deliberately not reopened.
+
+**The tunnel's full-frame `covered` cannot reach 0.576 for a reason that is the
+frame, not the tree.** `span` runs from a row's leftmost dark pixel to its
+rightmost, so looking down a street it spans both walls and counts
+vanishing-point sky - which no canopy can fill - as sky in span. Cropped to the
+near crown the same pair reads `covered` 0.595 -> **0.637** and `skyInSpan` 0.242
+-> 0.218, past the photographs, at `meanRun` 28.2 -> 24.0. Now noted in the
+tool header.
+
+Tunnel `boundaryD` fell 1.605 -> 1.586, located by crop to the near crown's own
+outline (1.589 -> 1.551) while that same crop's `holesPerK` ROSE 5.88 -> 6.34.
+The crown is not smoothing; its silhouette is, as it fills. The photographs sit
+at 1.538, so it moved from above them toward them.
+
+## Junctions pass non-conflicting movements, and throughput went UP
+
+`src/traffic.js` reserved a junction for ONE car at a time, so a northbound and a
+southbound through-movement queued for each other. Replaced with conflict-based
+arbitration: a movement is (approach edge+direction -> exit edge+direction),
+planned at the stop line, and two movements conflict when the point sets their
+cars will occupy come within 3.6 m.
+
+### The ledger's own before figures did not reproduce
+
+Recorded here as 14.6% overlap at 30 cars and 64.3% at 60. Neither reproduces:
+`data/district.json` was re-baked on 2026-09-04, after those numbers were taken,
+and same-edge overlaps were NOT in fact eliminated on the current bake (3-4k
+frames of them). Re-measured on HEAD over 8 seeds x 180 s: **33.79%** at 30 cars
+and **73.25%** at 60, with closest approach 0.00-0.29 m - interpenetration, not
+near-misses. A stale baseline would have made any change look better than it is.
+
+### 3.6 m is read off the district, not chosen
+
+Over all 6,404 movement pairs at the 503 multi-approach junctions the separations
+are trimodal: 1,983 at 0.0-0.5 m, 1,132 at 2.20 m (one lane offset), 346 at 4.40
+m (two). Only 112 pairs fall in the 2.5-4.0 m band. 3.6 m sits in that gap -
+above the 2.5 m overlap threshold, so **nothing the model waves through can
+register as an overlap by construction**, and below the 5th percentile of
+reciprocal through-pairs. It frees 1,705 of 6,404 pairs.
+
+A junction's arms are separate polylines and joining them draws a phantom segment
+through the node that drags reciprocal through-pairs from 4.40 m to 2.27 m,
+making 95% of them conflict - which would have silently reproduced the old
+one-at-a-time behaviour while looking like a fix.
+
+### Deadlock is bounded, not assumed away
+
+FCFS ticketing gives starvation-freedom in the arbitration, but physical gridlock
+in a grid of short blocks is not an arbitration property and no reservation rule
+prevents it. The guarantee is a bounded-hold rule: a car stationary AT a junction
+- refused, or holding one it has not finished crossing - for more than 20 s is
+removed. Any wait-for cycle must contain a relation crossing a junction, because
+same-edge following orders cars strictly by position along a finite edge and
+cannot close on itself.
+
+Tested where it occurs rather than argued. Static player, 300 s, worst immobile
+time measured OUTSIDE the module:
+
+| | worst immobile, rule on | rule off |
+|---|---|---|
+| n=60 | 20.0 s | **172.8 s** |
+| n=120 | 20.0 s | **280 s (permanent)** |
+| n=200 | 20.0 s | **280 s (permanent)** |
+
+**And a control against the obvious objection**: with the rule off across the
+whole grid, overlap is unchanged (0.00/0.20/1.15 -> 0.00/0.20/1.24). So the
+overlap result does not come from deleting jammed cars. What the rule buys is
+bounded waits - max 24.9 s against 78.6 s at 60 cars.
+
+### Result
+
+| config | overlap before -> after | crossings/min | mean km/h |
+|---|---|---|---|
+| n=30 | 33.79% -> **0.00%** | +17.3% | +15.7% |
+| n=60 | 73.25% -> **0.20%** | +18.9% | +18.5% |
+| n=90 | 87.10% -> **1.15%** | +22.0% | +18.4% |
+| static n=90 | 99.14% -> **5.74%** | +107.1% | +66.4% |
+
+Throughput and mean speed are up in **all nine cells**, so this is not a
+timidity fix. Verified independently on the same harness by swapping HEAD's
+traffic.js back in: 60 cars, same seeds, **65.38% -> 0.17% overlap while
+crossings/min went 800.9 -> 875.4**. Same-edge overlaps genuinely zero. Closest
+approach 0.00-0.29 m -> 1.0-3.3 m. Max simultaneous movements in one junction 1
+-> 5.
+
+`tools/traffic-selftest.mjs` is 22 two-way tests, including "the predicate is not
+a constant across the district" (4,699 conflicting, 1,705 free) - the check that
+would catch an arbitration that had quietly become always-yes or always-no.
+
+Three supporting changes were forced by measurement: car-following now reaches
+across the junction (a car lost its leader the moment the leader crossed and
+parked on the node - a third of residual pairs); the stop line moved 2.6 -> 6.0 m
+because OSM nodes sit at intersection CENTRES; and don't-block-the-box sized at
+14.6 m, the room a car needs to come to rest past the clear distance.
+
+Cost: `update()` 0.098 -> 0.107 ms at 60 cars. Movements are interned so the hot
+path allocates nothing - before interning, per-frame allocation produced a 44 ms
+GC spike at 90 cars.
+
+**The browser-side budget gate for this round is NOT measured, deliberately.** I
+ran it and threw the result away. It came back at 799,708 triangles and 230 draw
+calls against a clean 784,737 / 225 - but `src/streetfurniture.js` was modified
+at 02:09:02 by a canopy round still in flight and the drive-through capture wrote
+at 02:09:16, fourteen seconds later, so the run measured this round plus two
+others that are not finished. Attributing +14,971 triangles to junction
+arbitration would have been wrong and would have sat in the ledger looking
+authoritative.
+
+The general point, since this working tree now routinely has three rounds live at
+once: **a whole-district budget capture cannot be attributed to one round unless
+the tree is quiet.** Per-round scene-graph triangle counts still can be, because
+they are computed from one emitter in isolation. The gate is re-run against a
+quiet tree before the round is called done.
+
+### Residual, named
+
+Overlap is not zero at 90 cars and the anti-gridlock rule still fires 6-10 times
+per 180 s run there. The cause is not the conflict model: it is clusters of 3-15
+m blocks where the OSM graph models one large intersection as a ring of tiny
+edges, so a car stopping on a sub-13 m block cannot clear the junction behind it
+- structural hold-and-wait no reservation rule removes. The obvious remedy (one
+car at a time on short blocks) measured WORSE on every axis and is reverted, not
+shipped. The real fix is graph-level, merging sub-15 m clusters. At the densities
+this project ships - 30 in main.js, 60 in the chase harness - the residual is
+0.00-1.69% against a 33-88% baseline.
+
+## Limb tubes: four of five proposed levers measured and rejected
+
+After the leaf plates were fixed, the branches became the straightest thing in a
+close frame - 3-gon swept prisms, which present a dead-straight silhouette from
+any angle and which the leaf stencil never touched.
+
+### The brief was wrong in two places, and the builder measured rather than followed
+
+An opt-in `--drop <palette column>` in `tools/tree-look.mjs` withholds one
+surface from the SAME geometry through the SAME material, so leaves-in-situ can
+be scored against leaves-plus-bark. `straightFracInner`, golden:
+
+| frame | leaves only | shipped | bark alone |
+|---|---|---|---|
+| oak-up | 0.089 | 0.122 | n/a (8% mass) |
+| oak-tunnel | 0.056 | 0.120 | 0.698 |
+| oak-row | 0.054 | 0.054 | 0.878 |
+
+The tubes really are near-totally straight in isolation. But "bark contributes
+more than leaves" holds on oak-tunnel (+0.064 against a 0.056 leaf residual) and
+NOT on oak-up (+0.033 against 0.089), and is zero on oak-row.
+
+And **palms are untouched by anything done to `limbTube`** - palm trunks use a
+separate `palmTrunk` emitter. A new `--segments` mode in `foliage-grain.mjs`
+prints where the >=24 px runs actually are, and on oak-tunnel 711 px of the
+2,026 px of long run - **35%** - is one sabal trunk at frame left, out of this
+round's reach entirely. On oak-up, 232 px of 1,397 is the bench's own shopfront
+wall, a harness artefact that floors that frame at about 0.020 no matter what
+any tree does.
+
+### What the proposed levers actually bought
+
+- **Radius/cross-section jitter**: 0.128 / 0.123, WORSE than baseline. It moves
+  the ends of a straight run, not its middle.
+- **Per-segment phase drift**: no straightness effect, and it folded the tube at
+  sharp bends - 2 backfacing until damped.
+- **More sides, 3 to 4**: +42.0 tris/tree (+504 district), oak-up 0.112 to
+  **0.135**. Worse, and for a reason that generalises: the outline of a swept
+  prism is one straight mesh edge per segment per side whatever n is.
+- **Subdivision**, at two levels. `GNARL_SUB = 3` costs +259.5 tris/tree for
+  0.122 to 0.127. `SUB = 8` with the trunk cut up **doubles** the per-oak count
+  to ~1,942 for 0.124. Null or worse both times, because splitting a 105 px run
+  into 81 + 39 leaves both halves over the 24 px threshold while lengthening the
+  contour.
+
+All four reverted. The stencil was the only mechanism that worked, and it took
+four failed cuts to render: a 4% bite was sub-pixel; driving it to the rails
+pinned depth flat for 20-40 rows; a facet spanning all 64 tile columns minified
+u by 6-8x, so mip 0 point-sampled speckle while coarser mips averaged the fringe
+into a smooth ramp that alphaTest turned back into a straight edge (a facet now
+spans 12 texels); and per-facet offsets left orphan slivers where two facets met.
+At half-facet depth the noise severed 15 of 64 rows outright and only mipping hid
+it - `BARK_CORE` texels are opaque by construction now.
+
+### Result, both times of day, zero triangles
+
+| frame | golden | dusk |
+|---|---|---|
+| oak-up | 0.122 -> **0.112** | 0.132 -> **0.119** |
+| oak-tunnel | 0.120 -> **0.114** | 0.149 -> **0.129** |
+| oak-row | 0.054 -> 0.054 | 0.056 -> 0.056 |
+
+954.9 tris/oak and 295.1/palm, district props 287,732 - bit-identical to
+baseline. D, holesPerK and xings all rise; `canopy-density` moves the right way
+(runs/row up on every frame, meanRun down). Palm frames bit-identical on both
+instruments at both hours.
+
+**One real regression**: `texture` on oak-up, -0.0077 golden and -0.0042 dusk,
+because fraying replaces bark pixels - which carry a strong gradient - with sky.
+Tunnel and row both improve. Not recoverable: more radius payback helps texture
+and breaks the backfacing gate at FAT >= 1.22. Degenerate count went 1 -> 2 per
+400 trees (not backfacing); it persists down to FAT 1.06, so it is a knife-edge
+rather than a threshold.
+
+### The gate was deliberately made stronger
+
+`leaf-mask.mjs` check 3 asserted that any vertex leaving v = 0.5 must address the
+FOLIAGE column, which flagged 10,038 legitimate bark vertices. It now asserts per
+zone: a v in an oak or palm zone carries the foliage column, a v in the bark zone
+the bark column, anything else the opaque guard. Strictly stronger - the old form
+could not have caught a bark vertex landing in the sabal zone. Check 3b untouched;
+`--break` still fires 19 checks.
+
+### Honest limit
+
+The limbs are no longer ruler-straight and the edges carry an irregular 2-4 px
+roughness with no splinters or holes - but they still read as smooth tapered rods,
+not as live oak limbs. At street distance the fringe is sub-pixel and mips away,
+which is why oak-row is unmoved. A harder setting was built (coverage 0.55,
+oak-up 0.109) and REJECTED on looking at it: long slivers peeling off the limb,
+reading as a splintered stick. The milder setting shipped.
+
+What remains straight on these frames is the palm trunk (a different emitter),
+the bench wall (a harness artefact), and limbs left exposed because `covered` is
+0.48 against the photographs' 0.576 - which is the canopy-mass round, not this one.
+
+## The leaf plates stop reading as cards — by grain, not by the radius I prescribed
+
+The stencil round moved every metric and the close-up still read as flat
+quadrilateral cards with holes punched in them. This round fixed that, and the
+interesting part is that two thirds of the plan I handed the builder was wrong
+and it measured rather than followed.
+
+### The diagnosis was arithmetic
+
+`CLUMP_SIDES = 4`, so a clump's silhouette between two ring vertices is a CHORD
+with uv interpolated linearly along it. The ring vertices land at stamp radius
+0.805–1.000, outside the mask's solid core at `OAK_STAMP_R = 0.70` — but the
+chord's midpoint reaches only **0.569–0.707**, inside it. The mask was solid
+exactly where the quad's own edge ran. Sides needed for the chord to clear a
+0.70 core: eight.
+
+That made the comment in `leafClump` false as written — "its boundary is INSIDE
+the polygon's in every direction, so the silhouette that reaches the frame is
+the mask's and never the quad's" holds at the four vertices and fails on the
+four edges between them.
+
+### Two of my three prescribed levers were wrong
+
+**Shrink `OAK_STAMP_R` under the chord.** Pulling the falloff to 0.44 cleared
+every chord and cost **eight points of massFrac** for 0.02 of straightFrac. The
+arithmetic was right; the remedy was not. The falloff is now gentle
+(`OAK_STAMP_R = 1.00`, the ring itself) and the edge is broken by GRAIN. Chord
+test on the shipped stamp: the longest unbroken solid run an edge crosses is
+14.7% of its own length on average, 46.5% at worst, against 21.6% / 71.2%.
+
+**Pay the mass back by enlarging the plate.** Already spent. Over 40 trees the
+*realised* `rad/spread` has median **0.116** against a nominal floor of 0.195 —
+the clearance caps already set the size of most clumps, and multiplying the
+nominal by 1.6 moves the median by nothing (p90 0.207 → 0.215). Coverage has to
+come from the stencil.
+
+**And `CLUMP_SIDES`, measured so it need not be spent.** At identical mask and
+duty, straightFrac up/row/tunnel is 0.177/0.080/0.069 at four sides and
+0.199/0.080/0.068 at eight. Six and eight buy MASS and nothing measurable on
+straightness. A real lever for mass, a false one for cards; now a comment on the
+constant.
+
+### What actually worked: square stamps
+
+3 × 64×64 in place of 7 × 64×32, inside the same atlas rows. A plate is round in
+world space, so at 64×32 the vertical axis carried half the resolution and set
+the floor on leaf grain. Square, at equal duty and before any retuning:
+straightFrac 0.196/0.081/0.067 → **0.161/0.055/0.066**. Paid for in variety (7
+stamps → 3), with the ring phase still rotating the window continuously.
+
+Alongside it: the `h3` dither is gone — uncorrelated, and *over Nyquist*, since a
+32×32 cell grid on a 64×32 stamp is one coin per 2×1 texels — and `uvAt` drops
+its radius argument, so every ring vertex lands at stamp radius 1 instead of 60%
+of them sitting on a clamp.
+
+All of it texture and uv: **956.9 → 954.9** triangles per oak, district props
+287,820 → 287,732.
+
+### A defect in the instrument, found by the builder
+
+A straight run along the CROP RECTANGLE is not a silhouette edge, it is the crop:
+canopy reaching the frame edge makes the contour follow it. On the reference,
+**85–100%** of every canopy station's straight edge is border, so the
+photographs' apparent 0.044 is really **0.007** of actual leaf silhouette — the
+target I set was three times easier than it looked, and it flattered any build
+that happened to fill the frame. `straightFracInner` now drops segments with both
+endpoints on the crop edge, from numerator and denominator alike.
+
+### Where it landed
+
+`straightFracInner` at golden, across both rounds:
+
+| frame | before r1 | after r1 | after r2 |
+|---|---|---|---|
+| oak-row | 0.538 | 0.134 | **0.054** |
+| oak-up | 0.923 | 0.235 | **0.122** |
+| oak-tunnel | 0.488 | 0.247 | **0.120** |
+| photographs | | | 0.007 |
+
+Row is down tenfold. The 0.10 target was not reached everywhere and is not
+claimed to be. Every other column improved or held: oak-row D 1.396 → 1.529,
+holes 3.49 → 5.25, xings 21.93 → 31.12, texture 0.268 → 0.319, mass 32 → 33.
+
+Budget: draw calls **225** unchanged, triangles **784,737** (down 962 from the
+stencil round) against an 830,000 warn, chunk stall **8.3 ms** — back to exactly
+its pre-stencil value, inside the 5.3–24.2 ms band this ledger records for that
+metric on identical builds.
+
+### Still wrong, and the next thing to fix is not the plates
+
+The residual straight edge at close range is largely the **limb tubes** — 3-gon
+tubes with dead-straight silhouettes that the stencil never touches and that a
+more porous canopy now exposes. In the builder's offline silhouette simulator
+(shipped emitters, shipped stencil, software-rasterised, verified against a null
+that reads 0.94 with the alpha test off), adding bark takes oak-up from 0.178 to
+0.234 and oak-tunnel from 0.066 to 0.172.
+
+A faint hairline of surviving quad edge is still visible against the sky where
+alpha just clears the 0.42 test. And at 3.5 m the crown reads as hard-edged
+texel-quantised blobs — a stencil at magnification — rather than as leaves.
+Pushing porosity harder made that worse rather than better: the frame started
+reading as scattered angular flakes, which is a different failure and not an
+improvement, and the shipped setting backed off from it.
+
+`ALPHA_TEST` 0.42 now sits above the oak zone's coverage (0.381). The comment
+claiming it sits "below the coverage of every zone" was false when written at
+0.346; it now says so and names the palm zones it *is* below.
+
+## Foliage: an alpha stencil through a uv channel nobody was using
+
+The oak round shipped crowns of ~48 flat plates. The complaint — "the leaves are too
+coarse" — had no number attached to it, and this ledger's own history says an
+unmeasured visual judgement is how the last four rounds went wrong. So the round
+began with an instrument.
+
+### The instrument, and the two bugs a hexagon found in it
+
+`tools/foliage-grain.mjs` scores a canopy crop on four independent things:
+`boundaryD` (box-counting dimension of the canopy/sky silhouette), `holesPerK`
+(enclosed sky per 1000 canopy px, with median area), `xings` (canopy/sky
+transitions per scanline) and `texture` (RMS luminance gradient inside a mask
+eroded by 2 px, so the silhouette cannot inflate it). Segmentation is Otsu on the
+crop's own histogram — a colour rule is what under-read the backlit wall in the
+census and it inverts at golden hour. A crop that is not bimodal reads n/a.
+
+`--selftest` builds four rasters whose order is known in advance: flat, hexagon,
+eight smooth pillows, fractal canopy. It earned its keep twice before the tool was
+ever pointed at a frame. The hexagon found the mask comparing unrounded luma
+against a threshold that names a histogram BIN, reporting the hexagon as 0% mass.
+It then found `boundaryD` returning `1 - slope` — the relation for boundary LENGTH,
+where counting boundary CELLS is box-counting and wants `-slope`. A hexagon was
+scoring D = 2.01: a boundary dimension of two, for six straight sides. Neither
+would have been visible on a real frame, where 1.4-ish looks like an answer.
+
+### What it said, and what it killed
+
+Against the 33 reprojected stations the census flagged as canopy-overhead, the
+photographs sit at D **1.538**, holes/1k **3.57**, xings **50.0**, openFrac **0.401**,
+texture **0.247**, and the spread is tight (D 1.41–1.53). The oak crown from
+underneath sat at D **1.035** — the self-test's hexagon is 1.008.
+
+`--sweep` then killed the obvious fix. Holding coverage constant and varying only
+plate count, 16x more plates buys xings 3.3 → 14.3 against a target of 50. Spending
+the entire 56,184-triangle headroom on the twelve oaks does not reach it and leaves
+nothing for the 276 palms. Overlapping convex opaque blobs merge into a blob.
+
+### Two wrong calls I made from simulation, and how each was caught
+
+**Wrong once: the clumping steer.** I concluded from `--stencil` that the
+photographs' crossings were "sky channels opening outward between discrete leaf
+clumps", and told the builder to redistribute the oak leaf mass. Put to the
+photographs — for every interior sky run, does it reach outside? — it inverts:
+they are **40% open, 60% enclosed**; the engine crown was **85% open**. Ours was
+the loose one. Rebuilding into clumps would have moved it further from the
+reference while the number I was steering by improved. `openFrac` is now a fifth
+column on every frame so the next such claim meets it.
+
+**Wrong twice, underneath the first: a scale confound in my own instrument.**
+Every synthetic raster was 320 px wide, and the tool normalises only frames WIDER
+than 1024 — so the synthetics were never normalised while every photograph was.
+`xings` counts per ROW and `holeMedian` is an AREA, so the simulations understated
+themselves by 3.2x and tenfold against the very target they were compared with.
+Rebuilt at 1024x528 the subdivision result strengthens (128 plates: D 1.060), and
+the stencil sizing moves from the K=16 I had recommended to K≈26–32 — reversing a
+"K=32 is sub-pixel speckle, do not use it" warning I had also issued.
+
+### The change
+
+`propMaterial()` carries an `alphaMap` + `alphaTest 0.42` addressed through the uv
+channel that has held a constant `(paletteU(surf), 0.5)` since the kit was written.
+The palette is 16 texels on `NearestFilter`, so `u` anywhere inside a texel resolves
+to the same entry and `v` was never read at all — a free 2-D stencil per surface id,
+at **zero triangles, zero new materials, zero new attributes**. Atlas 1024x512, one
+64-wide tile replicated under every palette column so linear filtering at a column
+boundary can only blend the tile with a copy of itself. Mipmapped, so a distant
+crown closes back into a solid mass rather than dissolving.
+
+Free alongside it: palm crown reach became a fraction of trunk height (mean R
+1.69 → 2.78 m, crown diameter 3.4 → 5.6 m), the queen arc stopped plunging
+(tip drop 1.70x reach → 0.97x), and oak clump normals splay toward the crown
+centre so the crown lights as a volume (texture 0.098 → 0.230).
+
+**Shadows cut for free.** three.js copies `alphaMap`/`alphaTest` onto the derived
+depth material, so leaf shadows became leaf-shaped. `tree3-shadow-base.png` shows
+solid rectangular blocks; `tree3-shadow-after.png` shows dapple.
+
+### What was paid for, and it is not nothing
+
+The stencil cut the crown to 26% mass and read skeletal. Paying that back cost
+clump counts 26–30/22–26 → 52–60/46–54 and a third twig ring:
+
+| | before | after |
+|---|---|---|
+| oak FAR `tree` | 287.9 | 495.9 |
+| oak NEAR `treeDetail` | 238.3 | 461.0 |
+| **oak per tree** | 526.2 | **956.9** |
+| **palm per tree** | 295.1 | **295.1** |
+| district props | 282,738 | 287,820 |
+
++430.7 per oak, +5,082 district — 9.0% of headroom, all of it on the twelve oaks.
+The round is **not** the zero-cost change its mechanism suggested and must not be
+described as one.
+
+### Gates
+
+`gates:static` PASS. `oak-audit --tiers` 0 backfacing across all eight
+tier/handedness combinations; `--attach` 0 detached over 54,234 clumps with the
+`--break` opposite reading live at 53,901. Budget: draw calls **225** (unchanged),
+triangles **785,699** against an 830,000 warn, chunk stall 9.7 ms — a WARN that was
+already 8.3 ms on the previous run and whose own noise band this ledger records as
+5.3–24.2 ms on identical builds. Not attributable to this round.
+
+New gate `tools/leaf-mask.mjs` asserts the guard band is alpha 1.0000 at all 16
+palette entries, every `maskU` stays inside its own texel, every foliage vertex
+addresses the palette column it claims, and **all 17 non-foliage prop kinds (19,176
+vertices) sample alpha 1.0** — alphaTest can only discard, so those props draw
+exactly the pixels they drew before. `--break` fires 19 checks.
+
+**A clearance regression, caught mid-round by auditing before committing.** The
+density restoration pushed the oak near tier to 3.95 m over a carriageway with a
+4.20 m minimum — a branch in truck clearance. Localised to a twig tube whose lift
+test ran on the station centreline while the ring reaches beyond it. Now 4.44/4.49.
+Separately, the audit showed the PALMS had been violating the frontage rule all
+along (3.78 m toward a guaranteed 2.2 m, and 3.93 m over the road) because reach
+was measured from a trunk top that sways with nothing subtracted; the clearance
+gate only ever checked oaks. Now 2.00 m and 4.33 m, with a wider crown.
+
+### Where it landed, and what did not close
+
+| frame | D | holes/1k | xings | open% | tex | mass% |
+|---|---|---|---|---|---|---|
+| oak-up | 1.035 → **1.209** | 0.01 → **0.57** | 6.66 → **11.78** | 89 → **59** | 0.098 → **0.230** | 46 → 51 |
+| oak-row | 1.095 → **1.396** | 0.45 → **3.49** | 8.91 → **21.93** | 70 → **37** | 0.177 → **0.268** | 27 → 32 |
+| oak-tunnel | 1.269 → **1.474** | 0.42 → **3.83** | 17.17 → **27.97** | 78 → **52** | 0.159 → **0.263** | 35 → 42 |
+| palm-row | 1.122 → **1.263** | 0.36 → **2.12** | 7.27 → **12.36** | 77 → **53** | 0.047 → **0.070** | 17 → 17 |
+| target | 1.538 | 3.57 | 49.98 | 40 | 0.247 | 43–88 |
+
+`holesPerK`, `openFrac` and `texture` are at or past target on the oak frames at
+street distance and mass rose rather than fell. **`xings` did not close** — 22–28
+against 50 — and neither the builder nor I have a story for the remainder. It is
+recorded as open rather than explained away.
+
+**And the frames say less than the numbers do.** At district distance the canopy is
+a clear improvement: it stops reading as stacked shingles. On the close bench the
+individual leaf plates are still visibly flat quadrilateral cards, now with lacy
+holes cut in them — better on every metric, still not a live oak. The metric moved
+further than the appearance did, which is the standing hazard with any metric and
+is why the frames are looked at as well as scored.
+
+### Left broken deliberately
+
+`tools/oak-look.mjs` aims its DirectionalLight at the world origin while its bench
+stands at (118, -170), so a +/-30 m shadow box contains no tree and a canopy shadow
+has never appeared in one of its frames. `tools/tree-look.mjs` fixes it for the new
+bench; `oak-look.mjs` still has it. The dark square under a trunk in old bench
+frames is the tree PIT, which a critic round already once mistook for a baked blob.
+
+## Live oaks, placed from a census — and three ways the census nearly misled us
+
+An art critic reported 15 of 15 reference views along Main St east showing live-oak
+canopy and rated putting oaks back the largest perceptual gap after anti-aliasing.
+A canopy census over all 404 reprojected stations qualified that (oaks are
+clustered, not continuous), and building against the census qualified it again.
+
+### What the classifier got wrong, and how it was caught
+
+**1. The L/R split was a backlight artifact, not a one-sided tree line.** Pooled,
+Main St east x 90-165 read L 38.7% against R 10.3%, 12 of 15 stations heavy against
+1 of 15 — which looks like oaks on one wall only. It is not. `isFoliage` wants
+`g - b >= 0.16*max + 5`, which a shaded leaf at (30,35,28) fails, so the mask
+painted only the sunlit top of an obviously-present crown. **The unit has to be the
+STATION on max(L,R), not the view**, which roughly doubles the hotspot readings.
+Caught by rendering the mask and looking at it, not by reasoning.
+
+**2. `foliage` is the wrong discriminator; `upper` is the right one.** Per station
+on max(L,R), the x≈540 cluster I had flagged as secondary density reads median
+`upper` **2.6%** — trees, yes, but not canopy. Checked by eye at x=547 and x=563:
+leggy semi-defoliated specimens in front of modern glass, crown low in frame. x≈300
+is 0 of 14 and genuinely open.
+
+**3. A green-pixel classifier cannot resolve species.** Five Points' heaviest
+station (548044374984819-L, 21.3% foliage, 34.1% upper) is a **Canary Island date
+palm**. The bayfront's x≈-240 bucket — the densest in the district at 8 of 8 — is a
+**park lawn** with big oaks behind a kerb, and x≈387-403 is a landscaped apartment
+setback. Those are real trees but not shopfront street trees, so legs 0 and 2 are
+excluded **by hand**, and the exclusion is named in `tools/oak-profile.mjs` rather
+than buried in a threshold where it would read as a measurement.
+
+Four runs survive — **360 m of 2,654 m, 14% of the corridor**: bayfront (s 240-320,
+peak 0.71), McAnsh (520-540, 0.40), **Main St east 740-820 (peak 0.90)** and Main St
+east 1040-1080 (0.63).
+
+### Density mattered as much as species
+
+`OAK_PROFILE` is 64 weights per 20 m of arc-length, Gaussian-smoothed at sigma 16 m,
+with trailing zeros dropped because the census only walked 4 of the 8 legs and a
+zero there would assert a measurement never taken. It drives **two** things, and it
+had to: **before, the 250 m of Main St east from x=50 to x=300 held six trees and
+not one of them stood inside the measured tunnel at x 86-148.** A species switch on
+six trees is not a canopy. The tree branch now fires at `roll < 130 + 780*w`, so
+that stretch holds twelve, nine inside x 78-155 — a tree every ~9 m alternating
+kerbs, which is what "one per shopfront bay" comes to counting both sides.
+
+One tree in eight stays a palm even at peak weight, because the reference has one:
+`1007445660973812-R` shows a palm standing in the oak line.
+
+**307 trees now (was 276): 160 sabal, 135 queen, 12 oak.**
+
+### The geometry, and what the audits caught
+
+Not the old broadleaf. Short thick trunk forking at **1.75-3.2 m** — at or below
+fascia height, so it is a tree you look through and under rather than up at — crown
+**1.4-1.9x as wide as tall**, limbs grown 30% longer over the carriageway and cut
+back hard at the frontage.
+
+| | broadleaf (2026-09-02) | palm | **live oak** |
+|---|---|---|---|
+| FAR `tree` | 116.6 | 154.0 | **287.9** |
+| NEAR `treeDetail` | 134.0 | 138.6 | **238.3** |
+| per tree | 250.6 | 292.6 | **526.2** |
+
+Expensive per tree, cheap in aggregate because it is rare: 12 of 307. District prop
+triangles **272,349 -> 282,738 (+3.8%)**.
+
+**Detached leaf plates — I spotted them in an isolation frame and the audit
+confirmed them.** The frontage caps used to *move* a clump's centre by up to ~2 m to
+satisfy the clearance rule, leaving it hanging in open sky. They now **shrink** the
+clump instead and the offset is bounded at 0.42 radii. `tools/oak-audit.mjs
+--attach` walks 16,469 clumps on 536 oaks against the limb polylines *that same tier
+draws*: **0 detached, worst 0.940**. `--attach --break` displaces every clump 1.5 m
+and reports **26,777 detached**, so the audit can produce the opposite reading.
+
+Note that `geom-audit` would **never** have caught this: that gate checks a prop
+reaches its host SURFACE — the ground — not that a leaf reaches its own branch.
+
+**Three winding defects, found by probe and not by eye**, in the emitter class the
+ledger already records as where this bug reappears: `limbTube`'s ring frame was not
+parallel-transported (523 of 16,296 backfacing); limbs clipped in reach but not in
+height became vertical spikes with a 116-180 degree fold (205 of 16,296);
+`leafClump`'s per-vertex caps distorted the pillow away from its own normals (26 of
+20,270). District-wide backfacing **0 -> 0**, and the counter reads 262 of 262 bad
+on a deliberately reversed tree, so it is not inert.
+
+`worstFloatMm` -40 -> -40. Crown reaches at most 1.93 m toward the frontage against
+a 2.20 m guarantee, and hangs no lower than 4.30 m over the carriageway.
+
+### A harness error, in the flattering direction
+
+The builder's first node harness dressed the district **without placing lamps**, so
+`lampClearance` was Infinity and it reported 294 trees and 278,101 triangles where
+the page reports 276 and 272,349 — an 18-tree, 5,752-triangle error, and it flattered
+the change. Fixed; node and browser now agree exactly on 6,832 props, 282,738
+triangles, 307 trees and an identical species split.
+
+### Gate
+
+draw **225**, triangles **773,816** (was 759,569; +14,247, and 6.8% under the 830k
+warn), stall **8.3 ms**, heap **-3 MB**. The builder predicted 770-780k from its
+scene-graph counts before the gate ran, which is the right way round.
+
+### Open, and said plainly
+
+- **The foliage is coarse** — 48 pillows of 8 triangles. It reads as canopy from
+  15 m and as chunky plates closer. Halving plate size again is ~+250 tris/tree
+  across 12 trees, which is affordable.
+- **12 oaks is what the census supports**, and 6 are in one 70 m stretch. The McAnsh
+  run drew 2 trees and the hash gave it 0 oaks. The lever for legibility there is a
+  cap on oak count, not the profile.
+- **The soffit sits at 4.3-6 m** over the carriageway because of pruning clearance,
+  so there is more daylight under the canopy than the reference shows.
+- The 16.5 m kerb-station grid is untouched: it is the hard floor on tree spacing
+  and moving it would move every other prop in the district.
+
+## Heights read off the photographs, and a critic's ranking that inverted under measurement
+
+The art critic reported buildings 29 and 28 as grossly too tall — +38.8 deg at
+x=148/159 and +24.2 deg at x=239 — and named re-massing them the second-biggest
+win in the build. `tools/massing-truth.mjs`, which converts a parapet angle in a
+reprojected view into **metres** for the footprint it lands on, was built for
+exactly this question. Run over all 404 stations rather than the critic's five, it
+says something different.
+
+### The critic's stations were the worst ones, not representative ones
+
+| population | band ratio (built / implied) |
+|---|---|
+| the critic's 5 stations | **1.59** (built too tall) |
+| all 404 stations | **0.88** (built slightly too SHORT) |
+
+Per building, over 31,699 accepted columns:
+
+| idx | frontage | built | implied | ratio | columns | IQR | verdict |
+|---|---|---|---|---|---|---|---|
+| 29 | 106 m | 13.95 | 7.91 | **1.76** | 2,037 | 9.5 | too tall — confirmed |
+| 49 | 135 m | 10.75 | 7.70 | **1.40** | **6,832** | 3.0 | too tall — never flagged |
+| 90 | 58 m | 7.55 | 13.38 | **0.56** | 4,964 | 5.1 | too SHORT |
+| 24 | 51 m | 7.55 | 11.78 | 0.64 | 1,057 | 5.7 | too SHORT |
+| 68 | 30 m | 7.55 | 11.03 | 0.68 | 1,467 | **0.4** | too SHORT |
+| **28** | 56 m | 10.75 | 8.90 | **1.21** | 730 | 5.3 | **inside the band's own noise** |
+
+So: **29 is confirmed. 28 is not.** Over 730 columns it reads 21% tall, which is
+less than several buildings nobody complained about. And the largest single error
+on the corridor is not a tall building at all — it is **90, too SHORT by a factor
+of 1.8**, with 4,964 columns behind it. Four of the six worst are too short. The
+critic looked where the eye is drawn, which is up.
+
+### What changed, and why it is not a distribution change
+
+A band ratio of 0.88 means the *distribution* is close to right; the *individual*
+buildings are wrong in both directions. Changing the area→storeys table would move
+all eleven to fix five, so instead there is now a `REFERENCE_HEIGHTS` table in
+`tools/bake/massing.mjs`: heights read off the photographs for the footprints where
+the evidence is strong enough to beat a hash.
+
+The bar, fixed before anything went in it: **at least 1,000 accepted columns, an
+IQR of 6 m or less, and a ratio outside 0.74–1.35.** Everything that fails keeps
+its band height, because a wide spread means the footprint does not HAVE one
+height and pinning it to a median would be inventing precision.
+
+These heights are **not quantised to `LEVEL_H`**. A 3.2 m storey grid is our model,
+not the street's, and rounding a measured 11.03 m to the nearest multiple would put
+back part of the error the table exists to remove.
+
+Result — four of five now match the photograph exactly:
+
+| idx | was | now | implied |
+|---|---|---|---|
+| 49 | 10.75 | **7.70** | 7.70 |
+| 90 | 7.55 | **13.40** | 13.40 |
+| 68 | 7.55 | **11.03** | 11.03 |
+| 24 | 7.55 | **11.78** | 11.78 |
+| 29 | 13.95 | **6.80** | 7.91 (see below) |
+
+Exactly 5 of 523 footprints moved. No band, no other building, no other leg.
+
+### Building 29 is a compromise and is recorded as one
+
+It **fails the spread bar** — IQR 9.5 m — and is pinned anyway. The reason is in
+the split: of its 2,037 columns, **1,416 read 6.8 m and 621 read 20.6 m**. That is
+not noise. It is a **106 m frontage that is genuinely two different buildings in
+reality and one polygon in the OSM extract**, and we cannot split a baked footprint
+because the bake's geometry is authoritative (constraint 10). So the choice is
+which half to be wrong about. 70% of the evidence and the whole hero view are the
+low half, so the low half wins, and it is pinned to the dominant face (6.8) rather
+than to the overall median (7.9).
+
+### The instrument caught the author's own error
+
+The first version of the table set `height = implied`, and all five came back
+**about 10% tall**. `appendBuilding` draws from `h` to `h + parapet`, and the
+photograph's parapet angle is the TOP of that — so a measured height is a
+*parapet-top*, and the wall must be 1.15 m shorter. Every entry now carries both
+`height` (the wall) and `implied` (what was measured), so the offset cannot be
+lost again. That is the argument for re-measuring after a change rather than
+declaring victory from the diff.
+
+Gates: syntax PASS (97), golden-trace PASS, physics PASS, geom-audit PASS, lighting
+sweep PASS with both negative tests firing, budget PASS/PASS/WARN — draw **226**,
+triangles **759,569**, stall **12.4 ms** inside its 7.1-16.4 noise band, heap
+**-27 MB**.
+
+## Two instruments from a round that ran out of budget, and one claim they qualify
+
+Three builders were cut off mid-task by a session usage limit. Their tools and
+measurements survive and are committed; the code changes they were working toward
+are NOT done, and are listed as open below rather than half-applied.
+
+### `tools/massing-truth.mjs` — the question a massing table is actually written against
+
+`roofline-analytic.mjs` answers "how high does our streetwall stand" in degrees and
+`roofline.mjs` answers it for the photograph. Neither answers the question the
+table needs, which is in **metres**: given that this footprint is 7.6 m from the
+camera and its parapet subtends 14.7 deg in the photograph, how tall is it? This
+converts per station, per band, per building. It is the instrument the Main St east
+re-massing needs and did not have — every previous pass reasoned about angles and
+then guessed at storeys.
+
+### `tools/oak-census.mjs` — and a critic claim it does not straightforwardly support
+
+The art critic reported that **15 of 15** reference views along Main St east show
+live-oak canopy at 25-85% of frame, and rated putting oaks back the largest single
+perceptual gap after anti-aliasing. A census over all **404** reprojected stations
+measures something more equivocal:
+
+| leg | stations | median foliage | above 15% of frame |
+|---|---|---|---|
+| Marina → Bayfront | 14 | 7.5% | 0 / 14 |
+| Bayfront → Pineapple | 94 | **12.7%** | **41 / 94** |
+| Pineapple → Five Points | 72 | 4.6% | 10 / 72 |
+| **Five Points → Main St east** | 224 | **8.5%** | **52 / 224** |
+
+So canopy is real and it is heaviest on the **bayfront-to-Pineapple** leg, not on
+Main St east where the critic sampled. On Main St east the median station shows
+8.5% foliage and only 23% of stations exceed 15%.
+
+That does not refute the critic — its 15 views are inside this population, its
+metric is a visual estimate rather than this one's pixel classifier, and a street
+can be an oak tunnel in the stretches a photographer stops at while the median
+station between them is open. But it does mean **the tree work should be driven by
+this census across 404 stations rather than by 15 hand-picked frames**, and that a
+uniform "oaks on Main St east" rule would be the same mistake in the other
+direction as the uniform "palms everywhere" it would replace. The right shape is
+per-station, and now measurable.
+
+### Open, not done
+
+- **Live oaks.** Census built; no tree geometry written, no placement rule, nothing
+  changed in `src/streetfurniture.js`. All 276 trees are still palms.
+- **Main St east re-massing.** `massing-truth.mjs` built; the table is unchanged.
+  Buildings 29 (106 m frontage, h 12.8) and 28 (h 9.6) still stand where the
+  photographs show one tall retail storey, at +38.8 and +24.2 deg.
+- **Glass bronze, not cobalt.** Not started. Engine B/R 1.49-2.07 against a
+  reference of 0.67-0.83, and pane:wall 0.49 against 0.12.
+
+## The renderer asked for anti-aliasing and never got any
+
+An independent art critic's headline finding, and the cheapest large win in the
+build. `district/main.js` constructed the renderer with `antialias: true`. That
+flag configures multisampling on the **default framebuffer** — and the scene is
+never drawn there. `PostStack` renders it into an offscreen HDR target, and the
+only thing that reaches the default framebuffer is a fullscreen triangle with no
+interior edges to resolve. So the request had been inert for the build's whole
+life while looking, in that one line, exactly like working anti-aliasing.
+
+Confirmed in source before anything was changed: the HDR target at `src/post.js`
+is created with no `samples:` option, and `grep` for FXAA or SMAA over the whole
+post chain returns **0**.
+
+### The instrument
+
+One scanline is an anecdote. `tools/aa-edges.mjs` turns it into a population: it
+walks every row and column as a 1-D luma signal and counts, for each edge that
+runs between two **flat plateaux**, how many samples fall strictly between them.
+The plateau requirement is what makes it a SILHOUETTE metric rather than a texture
+one — it selects sky against a mast, or a lit wall against a dark one, and ignores
+the interior of a brick texture where "transition width" would mean nothing. A
+12% deadband at each end stops 8-bit dither and the composite's own ordered dither
+manufacturing an intermediate level.
+
+`--selftest` separates four synthetic cases and **passes**: a hard step reads
+hardFrac 1.00, a 1-sample ramp reads 0.00/width 1.00, a 3-sample ramp reads
+0.00/width 3.00, and a flat field reads **n/a rather than 0 or 1** — which is the
+case that matters, because a metric that reports "smooth" on a region with no
+edges in it looks exactly like working anti-aliasing.
+
+### What the four arms measure
+
+All four captured in one page session at one camera, with the arm asserted from
+the render target's own `samples` and the renderer's context attribute, so an arm
+cannot silently be the wrong one. **All four digests differ** (4858ea / a2b5b0 /
+b8e731 / 04e44d), which is the check the lamp-pool A/B failed earlier this session.
+
+| arm | hard-stepped edges | mean width | draw calls | post passes |
+|---|---|---|---|---|
+| off | **43.7%** | 1.41 | 189 | 8 |
+| **msaa x4 (shipped)** | **16.1%** | 1.80 | **189** | 8 |
+| fxaa | 22.2% | 1.93 | 190 | 9 |
+| msaa + fxaa | 9.7% | 2.10 | 190 | 9 |
+
+MSAA takes hard-stepped silhouettes from 43.7% to 16.1% — a **63% reduction** —
+for **zero additional draw calls**, because it is a property of the target rather
+than a pass. `msaa+fxaa` reaches 9.7% but costs a pass and blurs more (mean width
+2.10 against 1.80), and FXAA cannot tell a silhouette from a one-pixel piece of
+signage lettering. MSAA alone is the shipped default; the others stay reachable
+through `setAA()` because the choice is a measurement, not an opinion.
+
+`antialias` on the renderer is now explicitly **false**, with the reason written
+where the misleading line used to be: asking for it there would only allocate a
+multisampled backbuffer nothing renders into.
+
+Gate after: draw **226**, triangles **760,529**, stall **9.3 ms** inside its
+7.1-16.4 noise band, heap **-31 MB**.
+
+### Still open on this
+
+FXAA runs after the composite on the tonemapped 8-bit image, deliberately — it
+thresholds on luma contrast, and pointed at the linear HDR target it would see a
+60,000-nit sky against a 600-nit wall and call every pixel an edge. That path is
+built and measured but not shipped, and it has had no second-time-of-day pass.
+
+## CORRECTION: the golden-hour roofline instrument was reading the sun, not the buildings
+
+Two independent adversarial reviews went over this session's work. One of them
+broke the instrument the whole massing pass was measured with. **Several numbers
+published above and in commits `5c273da` and `fa6dced` are withdrawn**, and they
+are listed here rather than quietly edited.
+
+### The defect
+
+`tools/roofline.mjs` finds the roofline as the topmost non-sky pixel per column,
+with `isSky = b>90 && b>=g && b>r+6 && mean>85`. At golden hour our sun sits at
+bearing **134 degrees (SE), 8 degrees up** (`src/sky.js`), so **every `R` view on
+this corridor looks into that half of the dome**. ACES plus the horizon glow
+desaturates our sky until `b - r <= 6` and then past it to `b < r`, and the scan
+stops in the middle of open sky.
+
+Verified directly, column 900 of `523356163931260-R-golden`:
+
+```
+y=  0  177,191,211  b-r  34   sky
+y=180  200,201,207  b-r   7   sky
+y=190  196,194,197  b-r   1   <== DETECTOR STOPS, reports ~31.6 deg
+y=450  218,211,202  b-r -16   still sky
+y=560  254,251,245  b-r  -9   still sky, and BRIGHTER
+y=690  202,168,119                first actual object. True roofline about -2.2 deg
+```
+
+About **34 degrees of one-sided error**, on `R` views only.
+
+`tools/roofline-analytic.mjs` now measures the built side by ray-casting the baked
+footprints through the same camera — no detector at all. It imports the real
+`buildingStyle()` so parapets are the shipped ones, models the streaming LOD tiers,
+and ships four self-checks (projection against `THREE.Vector3.project` to 4.5e-13
+px, row scale against `elevOf` to 7e-15 deg, all 48 stamped yaws reproduced to
+0.049 deg, and a both-ways response test: +20 m gives 61.4, flattened gives -0.1).
+
+Against the pixel detector, per column, **independently recomputed**:
+
+| | median (pixel − analytic) |
+|---|---|
+| **L views** (away from the glow) | **0.02 deg** |
+| **R views** (into the glow) | **14.66 deg** |
+
+A broken ray-caster would be wrong on both sides. Right on `L` and wrong only on
+`R` is the signature of the detector failing in the glow.
+
+### Withdrawn
+
+- **"Main St east +10.1 -> +6.1 deg"**. Direction right, both endpoints wrong.
+  Analytic: **+8.3 -> -1.0** clamped to the frame, **+16.4 -> -1.0** uncensored.
+  The +6.1 residual was mostly R-view glow, not massing.
+- **"Five Points approach +19.9 -> +13.4"**. That leg is **one station, n=2**. Its
+  analytic silhouette moved **0.0 and -0.1 degrees**. The 6.5-degree
+  "improvement" was entirely instrument.
+- **"the residual is still 3.8 deg mean on the hero leg"** and **"one face
+  (x=283 R) sits at +11.0 unchanged ... that is per-BUILDING error"**. x=283 R is
+  analytic 9.7 against pixel 32.4. Instrument, not massing.
+- **"14 pairs, mean absolute error 6.71 -> 5.48, Main St east 6.3 -> 3.8"**, and
+  the single-band comparison at 6.43 on the same set. The 14-pair set was never
+  recorded and is only recoverable by search — two different 14-subsets of a
+  19-pool reproduce it. It also rests on the broken built side.
+
+### Strengthened
+
+- **"12 of 14 marlin-core-east buildings moved, mean 12.6 -> 7.3 m; 0 of 15
+  marlin-core-west"** — exact, from the data, no instrument involved.
+- **"Pineapple and the bayfront unchanged to a tenth of a degree"** is now
+  *proven*: the analytic silhouette is **bit-identical** between the base and
+  after worlds in all 23 of those views.
+- **"the split costs nothing where it was already right"** needs no measurement at
+  all: on Main St east the single-band and split worlds are identical in every
+  height, so the split's whole advantage is the 11 west-of-Five-Points buildings
+  it leaves alone.
+- The sky headline **improves**: columns filled edge-to-edge on Main St east go
+  **61% -> 17%** against a reference of **18%**, not the 62% -> 26% published.
+
+### The reference side is worth less than assumed
+
+A photograph has no geometry, so the reference roofline still comes from pixels.
+`roofline.mjs` now reports five confidence terms per boundary, and on the 48
+photographs: 42% soft (no colour step), 33% near-white, 20% foliage-coloured, 13
+of 48 pinned at the top of frame. `9496096920505025-L` reads 41.9 deg / 74%
+clipped and is, cropped and looked at, **a live oak canopy filling the frame** —
+not a streetwall.
+
+**Clean on all four screens and not pinned: 6 of 48.** Both remaining biases point
+the same way (canopy and cloud read as roofline, raising the reference; the glow
+raised the built side), so on `R` views the published delta was a difference of
+two unquantified upward biases and is not interpretable at all.
+
+### And the noon frames were never lit
+
+The new degenerate-frame guard caught two captures already committed:
+`1414553883288835-{L,R}-noon.png` have mean luma **9.3 and 3.9**. Fed to the
+instrument, a black frame produces its **maximum** reading — 41.9 deg, no-sky
+100%, "+28.3 deg, built is TALLER". The failure mode of the whole chain was the
+most alarming possible answer. `roofline.mjs` now refuses them.
+
+That also means **binding constraint 3 is unmet in substance for the massing
+critique**: the second time of day was captured and is unusable. Recorded as open.
+
+### Guards added
+
+Degenerate frames refused; `--all` with no time argument now exits 2 instead of
+silently measuring an empty set and writing `roofline---all.json`; and provenance
+is checked against the stamp nothing previously read — world, camera, completeness,
+page errors, and the reference views' own freshness. `pano-match.mjs` now stamps a
+**content hash** as well as mtime and size, because a re-bake that changed nothing
+but `meta.baked`'s date moved the mtime and made the guard refuse a frame set that
+was in fact current. mtime is not content, and `touch` defeats it.
+
+## The glazing claim was wrong, and the real defect was what the pane reflects
+
+"The tower pane sits at a fixed 0.82-0.84 of the wall beside it right through
+daylight", filed by three critic rounds. **Not reproduced.** Measured on the main
+face, scene-linear: **0.348 at noon and 0.519 at golden** — it moves by about 2x
+across daylight. 0.82-0.84 does appear, but only in the *lower* bands at *golden*
+(0-8 m: 0.879 on the corridor frame, 0.813 on the tower). It was never a fixed
+number; it was one band at one hour.
+
+Masks verified before anything was read off them: 241,543 glass px against 479,348
+wall px, world-height agreeing with raycasts to 0.07 m, and the opposite-reading
+check firing — `scene.environmentIntensity = 0` takes the glass 3.5 -> 0.5 of 255.
+
+**The pane was already a directional mirror.** Against a chrome ball rendered into
+a float target at the same elevations, it returns a near-constant **third** of the
+environment (0.33, 0.26, 0.33, 0.35, 0.39, 0.36 across 0-50 degrees). So "no
+environment term" was the wrong diagnosis and would have led to the wrong fix.
+
+What was actually wrong is **what it reflects**: our sky peaks just above the
+horizon (8,109 nits at +10 degrees) and dims overhead, low panes reflect
+near-horizontally, and there is no city anywhere in `scene.environment` to block
+that bright band. The tower was therefore **brightest at the pavement and faded
+upward** — the inverse of a photograph:
+
+| band (m) | 0-8 | 8-16 | 16-24 | 24-32 | 32-40 | 40-60 |
+|---|---|---|---|---|---|---|
+| noon, before | 5.1 | 5.5 | 4.9 | 3.7 | 4.0 | 3.4 |
+| noon, after | **3.3** | **2.7** | 4.9 | 3.7 | 4.0 | 3.4 |
+
+`applyGlazingEnv()` puts the street back: a pane at height y sees the mass opposite
+subtend `atan((H-y)/D)`, reflecting the city below that ragged skyline and the sky
+above it. H = 16 m and D = 22 m come from raying all **2,962 baked building edges**
+(86% hit something), not from taste. The city's radiance is
+`urbanAlbedo * iblIrradiance / PI` — the district's own wall palette, so it tracks
+hour, weather and fog for free. **Zero new varyings, uniforms, textures, draw calls
+or programs.**
+
+The wall is untouched (x0.999-1.002 across every band) and only glass below the
+skyline moves. The builder caught its own live-fire error on the way: the first
+edit left `applyGlazingEnv` after an existing `return`, i.e. dead code — the same
+silently-identical-arms failure as the lamp A/B — and the probe now asserts the
+program is actually patched (`programs with glazeEnv 2/55`).
+
+Open, and said out loud: no matched **night** A/B (argued inert at 0.1-0.3 nits,
+not measured); the fix only removes light and no compensating gain was invented;
+and H and D are district-wide constants, so a bayfront pane with nothing opposite
+gets the same 16 m skyline as one on Main Street.
+
+## The lamp margin, and hysteresis demonstrated rather than asserted
+
+Review found the incumbent margin was applied twice and the halves were not
+commensurate: the distance discount was worth 8 rank-metres while the sphere
+dilation was worth `maxDistance + swapMargin` = 138, a **17x asymmetry**. A lamp 50
+m behind the camera — which by the pool's own criterion cannot light anything
+visible — held rank 42 and outranked every in-view lamp beyond 42 m.
+
+`held` now changes **exactly one thing**: the radius of the sphere the view test
+uses. Every rank is now exactly `d` or exactly `d + maxDistance` — 45,123 bench
+positions, 0 off-grid. The same lamp at 45.95 m behind now scores 45.95, its true
+distance, so it can only outrank lamps genuinely further away. The 8 m band is
+measured at 1 cm steps: leaves view at **45.81 m as a challenger, 53.81 m as an
+incumbent**, and **0.00 m at margin 0** as the negative control. Wasted slots over
+24 headings: **61 of 240 at margin 8 and 61 of 240 at margin 0** — identical, so
+the residual costs nothing measured. That waste is supply-limited, not
+margin-caused: only 6 of the 15 emitters within 130 m of the corridor camera can
+reach the view at all.
+
+The earlier `swapMargin` evidence was also weak, and the review was right about
+why: the boundary was located at margin 0 and then dithered at margin 8, so "0
+swaps" was equally consistent with a shifted-but-still-sharp threshold. A two-path
+sweep settles it — the same heading gives a **different lit set depending on which
+way the camera arrived**:
+
+| | switches going up | coming down | path-dependent |
+|---|---|---|---|
+| margin 8 | 19.5, 26.0 deg | 15.5, 21.5 deg | **17 of 41 angles = 8.5 deg** |
+| margin 0 | 19.5, 21.5 deg | 19.5, 21.5 deg | **0** |
+
+A shifted threshold cannot produce that, and margin 0 proves the rig by collapsing
+it to zero. Churn under dither was then run at **both** candidate boundaries — the
+control that was missing — and margin 8 gives 0 reassignments at each while margin
+0 gives 23.
+
+**Emitter count settled: 543**, re-derived by replaying the placement loop against
+the bake — 582 drivable edges, 1,476 segments, 1,141 shorter than 26 m and skipped,
+cap of 1,100 never binding. Three comments disagreed (233 / 543 / 1100) and now
+agree.
+
+**Found, measured, NOT fixed:** `sky.update(camera)` runs before `chase.update()`,
+the same class of bug just fixed for the lamp pool and a worse case. After a 30
+degree camera jump the sky's captured rotation still reads the old heading for 1-2
+rendered frames, carrying the *full* rotation, so the dome is drawn from a
+different camera than the geometry beside it. Moving the call is not sufficient —
+`sky.update` reads `camera.matrixWorld` and nothing refreshes it until the renderer
+does at end of frame, so it also needs its own `updateMatrixWorld()`, as
+`LightPool.setView()` does. `weather.update` has the same ordering and does **not**
+matter: it reads only `camera.position`, for a rain volume and a splash centre
+snapped to a 2 m grid, and one frame of travel is 0.93 m at 100 km/h.
+
+## The queue counter was a symptom: chunks were being deleted while wanted
+
+Chased on a builder pass. The counter question turned out to be the cheap half.
+
+### The counter, answered
+
+`stats.queued` was assigned in exactly one place, right after the queue rebuild
+and before `_drainQueue()`, and never touched again as the queue drained. Worse,
+**the rebuild is skipped entirely on any update that does not cross a chunk
+boundary** — which, parked, is all of them. So the number was the rebuild loop's
+verdict for the last boundary crossing, frozen. After a cold start that verdict is
+"the whole ring is missing", which is why it shadowed the loaded-chunk count at
+69-81 rather than sitting near zero.
+
+Measured parked and settled (`tools/stream-queue-probe.mjs`, `docs/stream-probe.json`):
+want 44, missing 0, LOD-differs 0, already-correct 44, **live queue depth 0** — the
+rebuild pushes nothing — while the reported figure said 44. One forced rescan on
+that same settled world took it from 44 to 0 without loading or unloading anything.
+
+`report()` now derives a live `queued` — queue depth plus the in-flight chunk,
+because a chunk being built is real outstanding work. The scan-time figure was
+first kept as `queuedAtScan`; a review then found it had one write and **no
+readers anywhere**, so a misleading field had simply become a dead one, and it is
+now deleted. If a stall-budget gate ever wants "work created by one crossing", it
+should come back with the reader that needs it, in the same change.
+
+**Four harnesses had each invented a different wrong reason for that number** —
+"a cumulative counter" (`contact.mjs`), "the queue never drains" (`sun-share.mjs`),
+"the far ring keeps a permanent backlog" (`lamp-onscreen.mjs`), "the far ring keeps
+re-queueing" (`glaz-probe.mjs`). None of those happen. A misnamed field cost four
+independent wrong explanations.
+
+### The real defect underneath it: wanted, present, unqueued, then deleted
+
+Disposal is spread at `unloadsPerUpdate = 1`, so a chunk can still be sitting in
+`_pendingUnload` when the player turns round and it re-enters `want`. **Nothing
+took a key back out of that map.** The drain loop disposes whatever is in it
+without consulting `want`, while the queue rebuild skips the same chunk because at
+that moment it is still in `this.loaded` with the right LOD. So the chunk is
+wanted, present, unqueued — and then deleted.
+
+> **Correction.** The first version of this entry, and the commit message at
+> `258aded`, quoted figures from a run of the *fixed* code — I re-ran the probe
+> after applying the fix and it overwrote its own before-evidence, so the entry
+> cited a file that refuted it. The defect is real; the numbers below are the
+> re-measured ones, taken against `258aded^` served from a scratch checkout.
+> The commit message cannot be corrected without rewriting history, so it stands
+> wrong and this is the record. **A probe that writes to a fixed output path will
+> destroy its own control run.** Before/after now go to distinct files.
+
+Measured pre-fix (`tools/stream-uturn-probe.mjs` → `docs/stream-uturn-before.json`,
+`258aded^`). Home chunk 1,0, want = 94. Cross one boundary, dwell 3 updates, cross
+straight back:
+
+- the return rescan logs **3 keys in `want` and in `_pendingUnload` at once**, and
+  queues 6 — **none of them those 3**, because all 3 are still in `this.loaded` at
+  the right LOD (`alreadyCorrect` 88);
+- over the next 3 updates, with the rescan count frozen at 3 and **`loads` frozen
+  at 101** — no build is ever started for them — `missing` climbs **5 → 8**,
+  `unloads` climbs **12 → 15**, and the wanted-and-pending count falls 3 → 0. One
+  disposal per update, each one a wanted chunk;
+- **it does not self-heal.** Once the queue drained (loads 101 → 106), `missing`
+  sat at exactly **3 for the next 20 samples**, updates 73 → 94, with an empty
+  queue, no job in flight and `loads` frozen at 106;
+- only a forced rescan repaired it, and it cost **3 full chunk builds**:
+  loads 106 → 109.
+
+The cost is a dispose plus a full chunk build per u-turn, both landing in the stall
+budget, for chunks that never needed to leave. They are always far-tier — a chunk
+only exits `want` from the outer edge of the ring, so the near ring cannot lose
+geometry this way.
+
+The fix is one line: `else this._pendingUnload.delete(key)`.
+
+Same probe against the fixed tree (`docs/stream-uturn-after.json`): the return
+rescan logs **0** keys in both maps, `unloads` stays frozen at 11 across the whole
+24-update watch window, `missing` falls 5 → 0 instead of climbing, and the closing
+forced rescan finds nothing to repair (`alreadyCorrect` 94, `loads` unchanged).
+
+### And a second one under that: the in-flight chunk was built twice
+
+Found by an adversarial review of the above, and **pre-existing** — it measures the
+same at `258aded^`. `_drainQueue` guarded a dequeued entry only with
+`if (!want.has(next.key)) continue;` and never consulted `this.loaded`. The chunk
+being built is in *neither* `loaded` nor the queue — `this.job` is its own place —
+so a rescan landing mid-build re-queues it as a fresh load. The job completes and
+writes `loaded`; the duplicate then dequeues with `swap:false`, disposes nothing,
+and adds a **second group to root**. The first is orphaned: still parented, still
+drawn, still holding its buffers, and invisible to `this.loaded`, so nothing will
+ever dispose it. Its roads and zone polygons sit at the same fixed `y` as the new
+copy, which is a z-fight.
+
+The same branch also disposed `this.loaded.get(key)` on a LOD swap **without
+deleting the key**, so between the dispose and the rebuild landing, `loaded`
+pointed at a group that had left the scene — `chunksLoaded` counted it, and a
+rescan in that window read its stale `cur.lod` and could call the chunk already
+correct.
+
+Measured on a zig-zag stress walk, ~1,520 updates and 163 rescans against each tree
+(`tools/stream-churn-probe.mjs`). It is a stress walk, not the route: it crosses a
+boundary about every 10 updates, so these are an upper bound on churn, not a
+prediction of the gate's.
+
+| | before (`258aded^`) | after |
+|---|---|---|
+| orphaned groups in root at rest | 3 | **0** |
+| chunk groups in root vs `loaded.size` | 96 / 93 | **94 / 94** |
+| orphan meshes / triangles | 12 / 11,272 | **0 / 0** |
+| updates with a `loaded` entry whose group had left the scene | 649 of 1,520 | **0 of 1,517** |
+| `_beginBuild` on a key already in `loaded` | 1,070 | **0** |
+| zero-queued updates whose committed want map was **not** satisfied | 6 of 813 | **0 of 819** |
+
+The fix is again one guard, deciding from `this.loaded` now rather than from the
+`swap` flag stamped at scan time: skip the entry if the chunk is already there at
+the wanted LOD, and otherwise dispose **and delete** before rebuilding.
+
+That last table row is also the answer to a question left open by the counter fix:
+a chunk was sitting at the wrong LOD, unqueued, after a u-turn. It was not
+instrument drift — a floating-point tie on the LOD boundary would not care about a
+change to the dequeue path, and this one went to zero across it.
+
+### What `queued === 0` is allowed to promise
+
+It means: every chunk in the want map committed at the last crossing is loaded at
+its wanted LOD, and no build is in flight. That is the settle signal four harnesses
+wanted. **It does not mean the streamer is idle** — disposal is a separate budget,
+and 237 of 819 zero-queued updates still had chunks awaiting disposal, up to 8 at
+once, drawn and holding their buffers the whole time. A settle check that cares
+about draw calls or triangles has to wait on `pendingUnload` too. It is also a
+statement about the last crossing's want map, not about where the camera is right
+now: `desiredLod()` reads a continuous position but the map is only rebuilt on a
+chunk change, so the ring is deliberately stale between crossings (467 of the
+zero-queued updates, in both trees — by design, not a defect).
+
+## The lamp pool now ranks by what it can light, and the A/B that said otherwise was broken
+
+543 emitters, 10 slots, chosen by horizontal distance alone. Three critic rounds
+filed "lamps glow without lighting".
+
+The rank is now view-aware, and the test is deliberately **not** "is the lamp on
+screen" but "can this lamp light anything on screen" — the emitter's own falloff
+sphere against the view frustum. That keeps a lamp just off the left edge, which
+lights pavement that is in shot, and keeps one a few metres behind whose 46 m reach
+still covers the road ahead, while dropping one 60 m behind that cannot reach any
+visible surface. Anything failing the test is ranked after everything that passes.
+
+A frame-ordering bug fell out of it: `lightPool.update()` ran BEFORE
+`chase.update()`, which is what writes the frame's camera transform. Selection was
+ranking against last frame's view — a lag the player would see as the lit set
+trailing the turn. It now runs after.
+
+### The A/B reported a clean null, and the null was the instrument
+
+The first run compared legacy against view-aware across eight cameras and found
+**zero difference at all eight**. That reads as "the change does nothing".
+
+Every legacy row also recorded `viewAware: true`, which is incoherent — the arm
+that exists to have the bias off was reporting it on. The cause: the switches were
+handed to `page.evaluate(sw)` as a **string** holding an arrow function.
+Playwright evaluates a string as an expression, so it built a function object and
+threw it away. Neither arm ever ran. The PROBE worked only because it was invoked
+as `` `(${PROBE})()` `` — with the call parentheses. Both arms measured whatever
+`main.js` had left the pool in, so identical results were guaranteed.
+
+The harness now **asserts `pool.hasView` matches the arm** and throws rather than
+recording a row, so this cannot silently no-op again.
+
+### What the corrected A/B says
+
+Eight cameras on the hero route, along and across, at night. Two have no emitters
+in range and measure nothing; the other six:
+
+| | legacy | view-aware |
+|---|---|---|
+| lit lamps that can light a visible surface | **34** of 60 | **51** of 60 |
+| lit lamps behind the camera | **34** | **19** |
+| lit lamps on screen | 9 | 18 |
+
+Better at all six live cameras, worse at none. The night frame's mean luma goes
+25.9 → 31.1 with 35.5% of pixels changed; **dusk moves 107.83 → 107.88**, which is
+the regression check — lamps are on at dusk too and the change does not disturb it.
+
+### `swapMargin` was a dead field and has now earned its place
+
+It was set in the constructor and read nowhere, because distance does not change
+when the player turns and so there was no boundary to flicker across. Making
+selection view-dependent creates one. It is now applied twice, both as a length:
+dilating an incumbent's sphere so it must fall clearly out of view before losing
+its slot, and shortening an incumbent's effective distance so a challenger must be
+clearly closer.
+
+A monotonic sweep said it bought nothing, which is the wrong exercise — nothing
+crosses a boundary twice. On a **yaw dither** around a heading where an emitter
+sits on the frustum edge: **margin 0 gives 11 slot swaps in 24 samples, margin 8
+gives 0**. The instrument can produce the opposite reading, and did.
+
+## Main Street east was 1.67x too tall, and the corridor is two massing regimes
+
+Acting on the audited finding above. `tools/bake/massing.mjs` `marlin-core` applied
+ONE storey distribution along the whole spine, bayfront to Main St east. Measured
+against the photography leg by leg, that single table was wrong in a specific way:
+the eastern leg was far too tall and the western leg was already right.
+
+**First attempt: one corrected table for the whole band. It worked and it broke
+things.** Re-derived from 16 street-facing walls with an unclipped reference angle,
+the candidate that best centred the distribution measured 0.94 median and 0.95 mean
+built/reference ratio against the old table's 1.67 (only 2 of those 16 walls had
+been within a third of the real height). Five candidates were scored before one was
+chosen; the winner was not the one with the best median but the one with the
+tightest spread, 0.46-1.81 against 0.25-2.41.
+
+Re-baked and re-measured, the hero leg improved — and two faces that had been
+**exactly right** regressed: x=34.6 went 0.0 -> -10.4 deg and x=-240.4 went -20.2 ->
+-23.6. Both are west of Five Points. A correction aimed at the whole corridor had
+shortened the half that was not wrong.
+
+**The fix is that the corridor is not one regime.** Split at the Five Points
+junction, same spine geometry, index 5:
+
+| leg | before | what it is |
+|---|---|---|
+| `marlin-core-west` bayfront -> Five Points | **0.0 deg median, already correct** | carries the district's real towers |
+| `marlin-core-east` Five Points -> Main St east | **+10.1 deg median, 20/24 too tall** | a two-to-three storey retail wall |
+
+West keeps its original table untouched. East takes the re-derived one, with a
+floor of 2 storeys above 300 m2 because a 3.2 m single-storey box on a retail wall
+reads as a shed and the reference has none.
+
+### Result, on the same instrument, before and after
+
+| leg | median delta | built columns with NO sky | mean abs delta |
+|---|---|---|---|
+| **Main St E of Five Points** | +10.1 -> **+6.1** | **62% -> 26%** | 12.1 -> 9.9 |
+| Five Points approach | +19.9 -> **+13.4** | 71% -> 52% | 14.4 -> 11.1 |
+| Main St @ Pineapple | 0.0 -> **0.0** | 38% -> 38% | 7.3 -> 7.4 |
+| bayfront leg | -0.9 -> **-0.9** | 18% -> 18% | 7.0 -> 7.0 |
+
+Restricted to the 14 pairs where **both** images are unclipped in **both** runs, so
+every number is a measurement rather than a lower bound: whole-corridor mean
+absolute error **6.71 -> 5.48 deg**, Main St east **6.3 -> 3.8**, and the other two
+legs **unchanged to a tenth of a degree**. The single-band attempt scored 6.43 on
+that same set, so the split is better *and* costs nothing where it was already
+right — which is the whole point of splitting it.
+
+The headline number is the sky. On the hero leg our streetwall filled the frame
+edge-to-edge in 62% of image columns; it now does in 26%, against a reference that
+shows sky in 82%. Main Street reads as a low street under a wide Florida sky
+rather than as a canyon.
+
+**14 buildings are in `marlin-core-east` and 12 of them moved** (mean height 12.6 ->
+7.3 m). `marlin-core-west` is 15 buildings and **0 moved**, which is the check that
+the split did what it says.
+
+### What this does NOT fix
+
+A distribution keyed on footprint area cannot make an individual building right. On
+the unclipped set the residual is still 3.8 deg mean on the hero leg and one face
+(x=283 R) sits at +11.0 unchanged. That is per-BUILDING error, and the instrument
+to author against it now exists: `tools/pano-match.mjs --id <pano>` plus
+`tools/roofline.mjs` gives a per-wall number in about forty seconds. The five
+hand-placed `LANDMARKS` are untouched and at least one of them deserves the same
+treatment — `Main Street Arcade` puts 7 levels at (250, -150) where the station at
+x=239 measures a reference implying about 2.5.
+
+## Measurement integrity, a fifth of the same shape: a sliding window matched the previous run's frames
+
+The massing change was re-baked, the 48 matched frames re-captured, the roofline
+re-measured — and every leg came back **identical to three decimal places**. Main
+St east still +10.1 deg median, still 20 of 24, still 62% of columns with no sky.
+The obvious conclusion was that the change had done nothing.
+
+It had. The frames were the old ones.
+
+The capture was waited on with
+
+```
+until [ "$(find docs/shots/pano-match -name '*golden.png' -newermt '-25 minutes' | wc -l)" -ge 48 ]
+```
+
+`-newermt '-25 minutes'` is a **sliding** window. The previous run's 48 frames were
+themselves less than 25 minutes old, so the condition was true the instant it was
+first evaluated, the wait returned immediately, and the measurement ran against a
+directory that had not been rewritten yet. Seventeen of the forty-eight had been
+replaced by then; the rest were answers about the previous build.
+
+What made it survivable was that the frame was checked against the one already
+committed and found **byte-identical** — not merely similar. A render is not
+bit-stable across a data change; identical bytes meant identical input, which
+pointed at the sample rather than at the change. The served `district.json` was
+also confirmed to carry the new heights (marlin-core mean 7.8 m), which ruled out
+a caching explanation and left only staleness.
+
+**The fix is structural, not a resolution to be careful.** `tools/pano-match.mjs`
+now stamps its `index.json` with `data/district.json`'s mtime and size, and
+`tools/roofline.mjs` **refuses to measure at all** — exit 3, no numbers printed —
+if any frame it is about to read predates `data/district.json`. Verified by running
+it on the mixed directory, where it reported `29 of 48 frames predate
+data/district.json` and stopped.
+
+This is the fifth failure of this exact shape in the ledger, and the first three
+were all "the sample was not what I thought it was". The general rule stands and
+gets sharper: **an absolute reference (is this file newer than that file) is safe;
+a relative one (is this file recent) is not, because "recent" silently includes the
+thing you are trying to replace.**
+
+## Street-level reference, and a headline diagnosis of mine that failed its own audit
+
+A session finally held `MAPILLARY_TOKEN`. What came back changed the instruments
+more than it changed the art, and the first thing it did was refute me.
+
+### The fetch tool was hiding 99% of what is there
+
+`tools/fetch-mapillary.mjs` ran for the first time and returned **39 images, every
+one a panorama from a single 2024 sequence**. Read literally that says the district
+has no flat street-level coverage. It has plenty; the tool could not see it.
+
+The Graph API caps a bbox response and returns whatever it reaches first, so one
+query over the trim box returns roughly one sequence. Gridding the box helps and
+does not fix it, and **the proof is that the answer keeps moving**: the same box
+censused at `GRID=4` twice returned 4,348 then 4,814 unique images, and at `GRID=8`
+returned 6,686 (flat 1,257 / 1,586 / 2,513). A count that grows as you subdivide is
+still hitting the cap; one that changes between identical runs is a
+nondeterministic subset. **The census is now reported as a lower bound and says so
+in its own output.**
+
+Selection no longer runs off the census at all. It queries a small box at each
+corridor station — about 80 m across, far under the cap — which returns everything
+there and is local and repeatable. 29 images now cover marina → Five Points → Main
+St east, one flat and one pano per 45 m station, newest capture preferred.
+
+### The panoramas needed reprojecting, and the convention needed measuring
+
+431 of the 670 images within reach of a station are 360 spheres, and all of the
+newest are. Raw they cannot be used to judge a building: equirectangular bends a
+straight cornice into a sine wave. `tools/reproject-pano.mjs` remaps them to
+rectilinear views aimed at either street wall, which makes them **better** than the
+flat frames — a flat frame points wherever the capture vehicle was going, a sphere
+can be aimed at the shopfront.
+
+Which bearing sits at the image's horizontal centre is a convention, not a fact
+derivable from the file, and **guessing it wrong yields views that are sharp,
+plausible, and pointing at the wrong building** — the worst kind of wrong, because
+nothing about the output looks broken. So `--calibrate` renders one pano at world
+yaw 0/90/180/270 on the stretch of Main Street that runs dead east-west, where a
+view down the street and a view at a wall are ninety degrees apart. Run 2026-09-02:
+yaw 90 gave the carriageway receding east with the centreline straight and First
+Methodist's steeple where it stands; yaw 180 gave a shopfront square-on with a
+level parapet. Both halves, so it could have failed and did not. Straight edges
+coming out straight is also what proves the remap itself — a sign error bends them
+visibly.
+
+### The instrument that made the comparison honest
+
+`tools/pano-match.mjs` parks the engine camera **at the pano's own x,z**, on the
+same bearing, with the same eye height, pitch and field of view (75 h on 4:3 →
+59.8 vertical for three.js). The photograph and the frame then differ only in what
+we built. `tools/roofline.mjs` reads both and reports, per image column, the
+elevation angle of the topmost built thing — valid only because both pipelines
+share one camera model by construction, so a row index means the same angle in
+each.
+
+### My headline read, and why the first version of it was wrong
+
+Looking at a matched pair by eye, the difference was obvious: the reference has a
+2-storey shopfront with sky above it, and we render a slab filling the frame. I
+wrote down "**the Main Street streetwall is systematically too tall**".
+
+Pooled over all 48 pairs that is **false**: delta p50 median +3.4 deg, taller in 28
+of 48, range −24.5 to +29.0. No systematic bias. Two hypotheses died there — the
+massing one, and a follow-up guess that the difference was palm canopy overhead,
+which measured 0.6% of the upper frame in the reference against 0.3% in ours.
+
+**The pooled number was hiding the finding, not disproving it.** Segmented by
+corridor leg:
+
+| leg | n | delta p50 median | taller in | reference roofline p50 | built |
+|---|---|---|---|---|---|
+| **Main St E of Five Points** | 24 | **+10.1 deg** | **20/24** | 25.5 deg | **41.9 deg (clipped)** |
+| Main St @ Pineapple | 10 | 0.0 | 4/10 | 39.4 | 39.3 |
+| bayfront leg | 12 | −0.9 | 2/12 | 41.9 (clipped) | 37.8 |
+| Five Points approach | 2 | +19.9 | 2/2 | 33.0 | 41.9 (clipped) |
+
+The corridor is **correctly massed at Pineapple and along the bayfront**, and
+**systematically over-massed east of Five Points**, where our roofline pins at the
+top of frame (62% of columns see no sky at all) against a reference that shows sky
+in 82% of them. Eight consecutive stations from x=107 to x=555 read +20 to +29 deg.
+Worst: x=197 (+29.0), x=331 (+28.3), x=107 (+26.0), x=374 (+24.7), x=148 (+24.7).
+
+All 46 corridor footprints are `s: "authored"` — these heights were authored by
+hand, not defaulted, so this is an authoring error and not a bake artifact
+(binding constraint 9).
+
+**The instrument was negative-tested before any of this was believed.** It reports
+−24.5 deg where we are shorter than the reference, so it can produce the opposite
+reading; and where a reading is clipped at frame top it is reported as a LOWER
+bound with the clipped fraction beside it, never as a measurement. The two tools'
+corridor-bearing definitions were also checked against each other across all 24
+panos and agree to within 1 deg — had they not, "L" would have meant different
+walls in the photo and the render, and every delta would have been scrambled in
+exactly the way the pooled numbers first suggested.
+
+## The white rectangle is NOT the NaN guard, and the guard is still doing something
+
+The test recorded at Round 6 and never run has now been run. `sanitize()` in
+`src/post.js` gained a `debugSanitize` uniform that paints every pixel the guard
+catches an unmistakable green; the probe captures the corridor hero frame twice in
+one page session, guard-normal and guard-flagged, so the only difference between
+the two frames is that uniform.
+
+**Refuted.** In the reported box (193–290, 349–400) the guard paints **0%**. The box
+is 24.8% near-white with the guard normal, and none of that white is the guard's
+own pixels.
+
+But the guard **does** fire: 1,334 pixels frame-wide, 96% of them inside the column
+band x=344–408, centroid (390, 363). And the box's white fraction falls **24.8% →
+15.4%** when the guard's output changes from a 60000 white to a 40000 green, while
+zero pixels inside the box are green. The only path by which a change 100 px away
+alters the box is **bloom**. Both runs reproduced to the pixel (1333 then 1334), so
+this is a measurement and not frame noise.
+
+So the honest verdict is neither of the two the hypothesis offered: the white
+rectangle is not the guard's pixels, but roughly **a third of its whiteness is
+bloom fed by an overflow the guard is catching a hundred pixels away**. The
+remaining two thirds are something else and still unattributed. The overflow at
+x≈344–408 is a narrow vertical band over y 293–568 — the shape of a single building
+edge or glazing column — and is the thing worth chasing next.
+
+`docs/sanitize-probe.json`, `docs/shots/sanitize-{off,on}-golden.png`.
+
 ## The district was dressed as a generic North American city, and it is Sarasota
 
 `data/district.json` `meta.origin` is 27.335, -82.54125 — Main Street at Five
@@ -286,6 +2591,21 @@ reverting it returns 0.00. A gate that cannot fail is not a gate.
 
 | Date | Gate | Result | Evidence |
 |---|---|---|---|
+| 2026-10-14 | **drive-through + 30 traffic, the N>=5 stall protocol on a CLEAN box** (fresh 4-core container, nothing else alive) | **WARN** on the protocol's statistics — stall **8.6, 17.2, 10.6, 9.1, 8.0 ms**: median **9.1**, p80 **10.6** against warn 8 / fail 16, one run of five over fail. Runs 1 and 2 did byte-identical streaming work and read 8.6 and 17.2. tris p95 868,772-876,420 (WARN, as recorded since 2026-09-01), draw p95 257-263 (PASS). See BACKLOG #42 for what the spread is and is not | `docs/stall/head-9fad52a/` |
+| 2026-09-04 | **drive-through + 30 traffic**, with live oaks on the corridor | **PASS/PASS/WARN** — draw p95 **225**, tris p95 **773,816** (+14,247, 6.8% under warn), stall **8.3 ms**, heap **-3 MB** | `docs/drive-traffic.json` |
+| 2026-09-04 | **drive-through + 30 traffic**, foliage alpha stencil + restored oak density | **PASS/PASS/WARN** — draw p95 **225** (unchanged), tris p95 **785,699** (+11,883, 5.3% under warn), stall **9.7 ms**, heap **-22 MB**. Stall was already 8.3 ms pre-round and its own noise band is 5.3–24.2 ms on identical builds; not attributable here. | `docs/drive-traffic.json` |
+| 2026-09-04 | **drive-through + 30 traffic**, square leaf stamps (cards fix) | **PASS/PASS/WARN** — draw p95 **225** (unchanged), tris p95 **784,737** (−962 vs the stencil round, 5.5% under warn), stall **8.3 ms** (back to its pre-stencil value), heap **−8 MB** | `docs/drive-traffic.json` |
+| 2026-09-05 | **drive-through + 30 traffic**, after six rounds: noon stop, bark stencil, junction arbitration, canopy mass, glass tint, audio+wanted wired | **PASS/PASS/PASS/PASS** — the first all-green gate of the session. draw p95 **230**, tris p95 **804,602** (3.1% under warn), stall **7.8 ms** (under the 8 ms warn for the first time), heap **+3 MB**. Run on a QUIET tree: the previous attempt read 799,708 while two rounds were still in flight and was discarded. | `docs/drive-traffic.json` |
+| 2026-09-04 | **drive-through + 30 traffic**, after the reference-authored heights | **PASS/PASS/WARN** — draw p95 **226**, tris p95 **759,569**, stall **12.4 ms** inside its 7.1-16.4 band, heap **-27 MB** | `docs/drive-traffic.json` |
+| 2026-09-04 | **drive-through + 30 traffic**, with MSAA x4 on the HDR target | **PASS/PASS/WARN** — draw p95 **226**, tris p95 **760,529**, stall **9.3 ms** inside its 7.1-16.4 band, heap **-31 MB** | `docs/drive-traffic.json` |
+| 2026-09-03 | **drive-through + 30 traffic**, after the glazing reflection, the in-flight chunk guard and the lamp margin rework | **PASS/PASS/WARN** — draw p95 **228**, tris p95 **766,853**, stall **12.5 ms** inside its 7.1-16.4 noise band, heap **-1 MB** | `docs/drive-traffic.json` |
+| 2026-09-03 | **lighting sweep**, with the glazing reflection in | **PASS** — all four times of day, both negative tests firing | `docs/daynight.json` |
+| 2026-09-03 | syntax / golden-trace / physics / geom-audit | PASS — 92 modules, 30 samples, 10 checks | `npm run gates:static` |
+| 2026-09-02 | **drive-through + 30 traffic**, after the streaming unload fix and the view-aware lamp pool | **PASS/PASS/WARN** — draw p95 **228**, tris p95 **762,402**, stall **9.7 ms** inside its 7.1-16.4 noise band, heap +3 MB | `docs/drive-traffic.json` |
+| 2026-09-02 | **lighting sweep**, after the view-aware lamp pool | **PASS** — all four times of day, both negative tests firing | `docs/daynight.json` |
+| 2026-09-02 | **drive-through + 30 traffic**, after the Main St east massing split | **PASS/PASS/WARN** — draw p95 **228** (was 229), tris p95 **760,681** (was 766,051), stall **8.7 ms** inside its 7.1-16.4 noise band, heap +3 MB | `docs/drive-traffic.json` |
+| 2026-09-02 | **lighting sweep**, after the massing split | **PASS** — all four times of day, both negative tests firing | `docs/daynight.json` |
+| 2026-09-02 | syntax / golden-trace / physics / geom-audit, after the massing split | PASS — 81 modules, 30 samples, 10 checks, every prop reaches its host surface | `npm run gates:static` |
 | 2026-09-02 | **drive-through + 30 traffic**, after the Sarasota streetscape pass | **PASS/PASS/WARN** — draw p95 **229** (was 228), tris p95 **766,051** (was 727,193, +5.3%), stall **13.9 ms** inside its 7.1-16.4 noise band, heap +6 MB | `docs/drive-traffic.json` |
 | 2026-09-02 | **lighting sweep**, after the streetscape pass | **PASS** — all 4 times of day inside the envelope, `paths: 1`, both negative tests firing | `docs/daynight.json` |
 | 2026-09-02 | syntax / golden-trace / physics / geom-audit | PASS — 82 modules, 30 samples, 10 checks, `awningArmAboveFabric 0.00`, and the awning check verified able to FAIL before its null result was trusted | `npm run gates:static` |
@@ -1891,6 +4211,43 @@ than by rewriting the pushed history.
 
 ## Threshold change log
 
+### 2026-09-05 — five ACES-input thresholds restated for the display transfer (strictness HELD)
+
+`src/post.js`'s composite now applies an sRGB encode after the tonemap. Five gates
+and clamps are written in ACES INPUT units but exist to bound a DISPLAY value, and
+inserting a transfer function between the two changes what the same number
+permits. Each was restated so the display value it allows is identical:
+
+| where | quantity | before | after | display byte either side |
+|---|---|---|---|---|
+| `daynight.js` `normalisePostExposure()` | fog colour clamp | 0.85 | **0.410** | 196 |
+| `daynight.js` `normalisePostExposure()` | inscatter clamp | 2.2 | **1.193** | 236 |
+| `daynight.js` `audit()` | fog washes out | 1.2 | **0.60** | 214 |
+| `daynight.js` `audit()` | sun lobe blows | 3.0 | **1.744** | 243 |
+| `sky.js` `audit()` | mid-sky is blown | 1.0 | **0.491** | 205 |
+| `sky.js` `fogCeiling` | ceiling handed to post | 1.1 | **0.545** | 210 |
+| `sky.js` `inscatterCeiling` | ceiling handed to post | 2.7 | **1.528** | 241 |
+
+Each new value solves `srgb(aces(x')) = aces(x)` for the old `x`, so no frame that
+was permitted before is forbidden and none that was forbidden is now permitted.
+**Left at the old numbers every one of them would have been LOOSENED**, and by a
+lot: the mid-sky gate would have stopped firing until mid-sky reached 229/255
+instead of 205, and the far field would have been allowed to reach 222 where it
+was allowed 196. That is the direction this change had to be checked in, and it is
+why the numbers moved rather than staying put.
+
+Measured on the changed build (`docs/daynight.json`), all four presets pass with
+margin: mid-sky exposed 0.222 noon, 0.349 golden, 0.298 dusk, 0.017 night against
+the 0.491 gate. The clamps bite less than they did because every stop came down —
+golden's inscatter clamp goes 0.627 -> 0.825 and dusk's 0.765 -> unclamped — and
+the display ceiling they enforce is unchanged, which is the point.
+
+**No plausibility bound moved.** `PLAUSIBLE`'s lux and candela envelopes, the
+draw-call and triangle budgets and the golden-trace tolerances are all untouched;
+the sweep's two negative tests both still fire.
+
+
+
 ### 2026-09-01 — the lighting envelope's `skyLux` bound now judges DELIVERED illuminance (strictness INCREASED)
 
 `PLAUSIBLE[preset].skyLux` has been checked against `hemi.intensity` since Phase 1.
@@ -2278,26 +4635,271 @@ Re-arm with `update_trigger` / `enabled: true` before resuming.
 
 ## Next action
 
-**PAUSED AT THE M2 GATE.** See [`MILESTONE-2.md`](MILESTONE-2.md). Waiting for CONTINUE.
+**RESUMED, working the open list autonomously.** The block that stood here was written
+at the M2 gate and had gone stale in three ways worth naming, because a stale status
+section is read as current by every reviewer and every next session:
 
-**The budget gate is RED** (chunk stall 18.5 ms vs a 16 ms fail) and that is escalation
-condition (a). It is isolated, not guessed: HUD off measures 8.1 ms, HUD on 12.2 ms, so
-the HUD adds ~4 ms to the *streaming* slice through GC while adding zero WebGL draw calls.
-Part real defect, part harness artifact (22 sim steps per rendered frame charges one HUD
-update's garbage against 22 streaming updates). **The threshold was deliberately not
-relaxed.**
+- It called the budget gate **RED** at 18.5 ms chunk stall against a 16 ms fail, and
+  treated that as escalation condition (a). Measured 2026-09-04: **8.3 ms**, PASS/PASS/WARN.
+  The stall is a WARN, not a fail, and this ledger records that metric spanning
+  5.3-24.2 ms on identical builds, so it is advisory.
+- It listed AO / contact shadows as the most-cited critic gap and not done. SSAO is in
+  `src/post.js` and pedestrians carry contact shadows.
+- It said "waiting for CONTINUE". Work has continued for several rounds since.
 
-On CONTINUE, in order:
-1. Resolve the stall gate. Recommended: reduce HUD per-frame allocation and re-measure.
-   Alternative: measure streaming with `setHudEnabled(false)` and gate the HUD's frame
-   cost separately — but that risks hiding a real interaction.
-2. Integrate `src/audio.js` and `src/wanted.js` (both built and verified, deliberately not
-   wired in while a gate is red).
-3. Fix the three critic-confirmed geometry defects: severed awning post, floating plaza
-   bars, orphaned pole stub.
-4. AO / contact shadows — the most-cited gap across all four M1 critics.
-5. Mission scripting and the Marlin Street mission → M3.
+### Actually open, as of 2026-09-04
 
-Traffic AI is done: 14.6% overlap at 30 cars against the 35.4% stub baseline, same-edge
-overlaps eliminated. Remaining traffic work is junction *capacity* (non-conflicting
-movements crossing together), which is what the 64.3% figure at 60 cars is about.
+| item | state |
+|---|---|
+| Limb tubes read as extruded triangles | in flight — 3-gon tubes, dead-straight silhouettes, now the straightest thing in a close frame |
+| Glass reads cobalt, reference is bronze | in flight — engine B/R 1.49-2.07 vs reference 0.67-0.83, pane:wall 0.49 vs 0.12 |
+| Noon renders darker than night | in flight — `midSkyExposed` 0.107 vs 0.81 at golden, so constraint 3's second time of day is unusable |
+| `src/audio.js`, `src/wanted.js` unwired | 88 KB built and verified 2026-09-02, held back while the gate was red. The gate is no longer red and neither module is reachable from `district/main.js`. |
+| Canopy `xings` 20-38 against a reference 50 | open, unexplained. Two rounds have moved it and neither produced a story for the residual. |
+| Close crown reads as texel-quantised blobs | open — pushing porosity harder made it worse (scattered angular flakes), so the shipped setting backed off |
+| Five Points naming | the waypoint is Main/Lemon; the real roundabout is 196 m west with no reference coverage |
+| Junction capacity in traffic | 64.3% overlap at 60 cars; non-conflicting movements do not cross together |
+
+Traffic AI is otherwise done: 14.6% overlap at 30 cars against the 35.4% stub baseline,
+same-edge overlaps eliminated.
+
+The three geometry defects the old block listed (severed awning post, floating plaza
+bars, orphaned pole stub) are not reproducible against the current `geom-audit`, which
+passes; they are treated as closed unless a critic re-reports one.
+
+---
+
+## Status as of 2026-09-06 — the four-round improvement pass
+
+The table above ("Actually open, as of 2026-09-04") is superseded. Everything in it is
+closed except the two noted below. This section is written the same way and for the same
+reason: a stale status block is read as current by every reviewer and every next session.
+
+### The process failure that shaped this round
+
+A blind review round was spent comparing a build against **itself**. `ensureServer()`
+returns early when anything is already listening on its port, and `http-server -s .`
+serves whatever directory started it, so a capture run from a worktree silently reused the
+main tree's server. Three reviewers each measured before judging and all three
+independently caught it; that discipline is the only reason it was caught at all.
+
+It had happened once before in the same session and been patched in ONE tool with its own
+port variable, leaving the trap armed everywhere else. It went off again in the next round.
+The check now lives in `ensureServer` itself — write a token into the tree, read it back
+over HTTP, refuse a foreign document root — and `blind-compare` additionally refuses to
+build a pair set carrying under 8% facade-band signal. The same "fixed in one copy,
+live in the other four" shape turned up again in `_streetDirFor`, which five files each
+carried their own copy of; it now lives once in `src/geom.js`.
+
+### Closed this round, with the measurement that closed it
+
+| item | evidence |
+|---|---|
+| Buildings facing the wrong street | 348 of 519 more than 45 deg off, 99 of them backwards. Nearest road VERTEX replaced with an edge-based frontage search. Building #18's chosen edge has a road 3.5 m in front against the old choice's 11.7 m |
+| Buildings fronting service alleys | The first fix improved the statistic and made the frames worse: a high street is WIDE, so its centreline is further away than the alley behind. Roads now carry a class and an alley is a last resort |
+| Mirrored signage | 1,379 of 3,582 lettered faces reversed, from three causes. Now 0, with a regression test |
+| Pedestrians hovering | Not the shadow path: `aoRadius` 2.2 m. A figure put 0.041 of darkening on the pavement six body widths away and did not fall under 0.05 until 8.5. Now 0.6 m at exponent 8.5: 0.011 at six widths, and the window reveal holds at 0.067 |
+| Glazing had no reflectance | The environment term was present. `drawOpening` painted its reveal AO into ALBEDO, and panes are metalness 0.80-0.88, so that albedo IS the mirror: F0 collapsed 0.290 -> 0.044 at the head. glass/wall 0.478 -> 0.714 noon, 0.479 -> 0.934 golden |
+| Golden hour read cooler than dusk | Five Points ground plane mean R-B **-5.8 -> +40.0**, measured on the shipped frames. Dusk 16.1 -> 26.0 |
+| Bare sidewalks | Reference-grounded frontage row. Corridor props in frame within 35 m: 5 -> 20. Its own gap-filler half was DROPPED on measurement (+0.4 props per route station for +16,466 triangles, nothing at either hero camera) |
+| Doors invisible | Present as geometry all along, painted with the same atlas cells as the windows beside them. Frame and kick now take painted metal |
+
+### Still open
+
+| item | state |
+|---|---|
+| Noon shade is blue | **Partly fixed, and the honest number is mixed.** Corridor road at noon, exposure-robust (R-B)/luma: -0.897 -> -0.697, so 22% less blue and still blue. Brightness is much better: that region goes L 32.9 -> 53.0. The shaded walk band went the other way on hue, 0.246 -> 0.157 |
+| Tall buildings have no tenancy expression | `lots` gates on `h <= 22`, so building #76 stays a 123 m unbroken wall on a street whose road is 2.4 m from its face. This is the Five Points block a critic called "a 1970s parking deck". The monolith is the gate, not the geometry |
+| No shopfront lights at night | Diagnosed, not fixed. The facade atlas lights its ground row, but the glazing a street camera sees is the TRIM atlas cell, which has no emissive map at all. Needs either an emissive for the trim atlas modulated by the vertex tint, or moving recessed shop glazing onto the facade atlas |
+| Glass reads blue at noon | A CONSEQUENCE of the glazing fix, not a regression of the old cobalt bug: street-level panes now genuinely see sky, and our noon sky is B/R 2.4-3.1. Golden and dusk both moved toward the reference |
+| HUD per-frame allocation | Four allocation sites removed; the benefit is NOT demonstrated. See the commit — the timing arms were contaminated by concurrent headless captures, and a microbenchmark cannot see it because V8 scalar-replaces an object that never escapes |
+
+### Two numbers not to trust
+
+- **The budget gate's triangle count carries ~20k of run-to-run noise** from traffic and
+  crowd placement — measured at 20,649 and 23,242 spread within an UNCHANGED configuration.
+  A single run cannot resolve a 1,000-triangle margin against the 830,000 warn. Use the
+  deterministic offline count or `tri-breakdown` when a change needs pricing.
+- **`chunk stall ms` is unusable while anything else runs on the box.** The same code
+  measured 7.1, 24.1, 7.9, 68.5 and 11.6 ms depending only on how many headless browsers
+  were alive. It is a max, not a percentile.
+
+---
+
+## Status as of 2026-09-07 — the kerb
+
+A blind reviewer, measuring rather than eyeballing: **there is no kerb anywhere in the
+district.** "At corridor y=700, x1120→1200 the profile falls monotonically 113.6 → 63.9:
+no gutter line, no kerb face, no shadow at its base. At 5× the asphalt abuts the brick
+along a single hairline seam with the two surfaces reading as coplanar."
+
+They were right, and the cause is a datum, not a missing model. The drawn land pad sits at
+**-0.05** and the road ribbon at **+0.02**, so the pavement is 70 mm BELOW the carriageway
+— the wrong way round by about 170 mm.
+
+### What was built
+
+`src/kerb.js` — the section and the plan, as pure arithmetic over the baked graph with no
+THREE import, so the offline price (`tools/kerb-cost.mjs`) and the geometry gate
+(`tools/geom-audit.mjs`) run the same code the streamer draws.
+
+Section, `o` metres outboard of the ribbon edge:
+
+| o | y | what |
+|---|---|---|
+| -0.06 | +0.018 | lap under the ribbon edge |
+| 0.55 | -0.040 | shoulder, 10.5% |
+| 2.00 | -0.040 | parking lane, flat |
+| 2.50 | -0.105 | concrete gutter pan, 13% |
+| 2.50 → 2.52 | -0.105 → +0.012 | **kerb face, 117 mm, battered 20 mm** |
+| 2.64 | +0.012 | kerb top |
+| 2.74 | -0.048 | back chamfer, on to the pad |
+
+Every offset is pinned by something already placed, not chosen: parked cars straddle
+o = 0.55..2.05 at y = -0.070 (a flat lane sinks them 23-30 mm against the 20 mm the bare
+pad already does); signage.js stands its plates at o = 1.10..1.30 with their bases on the
+pad; and the assembly stops 0.11 m short of streetfurniture.js's kerb station line at
+w/2 + 2.85. The widening is not invented — `w` in the bake is lanes × laneWidth, the
+travelled way only, which is why cars already parked 1.3 m beyond the drawn asphalt, on
+brick pavers.
+
+### The measurement, before and after
+
+`tools/kerb-profile.mjs`, one build on one port, `?kerbs=0` as the control. A median of 13
+sections 0.7 m apart across a kerb line at (126.5, -169.3), 15.1 m from the corridor
+camera, walked as a 3D section rather than as a line on the ground. Parked cars and the
+crowd are hidden in BOTH arms.
+
+| time | build | monotone | reversals | faceDrop | panLift |
+|---|---|---|---|---|---|
+| golden | before | 0.523 | 52 | **2.0** | **7.7** |
+| golden | after | 0.519 | 24 | **14.2** | **17.1** |
+| noon | before | 0.526 | 75 | **18.6** | **14.4** |
+| noon | after | 0.516 | 45 | **71.3** | **33.4** |
+| dusk | before | 0.528 | 52 | **4.4** | **6.9** |
+| dusk | after | 0.509 | 22 | **14.0** | **15.8** |
+
+`faceDrop` is the darkest turning point in the face band against the brighter of its two
+shoulders — the reviewer's "shadow at its base". `panLift` is the brightest turning point
+in the gutter band against the carriageway mean — their "gutter line". Both are read off
+TURNING POINTS, not band extremes, because the darkest sample in the face band of a
+monotonic fall is simply its far end and subtracting the bright end reports a shadow that
+is not there.
+
+The reversal count FALLS (52 → 24, 75 → 45, 52 → 22) because 2.74 m of high-frequency
+brick paving is replaced by smoother asphalt and concrete: the noise-driven turning points
+go and the real ones stay. `monotone` sits near 0.5 in both arms and does not discriminate
+— a textured render is not a smooth ramp, and that statistic is measuring paver noise.
+
+At golden hour the after arm's three turning points across the kerb are
+`max@-0.43 m = 70.0` (the pan), `min@+0.01 m = 50.1` (the face), `max@+0.02 m = 70.1` (the
+top). The before arm has none: 67.7 / 64.2 / 69.7 / 64.2 across the same four stations, a
++-3 wander of brick.
+
+Station luminances, noon: the parking lane goes 151.4 → 123.8 (brick to grimy asphalt),
+the pan 168.6 → 167.6 (brick to concrete, near enough the same value but now a band with
+edges), the face 175.9 → 161.1.
+
+### Reference
+
+`reference/sarasota/mapillary/mly-467303624342265.jpg` and `mly-4313177338733385.jpg` are
+flat frames on Main Street east — the corridor the hero camera stands in. Both show the
+same section: dark asphalt, a pale concrete gutter pan noticeably brighter than the road, a
+short kerb face carrying a hard shadow, then the pavement. Florida DOT Type F: cast
+concrete, a real pan rather than a bare face, and the pan LIGHTER than the road it edges.
+
+### Cost
+
+Priced offline and deterministically, because the budget gate's triangle statistic carries
+~20,000 of noise:
+
+    whole district      near 59,277   far 11,657
+    worst loaded ring   26,674 total (19,192 near over 25 chunks, 7,482 far over 75)
+
+against ~335,000 for the district's buildings. The polylines do the work: 442 kerbed edges
+carry 21.6 km of centreline in 932 segments, mean 23.2 m, so a swept section costs 12
+triangles per SEGMENT and not per metre.
+
+The far tier gets the footprint flat and nothing else. At 1600x900 and 55 degrees, with the
+camera 2.4 m above the pad, the whole 2.74 m section is 0.17 of a pixel DEEP at the 192 m
+the far ring starts at and the 117 mm face is 0.57 of a pixel TALL. The widening is a
+different matter because it is LATERAL and does not foreshorten: 15 px at 192 m, 9 px at
+320 m, a visible notch in the kerb line at the LOD seam. So the apron stays and the rest
+goes — 2 triangles per station pair instead of 12.
+
+Draw calls: one extra mesh per NEAR chunk, on the registry's existing `kerb` material. The
+asphalt half rides in the road mesh and costs none. The concrete half receives shadow and
+does not cast — the dark line at the foot of a kerb is mostly the face's own shading, its
+normal leans back over the carriageway, and a caster would add a second draw call per near
+chunk to the depth pass against a 228/275 draw-call p95.
+
+Measured at the two hero cameras, one build, one port, `?kerbs=0` as the control:
+
+| camera | time | draw k0 → k1 | triangles k0 → k1 | Δ |
+|---|---|---|---|---|
+| corridor | noon | 159 → 162 | 640,534 → 654,874 | +14,340 |
+| corridor | golden | 171 → 174 | 658,938 → 673,278 | +14,340 |
+| corridor | dusk | 176 → 179 | 656,466 → 670,806 | +14,340 |
+| corridor | night | 163 → 166 | 651,748 → 666,088 | +14,340 |
+| fivepoints | noon | 176 → 183 | 686,991 → 693,949 | +6,958 |
+| fivepoints | golden | 188 → 195 | 700,883 → 707,841 | +6,958 |
+| fivepoints | dusk | 194 → 201 | 715,290 → 722,248 | +6,958 |
+| fivepoints | night | 180 → 187 | 693,693 → 700,651 | +6,958 |
+
+**+3 draw calls and +14,340 triangles at the corridor camera; +7 and +6,958 at Five
+Points.** The triangle delta is IDENTICAL across all four hours at each camera, which is
+what a clean A/B looks like: the crowd and the parked pool are instanced and do not move
+with the clock, so none of the ~20,000 of budget-gate noise gets in. Peak of the eight is
+201 draw calls against a 275 warn and 722,248 triangles against an 830,000 warn.
+
+### Two bugs the gate found, and one the gate could not
+
+| found by | what |
+|---|---|
+| `geom-audit` kerbInCarriageway | the miter's outboard normal was inverted at both tips, standing 117 mm of concrete across three arterials, 1.94 m deep |
+| `geom-audit` kerbInCarriageway | `breakRun` skipped a run's OWN edge, so an offset polyline that folds over itself on an 82° shape point put the kerb face 0.6 m inside its own road |
+| a whole-frame diff | **half the district's kerbs were back-facing.** The handedness of (travel, outboard) flips between the two sides of a street, and these materials are FrontSide. It did not look like a bug — a street with a kerb down one side looks like plenty of real streets |
+
+The third is the one worth remembering: no number said "back-facing". The before/after
+profile came back IDENTICAL across the left kerb while a whole-frame diff of the same two
+PNGs showed 5.72% of pixels differing and a 2.7 m band of change down the right.
+`geom-audit` now checks that every emitted triangle's geometric normal agrees with the
+vertex normal it carries — 0 of 55,486 today, 39,298 of 55,486 with `KERB_AUDIT_FAULT=wind`.
+
+### New gates, all falsifiable
+
+`tools/geom-audit.mjs` gained a SURFACE, not just a check: `drawnGroundAt()` replays
+src/kerb.js's own section, and the street-sign check now measures each post against the
+ground it actually stands on rather than the flat -0.05 it used to assume.
+
+    KERB_AUDIT_FAULT=float   kerbSection floatsAbovePavement  0.122            FAIL
+    KERB_AUDIT_FAULT=sink    kerbSection sinksBelowPavement   0.118            FAIL
+    KERB_AUDIT_FAULT=road    kerbInCarriageway  1,600 stations, 3.49 m deep    FAIL
+    KERB_AUDIT_FAULT=lane    streetSignPost stop 0.025, many                   FAIL
+    KERB_AUDIT_FAULT=wind    kerbBackFacing  39,298 of 55,486                  FAIL
+
+`tools/kerb-profile.mjs --selftest` fails on a monotonic ramp reported as a kerb, on noise
+reported as a kerb, on a seam 2.5 m off the kerb line being credited, and on a 4-byte PNG
+stride. `tools/kerb-cost.mjs --selftest` fails on a mispriced run and on a section outside
+the 100-150 mm reveal band.
+
+### Two things this instrument got wrong before it got anything right
+
+- **A section across a kerb is a 3D curve, not a line on the ground.** The corridor camera
+  looks down the street, so a section across the kerb projects to a single image ROW: a
+  straight line between its two ends runs along the FOOT of the kerb and never climbs its
+  face. At 20 m the face is 5.2 px tall and the sample line passed under all five.
+- **The band landed on a parked car.** The kerb face is 5.8 m from the centreline and the
+  parking lane is 1.3 m of that, so a parked car stands squarely between a camera in the
+  carriageway and the kerb behind it. The instrument now hides the parked-car pool and the
+  crowd in both arms, and writes an overlay of its own sample points on the frame every
+  run — both faults were invisible in the table and obvious in one look at where it
+  sampled.
+
+### Still open, adjacent
+
+The same reviewer called the brick paving "a blurred low-texel mush at this camera
+distance". The kerb takes 2.74 m of the nearest brick out of every street-level frame and
+replaces it with asphalt and concrete, which helps, but the paver albedo is still 512 px
+over a 3 m tile — 171 px/m against roughly 770 px/m of screen resolution at 2 m. That is a
+texture-budget decision, not a geometry one, and it was not made here.

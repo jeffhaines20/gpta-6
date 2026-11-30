@@ -97,6 +97,30 @@ const ZONE_FILL = {
 const FONT = 'ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif';
 const MONO = 'ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace';
 
+// EVERY FONT STRING THE FRAME PATH USES, BUILT ONCE.
+//
+// `ctx.font = <backtick>700 37px ${MONO}<backtick>` reads as a constant and is
+// not one: the template is evaluated on every assignment, so the HUD built the
+// same handful of identical strings 3 times a frame, 180 times a second, for
+// the whole session. Measured with tools/hud-alloc.mjs before this block
+// existed: 3.00 ctx.font assignments per frame, every one a fresh string.
+//
+// Hoisting them changes no pixel. It is here because the HUD is the only thing
+// in this project that runs every single frame, so it is the only place where a
+// per-frame allocation compounds into GC pressure across a drive.
+const F_FONT_600_10 = `600 10px ${FONT}`;
+const F_FONT_600_11_5 = `600 11.5px ${FONT}`;
+const F_FONT_700_11 = `700 11px ${FONT}`;
+const F_FONT_700_8_5 = `700 8.5px ${FONT}`;
+const F_FONT_700_9 = `700 9px ${FONT}`;
+const F_MONO_600_10 = `600 10px ${MONO}`;
+const F_MONO_600_8_5 = `600 8.5px ${MONO}`;
+const F_MONO_700_15 = `700 15px ${MONO}`;
+const F_MONO_700_16 = `700 16px ${MONO}`;
+const F_MONO_700_18 = `700 18px ${MONO}`;
+const F_MONO_700_37 = `700 37px ${MONO}`;
+
+
 // Design-space layout, in pixels against a 1280x720 frame.
 export const LAYOUT = {
   margin: 22,
@@ -107,8 +131,42 @@ export const LAYOUT = {
   gap: 6,
 };
 
+/**
+ * THE STEER-PULL CUE'S OWN GEOMETRY, exported because the threshold is DERIVED from it and a gate
+ * that re-derived it from a copied 115 would be asserting its own arithmetic. See `_pullCue`.
+ *
+ *   PULL_CAP      src/damage.js's steerPull cap, which the arm is scaled against
+ *   PULL_TICK_PX  the centre tick's width: "straight", for the arm to be read against
+ *   PULL_MIN_PX   the shortest arm drawn, so a small pull reads as an arm and not as the tick
+ */
+export const PULL_CAP = 0.25;
+export const PULL_TICK_PX = 1;
+export const PULL_MIN_PX = PULL_TICK_PX * 2;
+/** Arm pixels at the cap, for `LAYOUT.vitals.w`. One pixel of this is the cue's threshold. */
+export const PULL_FULL_PX = LAYOUT.vitals.w / 2 - 1;
+/** The smallest pull the cue can draw: one pixel of arm. Derived, not chosen. */
+export const PULL_MIN = PULL_CAP / PULL_FULL_PX;
+
 // ---------------------------------------------------------------- small helpers
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
+
+/**
+ * `THEME.alert` at an alpha. The star meter's own "lit but flashed off" colour was written as a
+ * literal `rgba(255,79,94,0.26)` beside a fill of `THEME.alert`, so the two agreed only by hand;
+ * the draining star walks between exactly those two and needs the whole range, not two ends. Parsed
+ * once at module load from whatever THEME says, so a change of alert colour carries the meter with
+ * it. Falls back to the theme colour unchanged for a non-hex value, which is the only shape this
+ * cannot take an alpha from.
+ */
+const ALERT_RGB = (() => {
+  const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(THEME.alert);
+  return m ? [parseInt(m[1], 16), parseInt(m[2], 16), parseInt(m[3], 16)] : null;
+})();
+const ALERT_STAR_GHOST = 0.26;   // the flashed-off alpha the meter has always used
+function alertAt(alpha) {
+  if (!ALERT_RGB) return THEME.alert;
+  return `rgba(${ALERT_RGB[0]},${ALERT_RGB[1]},${ALERT_RGB[2]},${alpha.toFixed(3)})`;
+}
 const TAU = Math.PI * 2;
 
 // Frame-rate independent approach. vehicle.js learned this the hard way: a fixed
@@ -201,15 +259,49 @@ const GEAR_TOPS = [46, 82, 122, 164, 208, 260];
  * @param {number} forwardSpeed  signed m/s along the car's own forward axis
  * @returns {{label:string, index:number, rpm:number}}
  */
-export function gearForSpeed(forwardSpeed) {
+// Gear labels, made once. String(g + 1) allocated a fresh string on every frame
+// for one of about eight possible answers -- see gearInto() for why that matters
+// here and not in most places.
+const SUB_SCRATCH = { text: '', speaker: '' };
+const GEAR_LABELS = Object.freeze(['1', '2', '3', '4', '5', '6', '7', '8', '9']);
+
+/**
+ * Gear for a speed, written INTO `out` rather than returned in a new object.
+ *
+ * MILESTONE-2 measured the HUD adding about 4 ms to the STREAMING slice while
+ * adding zero WebGL draw calls: it is DOM plus 2D canvas, and its per-frame
+ * allocation provokes garbage collection that lands inside whatever happens to
+ * be executing, which under the harness is nearly always world.update(). The
+ * report recommended reducing the allocation rather than relaxing the gate, and
+ * stopped there rather than choose. This is that fix.
+ *
+ * One object literal per frame is nothing on its own. The point is that the HUD
+ * updates every frame forever, so anything it allocates is a permanent stream
+ * into the nursery, and the cost is not the allocation but the collection.
+ */
+export function gearInto(out, forwardSpeed) {
   const kmh = Math.abs(forwardSpeed) * 3.6;
-  if (forwardSpeed < -0.4) return { label: 'R', index: -1, rpm: clamp(kmh / 40, 0.12, 1) };
-  if (kmh < 1.2) return { label: 'N', index: 0, rpm: 0.11 };
+  if (forwardSpeed < -0.4) {
+    out.label = 'R'; out.index = -1; out.rpm = clamp(kmh / 40, 0.12, 1);
+    return out;
+  }
+  if (kmh < 1.2) { out.label = 'N'; out.index = 0; out.rpm = 0.11; return out; }
   let g = 0;
   while (g < GEAR_TOPS.length - 1 && kmh > GEAR_TOPS[g]) g++;
   const lo = g === 0 ? 0 : GEAR_TOPS[g - 1];
   const frac = clamp((kmh - lo) / Math.max(GEAR_TOPS[g] - lo, 1), 0, 1);
-  return { label: String(g + 1), index: g + 1, rpm: 0.2 + frac * 0.8 };
+  out.label = GEAR_LABELS[g] ?? String(g + 1);
+  out.index = g + 1;
+  out.rpm = 0.2 + frac * 0.8;
+  return out;
+}
+
+/**
+ * The allocating form, kept because it is exported and callers outside this
+ * module hold the result. Nothing on the per-frame path uses it.
+ */
+export function gearForSpeed(forwardSpeed) {
+  return gearInto({ label: 'N', index: 0, rpm: 0.11 }, forwardSpeed);
 }
 
 // ---------------------------------------------------------------- coastline
@@ -522,10 +614,241 @@ export function disposeDistrictMaps() {
   bakeCache.clear();
 }
 
+/**
+ * THE OBJECTIVE BAND HAS FIVE TENANTS AND ONE PRIORITY ORDER, and it lived in district/main.js
+ * where nothing could test it and the node harness could not reproduce it.
+ *
+ * A playtester found the consequence: `tools/playtest.mjs`'s `look()` — the only thing a
+ * playtester is allowed to steer by — was missing FOUR of the five. During the four seconds a
+ * wrecked car is held it gave `wreck: true, objective: null`, no words at all, while the page
+ * said "THE CAR IS WRECKED / a replacement in 3 s"; the mission-end line, the fence's "TURN
+ * BACK" and the offer were all absent too. So the harness was harder to play than the game, in
+ * ways that read as the game being broken.
+ *
+ * The order is what it is because only one of the five can be true at a time in the cases that
+ * matter, and where two can, the more urgent is the one you can act on:
+ *
+ *   1. the car is wrecked        — nothing else you do matters for four seconds
+ *   2. you are off the map       — and the only control that works is reverse
+ *   3. the law wants something   — see below; a few seconds, with a deadline attached
+ *   4. a mission is running      — its own objective
+ *   5. one just ended            — for MISSION_END_S, because `hud()` goes null the instant it does
+ *   6. a job is on offer nearby  — the only one that is an invitation rather than an instruction
+ *
+ * THE LAW TENANT WAS THE SIXTH AND IT WAS MISSING, which is most of why two playtesters
+ * independently reported that crime shows the player nothing. It is `composeLaw` in src/wanted.js:
+ * the scene of an injury while it is live, then the offence that was filed. It outranks a mission
+ * because both of its lines carry a deadline measured in seconds — stop within 85 m or it is a
+ * second offence — where a mission objective will still be there afterwards.
+ *
+ * AND NEITHER TENANT ABOVE A MISSION SILENTLY TAKES ITS LINE. A blind reviewer drove a live
+ * `shakedown` outside the fence and watched the objective and subtitle both replaced by "TURN
+ * BACK" while `mission.update()` kept running — verified still on stage `b`, still `running`,
+ * after 60 s outside — with no sign on screen that the job was still live. The fence keeps the
+ * objective, because turning back is the only thing the player can act on out there, and the
+ * mission keeps the subtitle, because that is where "your job is still waiting" belongs. That
+ * costs nothing: the fence's own subtitle is a distance the objective already implies.
+ *
+ * `HOLDS_MISSION_SUBTITLE` is that rule as a set rather than as a branch on one name, because the
+ * law tenant needs it for the same reason and a second `from === '...'` test is how the first one
+ * would have been left behind. A tenant BELOW the mission cannot be in it: there is no running
+ * mission when one of those wins.
+ *
+ * AND THE RULE COST THE LAW LINE ITS NUMBER, WHICH IS WHY THE NUMBER MOVED. The justification
+ * above — "the fence's own subtitle is a distance the objective already implies" — is true of
+ * "TURN BACK" and false of "STOP AT THE SCENE", which implies no distance at all. A blind
+ * playtester cross-tabbed one 1.04 km drive: the law tenant held the objective band in 346 of 511
+ * glances, and the distance to the charge appeared in **0 of 289** of them while a mission was
+ * live against 46 of 57 when none was. The three lines they read most were
+ * "STOPPED AT THE SCENE / still on: LOSE THEM" (129x), "STOP AT THE SCENE / still on: DELIVER THE
+ * PARCEL TO THE MARINA" (61x) and "STOP AT THE SCENE / still on: LOSE THEM" (46x) — the last of
+ * which tells a player to stop at a casualty and shake a police tail in two lines, with the number
+ * that would let them trade the two off deleted to fit the second instruction.
+ *
+ * So the law tenant's distance is in its OBJECTIVE now, where the page has an element for it and
+ * nothing can overwrite it, and the mission keeps the subtitle. Both hosts render it through
+ * `objectiveLine`.
+ *
+ * `wreck` is deliberately not in the set. Its own subtitle is a countdown to the replacement car,
+ * which is the only thing the player is waiting on for those four seconds, and a wrecked car has
+ * almost certainly failed the mission it was on anyway — every authored `healthBelow` gate fires
+ * well above zero.
+ *
+ * Pure, so both hosts compose it identically and either can walk every tenant in BAND_ORDER.
+ *
+ * THAT SENTENCE USED TO SAY "all six" AND THE SET WAS SEVEN. It went stale the moment the
+ * `busted` tenant landed, and a count written in prose has no way of noticing. So the
+ * precedence is a LIST now, exported, and `composeBand` picks from it rather than from a
+ * hand-written `??` chain that had to be kept in step with a parallel hand-written ternary
+ * deciding `from`. Two copies of one order is how they disagree; tools/hud-cue.mjs walks the
+ * list, so a tenant added without a check is a tenant the gate reports as unexercised.
+ */
+// `stuck` is NOT in here, and it would be wrong in two ways if it were: the one word it carries
+// is the whole instruction, and a car that cannot move has nothing to say about the objective it
+// cannot reach. `composeStuck` sets `ownSubtitle` as well, so this is belt and braces — see the
+// note in `composeBand` about the rule eating `composeLaw`'s "reverse" for a round.
+const HOLDS_MISSION_SUBTITLE = new Set(['fence', 'law']);
+
+/**
+ * THE BAND'S TENANTS, HIGHEST PRECEDENCE FIRST. The one definition of the order.
+ *
+ * `busted` OUTRANKS `wreck`, and both can be true at once: a car written off against a wall with
+ * a unit parked on it is wrecked AND its driver is under arrest. Being arrested is the more final
+ * of the two and the one whose countdown is running, so it takes the band.
+ */
+/**
+ * `stuck` SITS BELOW `law` AND ABOVE `mission`, and both halves of that are decisions.
+ *
+ * BELOW `law`, because `composeLaw`'s bust countdown already prints "BUSTED IN — 4 s / reverse"
+ * for a driver who has tried the throttle — the same word, with a clock attached. A player being
+ * arrested in a wedged car must read the clock, not a second opinion about the gearbox.
+ *
+ * ABOVE `mission`, because a car that will not move makes every objective unreachable. The
+ * playtester who found this held full throttle for 30 s and travelled 0.34 m; reverse from the
+ * same pin covered 145.15 m. Nothing on screen said so, and 34,295 of 34,296 wall contacts
+ * charged nothing, so the car was pressing a wall for free with the HUD reporting an objective
+ * it could not reach.
+ *
+ * `garage` SITS BETWEEN `stuck` AND `mission` on the same reasoning from both sides: a car that
+ * cannot move is more urgent than one being repaired, and a repair in progress is more urgent
+ * than the objective it is about to let the player go and reach. Its own line is null whenever
+ * the car is undamaged, so a player parked there between jobs reads the mission instead.
+ */
+export const BAND_ORDER = ['busted', 'wreck', 'fence', 'law', 'stuck', 'garage', 'mission',
+  'ended', 'offer'];
+
+/**
+ * AN OBJECTIVE AS ONE LINE OF WORDS, for a host with no canvas.
+ *
+ * The page draws an objective's `distance` in its own element, dirty-checked per whole metre, so
+ * the structured form is what it wants. A harness has no element, and `look()` returning
+ * `[object Object]` — or, worse, dropping the number — is how the two hosts stop showing the same
+ * thing, which is the entire reason `composeBand` was moved out of district/main.js. One
+ * flattening, exported, used by everything without a canvas.
+ */
+export function objectiveLine(o) {
+  if (o == null) return null;
+  if (typeof o === 'string') return o;
+  const head = o.text || o.title || '';
+  // `unit` defaults to metres because every objective in the game until the bust countdown was a
+  // distance, and a tenant that means seconds must not be able to print them as metres.
+  return o.distance == null ? head : `${head} — ${Math.round(o.distance)} ${o.unit || 'm'}`;
+}
+export function composeBand({ busted = null, wreck = null, fence = null, law = null,
+  stuck = null, garage = null, mission = null, ended = null, offer = null } = {}) {
+  // Precedence and naming from ONE list, so they cannot drift apart. `busted` is deliberately not
+  // in HOLDS_MISSION_SUBTITLE: the bust has just aborted the mission, so "still on: DELIVER THE
+  // PARCEL" would be a lie in the one place a player is looking.
+  const slots = { busted, wreck, fence, law, stuck, garage, mission, ended, offer };
+  /**
+   * A `status` TENANT YIELDS THE HEADLINE TO ANYTHING BELOW IT, and reports itself in the subtitle.
+   *
+   * Stated as a property rather than as a re-ordering, because the law tenant is BOTH things and
+   * only one of them should yield. `composeLaw`'s bust countdown and its `STOP AT THE SCENE` are
+   * instructions with consequences and have to outrank a mission — four seconds is not long enough
+   * to read two lines, and the scene line carries the job. Its crime NOTICE is a report that asks
+   * for nothing, and it was taking the headline from the mission objective for **71-72% of the
+   * first mission in the game** (a blind playtester, two seeds, both passing: mission 9.8 s / law
+   * 24.3 s, and 9.4 / 24.7). On `ambush` it was worse than a share — `STOP AT THE SCENE — 85 m`
+   * over `still on: LOSE THEM`, two opposite instructions with the wrong one on top, for 6.43 /
+   * 8.32 / 14.00 s across 3 of 5 runs.
+   *
+   * Re-ranking `law` below `mission` would have fixed the share and broken the countdown, which is
+   * the one place the game says how to get out of an arrest. So the rule keys off what a line IS,
+   * and `src/wanted.js` marks the one branch that is a report.
+   *
+   * It yields only to a tenant that EXISTS below it, so with nothing else on the band the notice
+   * still gets the headline — the information is never dropped, only demoted. And it yields to
+   * whatever is next in `BAND_ORDER`, not specifically to `mission`: a wedged car outranks a crime
+   * report too, because `stuck` is an instruction and sits between them.
+   */
+  const present = BAND_ORDER.filter((k) => slots[k]);
+  let i = 0;
+  while (i < present.length - 1 && slots[present[i]].status) i++;
+  const from = present[i] ?? null;
+  if (!from) return { objective: null, subtitle: null, from: null };
+  const yielded = present.slice(0, i).map((k) => slots[k]);
+  const pick = slots[from];
+  let subtitle = pick.subtitle ?? null;
+  /**
+   * The yielded report becomes the subtitle, in place of the tenant's own. It is the NEW
+   * information — the headline already says what the player is doing, so `still on:` would repeat
+   * it — and the status tenant supplies the one-line form itself, with the content.
+   */
+  if (yielded.length) {
+    const top = yielded[0];
+    return { objective: pick.objective ?? null,
+      subtitle: top.statusLine ?? objectiveLine(top.objective), from, yieldedFrom: present[0] };
+  }
+  /**
+   * `ownSubtitle` IS A TENANT SAYING ITS SUBTITLE IS AN INSTRUCTION, and it exists because the
+   * rule below ate one. `composeLaw`'s bust countdown reads "BUSTED IN — 4 s" over "drive", which
+   * is the only place the game ever tells a player how to get out of an arrest — and `law` is in
+   * HOLDS_MISSION_SUBTITLE, so during a mission (which is most of the game) it rendered
+   * "still on: DRIVE EAST ALONG MARLIN STREET" instead. A blind playtester measured the word
+   * `drive` in 0 of them, and named the defect class correctly: it is the same one CLAUDE.md
+   * records for the scene distance, 0 of 289 glances, recurring in a new feature because the
+   * warning was added to a tenant already in the set.
+   *
+   * The scene lines were fixed by moving their NUMBER into the objective. That does not work for
+   * a verb, so the rule needs the exception rather than the tenant needing a workaround — and it
+   * is stated as a property: a subtitle that tells the player what to DO outranks the reminder of
+   * what they were doing. Four seconds is not long enough to read two lines.
+   */
+  if (!pick.ownSubtitle && HOLDS_MISSION_SUBTITLE.has(from) && mission && mission.objective) {
+    /**
+     * THROUGH `objectiveLine`, BECAUSE AN OBJECTIVE IS NOT ALWAYS A STRING. This line read
+     * `still on: ${mission.objective}` and `MissionRunner.hud()` returns `{ text, distance }`
+     * whenever the stage has a destination — SIX OF THE NINE authored stages — so the band
+     * printed the words **still on: [object Object]** on the shipped page.
+     *
+     * A blind playtester measured it at 381 of 657 glances, 58.0%, and named it the line they
+     * read most across the whole tutorial. Traced to the DOM: district/main.js composes the
+     * band, hands `subtitle` to `hud2.update`, and the string branch makes a text node of it.
+     * The page writes that.
+     *
+     * `objectiveLine` is 34 lines above this one, exists for exactly this flattening, and its
+     * own docstring warns that returning `[object Object]` "is how the two hosts stop showing
+     * the same thing". It was not called here.
+     *
+     * HOW IT GOT IN, because the dates are the lesson. The interpolation landed 2026-09-27
+     * (1fcaa68) when an objective was always a string. The structured objective landed
+     * 2026-10-01 (9b1b126) — four days later, a different round, a different file — and broke
+     * it. Neither commit was wrong alone. What failed is that the only gate over this line
+     * passed a PLAIN STRING, `'DRIVE EAST'`, which is the one shape that still worked, so the
+     * check went on passing while the game printed an object.
+     *
+     * Consequence worth recording: the three lines the comment above quotes as MEASURED from a
+     * playtest — "STOPPED AT THE SCENE / still on: LOSE THEM" at 129x and its siblings — could
+     * not occur in the shipped build between those two dates.
+     */
+    subtitle = `still on: ${objectiveLine(mission.objective)}`;
+  }
+  return { objective: pick.objective ?? null, subtitle, from };
+}
+
+/**
+ * How far the minimap reaches, in metres from the player, at the default zoom. `zoomMetres` is
+ * 220 across the whole widget, so a blip is on screen out to half that. Exported because the
+ * node harness has no minimap and has to answer the same question: a playtester steering by
+ * range alone, with no bearing, drove 703 m over 76 legs in 241.7 s and never found the job —
+ * the notice radius is 48 m, so outside it there is no gradient to follow. With the bearing the
+ * blip gives, the same drive took 11.0 s. A harness that withholds it is not restricting the
+ * player to what they can see, it is blindfolding them.
+ */
+export const MINIMAP_ZOOM_M = 220;
+export const MINIMAP_REACH_M = MINIMAP_ZOOM_M / 2;
+// (The Minimap class's own fallback is 210 for a caller that passes nothing; district/main.js
+//  passes MINIMAP_ZOOM_M, and that is the number a player's screen is actually showing.)
+
 // ---------------------------------------------------------------- minimap
 const MARKER_STYLE = {
   objective: { fill: THEME.accent, shape: 'pin' },
   waypoint: { fill: THEME.route, shape: 'pin' },
+  // A job on offer, as opposed to the objective of one already running. Square, because at
+  // minimap size a pin and a square are told apart at a glance where two pins are not, and
+  // green because it is the one blip that means "you may" rather than "you must".
+  offer: { fill: THEME.health, shape: 'square' },
   enemy: { fill: THEME.alert, shape: 'dot' },
   friend: { fill: THEME.health, shape: 'dot' },
   vehicle: { fill: '#cfd8e6', shape: 'square' },
@@ -630,7 +953,36 @@ export class Minimap {
       const m = s.markers[i];
       blip(m.x, m.z, m.kind);
     }
-    if (s.waypoint) blip(s.waypoint.x, s.waypoint.z, 'waypoint');
+    /**
+     * THE REACH ZONE, DRAWN, so the band's number and the blip stop disagreeing.
+     *
+     * The band counts to the trigger's EDGE — `max(0, d - radius)` — and this drew a PIN at the
+     * centre, so a playtester read "— 42 m" in words against a blip 66 m out, and the words
+     * reached "0 m" while the blip was still a radius ahead. Measured over a drive: the gap was
+     * exactly the radius at every range, 23.5 to 24.0 m against a declared 24. Both numbers were
+     * right about different things.
+     *
+     * With the ring drawn, "0 m" is the moment the player is inside a circle they can see.
+     * Stroked UNDER the pin so the pin stays the thing that reads at 6 px, and only when the
+     * ring is big enough to be a shape rather than a smudge — `ppm` is pixels per metre, so a
+     * 24 m radius on a 220 m box is about 12 px.
+     */
+    if (s.waypoint) {
+      const wr = (s.waypoint.radius ?? 0) * ppm;
+      if (wr >= 4) {
+        const dx = (s.waypoint.x - s.px) * ppm, dz = (s.waypoint.z - s.pz) * ppm;
+        const wx = cx + dx * rc - dz * rn, wy = cy + dx * rn + dz * rc;
+        ctx.save();
+        ctx.lineWidth = 1.4;
+        ctx.strokeStyle = THEME.route;
+        ctx.globalAlpha = 0.55;
+        ctx.beginPath();
+        ctx.arc(wx, wy, wr, 0, TAU);
+        ctx.stroke();
+        ctx.restore();
+      }
+      blip(s.waypoint.x, s.waypoint.z, 'waypoint');
+    }
     this._compass(ctx, box, rot);
     this._arrow(ctx, cx, cy, northUp ? s.heading : 0);
     ctx.restore();
@@ -716,7 +1068,7 @@ export class Minimap {
       const px = cx + sx * t, py = cy + sy * t;
       if (label) {
         ctx.fillStyle = THEME.text;
-        ctx.font = `700 9px ${FONT}`;
+        ctx.font = F_FONT_700_9;
         ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
         ctx.globalAlpha = 0.92;
         ctx.fillText(label, px - sx * 5, py - sy * 5);
@@ -839,8 +1191,14 @@ export class HUD {
       visible: true, inVehicle: false,
       speed: 0, forwardSpeed: 0, slip: 0, gear: null, rpm: null,
       px: 0, pz: 0, heading: 0,
-      wanted: 0, wantedFlash: false,
+      // `wanted` is the count, `wantedFlash` the alarm (they have a fix on you), `evade` how far
+      // through shedding the next star you are, and `wantedNote` the same two in words for a host
+      // with no canvas. See composeWanted in src/wanted.js for why the flash and the drain are
+      // two signals and were one.
+      wanted: 0, wantedFlash: false, evade: 0, wantedNote: null,
       health: 1, armour: 0,
+      // Which way a bent corner drags, -1..1. See the pull indicator in _drawVitals.
+      steerPull: 0,
       weapon: null, prompt: null, objective: null, subtitle: null,
       location: '', district: '',
       markers: null, waypoint: null, route: null,
@@ -849,7 +1207,7 @@ export class HUD {
     };
     // Smoothed mirror of the state. Needles and bars must not step.
     this.disp = { speed: 0, rpm: 0.11, health: 1, armour: 0, heading: 0,
-      px: 0, pz: 0, damage: 0, vignette: 0, slip: 0 };
+      px: 0, pz: 0, damage: 0, vignette: 0, slip: 0, steerPull: 0 };
 
     this._hit = 0;
     this._wantedPrev = 0;
@@ -857,6 +1215,7 @@ export class HUD {
     this._flashPhase = 0;
     this._dirty = { vitals: true, status: true, gauge: true, map: true };
     this._mapAtX = NaN; this._mapAtZ = NaN; this._mapAtH = NaN;
+    this._markerSig = NaN;
     this._text = {};
     this._last = null;
 
@@ -1011,8 +1370,22 @@ export class HUD {
     if ((window.devicePixelRatio || 1) !== this.dpr) this.layout();
 
     // --- animation
-    const gear = s.gear != null ? { label: String(s.gear), rpm: s.rpm ?? 0.3 }
-                                : gearForSpeed(s.forwardSpeed);
+    // Scratch, not a literal: this ran twice per frame, once here and once
+    // inside gearForSpeed. See gearInto().
+    const gear = this._gear ??= { label: 'N', index: 0, rpm: 0.11 };
+    if (s.gear != null) {
+      // s.gear is usually already a string or a small integer we have a cached
+      // label for, so only fall back to String() for something unexpected.
+      gear.label = typeof s.gear === 'string' ? s.gear
+        : (GEAR_LABELS[s.gear - 1] ?? String(s.gear));
+      gear.rpm = s.rpm ?? 0.3;
+      // gear.index is deliberately left as it was. The object literal this
+      // replaced carried no index on this branch either, and the only fields
+      // read downstream are label and rpm (_drawGauge takes both, nothing else
+      // touches the object) -- so there is no correct value to invent here.
+    } else {
+      gearInto(gear, s.forwardSpeed);
+    }
     const rpm = s.rpm != null ? s.rpm : gear.rpm;
     const d = this.disp;
     d.speed = damp(d.speed, s.speed, 9, dt);
@@ -1024,9 +1397,44 @@ export class HUD {
     // DISPLAY value, so flagging on the change alone drew one frame of the old
     // value and then stopped: a hit for 14% of health left the bar reading the
     // pre-hit number forever. Stay dirty until the animation has actually landed.
-    if (Math.abs(d.health - s.health) > 0.0015 || Math.abs(d.armour - s.armour) > 0.0015) {
+    d.steerPull = damp(d.steerPull, clamp(s.steerPull, -1, 1), 10, dt);
+    if (Math.abs(d.health - s.health) > 0.0015 || Math.abs(d.armour - s.armour) > 0.0015
+      || Math.abs(d.steerPull - s.steerPull) > 0.0015) {
       this._dirty.vitals = true;
     }
+    /**
+     * A MOVING BLIP HAS TO DIRTY THE MAP, and until the police were on it none did.
+     *
+     * `_set` compares by identity and `markers` is one array mutated in place — which is what the
+     * minimap wants, since its own draw pass allocates nothing — so the only thing that used to
+     * force a redraw was the PLAYER moving, at 0.02 m. Every blip the HUD had was a fixed job on
+     * the board, so that was enough. A police car closing on a player who has stopped is not: the
+     * map would hold its last frame for as long as the player stood still, which is exactly when
+     * they are reading it.
+     *
+     * Cheap enough to be unconditional: a sum over at most a handful of blips, against a count
+     * that is normally 0 or 1. The kind is folded in so a blip that changes kind in place — the
+     * parked car becoming the objective — is seen too.
+     */
+    let sig = 0;
+    if (s.markers) {
+      for (let i = 0; i < s.markers.length; i++) {
+        const m = s.markers[i];
+        sig += m.x + m.z * 7.13 + (m.kind ? m.kind.charCodeAt(0) : 0) * 131 + i * 0.011;
+      }
+      sig += s.markers.length * 977;
+    }
+    // The waypoint is in it for the same reason: it is drawn by the same pass, and a caller who
+    // starts reusing one object for it — which the on-foot car waypoint wants to do — would
+    // otherwise have the map hold its last frame.
+    // The radius is in the signature too: a stage whose zone is a different size has to
+    // redraw, and without it the ring would keep the previous stage's radius.
+    if (s.waypoint) {
+      sig += s.waypoint.x * 3.7 + s.waypoint.z * 11.9 + 4409
+        + (s.waypoint.radius ?? 0) * 17.3;
+    }
+    if (sig !== this._markerSig) { this._markerSig = sig; this._dirty.map = true; }
+
     d.px = s.px; d.pz = s.pz;
     let dh = s.heading - d.heading;
     dh = ((dh + Math.PI) % TAU + TAU) % TAU - Math.PI;
@@ -1071,14 +1479,19 @@ export class HUD {
     if (s[k] === v) return;
     s[k] = v;
     if (k === 'health' || k === 'armour' || k === 'location' || k === 'district') this._dirty.vitals = true;
-    else if (k === 'wanted' || k === 'weapon' || k === 'wantedFlash') this._dirty.status = true;
+    else if (k === 'wanted' || k === 'weapon' || k === 'wantedFlash'
+      || k === 'evade' || k === 'wantedNote') this._dirty.status = true;
     else if (k === 'markers' || k === 'waypoint' || k === 'route' || k === 'northUp' || k === 'zoomMetres') this._dirty.map = true;
   }
 
   _readVehicle(v) {
     const s = this.state;
-    s.speed = v.speed ?? 0;
+    // ROAD SPEED, not the 3-D magnitude: see Vehicle.roadSpeed for the parked car that read
+    // 7 km/h. `speed` is kept as the fallback for a host that has no such getter.
+    s.speed = v.roadSpeed ?? v.speed ?? 0;
     s.forwardSpeed = v.forwardSpeed ?? 0;
+    // How hard a bent corner is dragging, and which way. Drawn in _drawVitals.
+    s.steerPull = v.steerPull ?? 0;
     let slip = 0;
     if (v.wheels) for (const w of v.wheels) slip = Math.max(slip, w.slip || 0);
     s.slip = slip;
@@ -1154,15 +1567,34 @@ export class HUD {
       const obj = typeof o === 'string' ? { text: o } : o;
       this._write('objTitle', this.elObjTitle, obj.title || 'Objective');
       this._write('objText', this.elObjText, obj.text || '');
-      this._write('objDist', this.elObjDist,
-        obj.distance == null ? '' : `${Math.round(obj.distance)} m`);
+      // Only build the string when the number it would show has actually
+      // changed. _write dirty-checks the DOM write, but the template literal was
+      // evaluated BEFORE that check, so a stationary objective still allocated a
+      // string every frame for a value it then discarded.
+      const dm = obj.distance == null ? null : Math.round(obj.distance);
+      // The unit is part of the dirty key, or a tenant switching between a distance and a
+      // countdown at the same rounded number would keep the previous tenant's suffix.
+      const du = obj.distance == null ? null : (obj.unit || 'm');
+      if (dm !== this._objDistM || du !== this._objDistU) {
+        this._objDistM = dm; this._objDistU = du;
+        this._write('objDist', this.elObjDist, dm == null ? '' : `${dm} ${du}`);
+      }
     }
     this._band(this.elObj, !!o);
 
     const sub = s.subtitle;
     if (sub) {
-      const t = typeof sub === 'string' ? { text: sub } : sub;
-      const key = `${t.speaker || ''}|${t.text || ''}`;
+      // No wrapper object for the string form, and no key string unless one of
+      // the two parts moved -- both were per-frame allocations for a subtitle
+      // that is static for seconds at a time.
+      const isStr = typeof sub === 'string';
+      const spk = isStr ? '' : (sub.speaker || '');
+      const txt = isStr ? sub : (sub.text || '');
+      const t = isStr ? SUB_SCRATCH : sub;
+      if (isStr) { SUB_SCRATCH.text = sub; SUB_SCRATCH.speaker = ''; }
+      const changed = spk !== this._subSpeaker || txt !== this._subText;
+      const key = changed ? `${spk}|${txt}` : this._text.sub;
+      if (changed) { this._subSpeaker = spk; this._subText = txt; }
       if (this._text.sub !== key) {
         this._text.sub = key;
         this.elSub.textContent = '';
@@ -1239,11 +1671,12 @@ export class HUD {
     const hpColour = hp > 0.34 ? THEME.health : hp > 0.16 ? THEME.healthLow : THEME.healthCrit;
     this._bar(ctx, 0, 2, L.w, 7, hp, hpColour);
     this._bar(ctx, 0, 13, L.w, 5, d.armour, THEME.armour);
+    this._pullCue(ctx, L, d.steerPull);
 
     const s = this.state;
     ctx.textBaseline = 'alphabetic';
     if (s.location) {
-      ctx.font = `600 11.5px ${FONT}`;
+      ctx.font = F_FONT_600_11_5;
       ctx.textAlign = 'left';
       ctx.fillStyle = 'rgba(2,5,9,0.85)';
       ctx.fillText(s.location, 1.8, 33.8);
@@ -1251,7 +1684,7 @@ export class HUD {
       ctx.fillText(s.location, 1, 33);
     }
     if (s.district) {
-      ctx.font = `600 10px ${FONT}`;
+      ctx.font = F_FONT_600_10;
       ctx.fillStyle = THEME.dim;
       ctx.textAlign = 'right';
       if ('letterSpacing' in ctx) ctx.letterSpacing = '1.4px';
@@ -1262,6 +1695,64 @@ export class HUD {
 
   // Segmented, because a segmented bar is readable at a glance without being read:
   // "four notches left" lands faster than a bar length does.
+  /**
+   * WHICH WAY THE CAR IS DRAGGING, AND HOW HARD. A playtester reported the damage steer pull as
+   * violent and, separately, that nothing on screen says it is happening or which way to hold.
+   * Measured hands-off with a pull at its 0.25 cap, over four seconds: the car turns 46 degrees at
+   * 30 km/h and 98 at 100, drifting 14.5 m and 52.9 m off line. A player who has just been hit has
+   * no way to know whether the car is broken or they are.
+   *
+   * It is correctable — full opposite lock overshoots at every speed — so what was missing was the
+   * information, not the authority. A marker offset from a centre tick reads as "hold this much the
+   * other way", which is the actual instruction; a number would not.
+   *
+   * Amber past a third of the cap, red past two thirds, matching the health bar's convention so
+   * peripheral vision alone reports it.
+   *
+   * AND THE THRESHOLD IS THE ARM'S OWN RESOLUTION, RESTATED. It was `mag > 0.02`, which is a
+   * driving-relevant number and defensible as one — a hands-off car at 0.02 of pull leaves a
+   * 2.35 m half-lane in 3.9 s at 50 km/h, measured. What made it wrong is that it is a STEP, and
+   * `PULL_FULL_PX` is 115, so 0.02 is **9.2 pixels** of arm: the cue went from nothing at all
+   * straight to a nine-pixel bar. A round-5 playtester measured the blind zone underneath it — a
+   * 3.5 m/s scrape costing 3.9% of health drifts 11.12 m over 118.7 m with no cue whatsoever, which
+   * I reproduce as 10.92 m over 124.0 m on a 630 m radius — and the compounding case is worse,
+   * because minor contacts accumulate and there is no repair but wrecking the car deliberately.
+   *
+   * A cue is a READING, so it is drawn wherever the quantity is visible at all. There is no noise
+   * floor to suppress: `src/damage.js` gives a steerPull of EXACTLY zero on an undamaged car, and
+   * the whole reason the old threshold looked free was that it never had to separate signal from
+   * noise. So the threshold is one pixel of arm, derived from LAYOUT rather than chosen, and an
+   * undamaged car still draws nothing at all.
+   *
+   * `PULL_MIN_PX` is twice the centre tick's width, so the smallest drawn arm reads as an arm
+   * rather than as the tick it sits beside. It engages below 0.0043 of pull and nowhere else.
+   */
+  _pullCue(ctx, L, pull) {
+    const mag = Math.abs(pull);
+    const frac = Math.min(1, mag / PULL_CAP);
+    /**
+     * FROM THE EXPORT, NOT RECOMPUTED. This read `L.w / 2 - 1` locally, one line below the constant
+     * that exists to stop exactly that — so the cue's real threshold and the `PULL_MIN` the harness
+     * imports were two separate computations of one quantity. A blind reviewer changed the local to
+     * `L.w / 2` and every check passed, leaving a band 0.9% wide where the page draws a cue and
+     * `look()` reports null. `LAYOUT` is this module's own, so the two cannot diverge.
+     */
+    const armFull = PULL_FULL_PX;
+    if (!(armFull * frac >= 1)) return;
+    const y = 20.5, h = 3.5, cx = L.w / 2;
+    // The track, dim, so the centre tick is readable as "straight".
+    ctx.fillStyle = 'rgba(2,5,9,0.55)';
+    ctx.fillRect(0, y, L.w, h);
+    ctx.fillStyle = 'rgba(255,255,255,0.22)';
+    ctx.fillRect(cx - 0.5, y, PULL_TICK_PX, h);
+    // Against the 0.25 cap, so a pull at the cap fills the arm. See src/damage.js's steerPull.
+    const arm = Math.max(PULL_MIN_PX, armFull * frac);
+    ctx.fillStyle = frac > 0.66 ? THEME.healthCrit : frac > 0.33 ? THEME.healthLow : THEME.health;
+    // Drawn on the side the car pulls TOWARDS, which is the side the player steers away from.
+    if (pull >= 0) ctx.fillRect(cx + 0.5, y, arm, h);
+    else ctx.fillRect(cx - 0.5 - arm, y, arm, h);
+  }
+
   _bar(ctx, x, y, w, h, v, colour) {
     const r = h / 2;
     roundRect(ctx, x, y, w, h, r);
@@ -1300,25 +1791,61 @@ export class HUD {
     // A 2 Hz square wave, not a sine: the escalation flash has to read as an alarm,
     // and a sine spends most of its time in the middle where it reads as a fade.
     const beat = Math.sin(this._flashPhase * Math.PI) > 0;
+    /**
+     * THE TOP STAR DRAINS AS THE ESCAPE CLOCK RUNS. `evade` is 0 the moment contact is lost and 1
+     * the instant before a star goes, so the star this is about to take fades from solid to the
+     * meter's own flashed-off ghost — arriving, at the end, already looking like the thing it
+     * becomes. It is the only reading on this HUD of a rule the player could otherwise learn only
+     * by timing it: the shed times are 40/66/84/96 s from four stars.
+     *
+     * Not drawn while the flash is up, because the two mean opposite things — the alarm is "they
+     * have a fix on you", and in contact the escape clock is pinned at zero anyway, so `evade` is
+     * 0 there and this branch is a no-op rather than a conflict.
+     */
+    const drainAt = s.wanted - 1;
+    const drain = flashing ? 0 : clamp(s.evade, 0, 1);
     for (let i = 0; i < n; i++) {
       const cx = x0 + size / 2 + i * (size + gap);
       const lit = i < s.wanted;
       const on = lit && (!flashing || beat);
       const ghost = lit && !on;
+      const draining = on && i === drainAt && drain > 0;
       if (on) {
         // A fat translucent stroke instead of shadowBlur: a real blur is a
         // per-pixel gather and this runs every frame while the flash is up.
         starPath(ctx, cx, cy, size / 2 + 2.4, size / 4.6);
-        ctx.strokeStyle = 'rgba(255,79,94,0.22)';
+        ctx.strokeStyle = alertAt(0.22 * (draining ? 1 - drain : 1));
         ctx.lineWidth = 3;
         ctx.stroke();
       }
       starPath(ctx, cx, cy, size / 2, size / 4.4);
-      ctx.fillStyle = on ? THEME.alert : ghost ? 'rgba(255,79,94,0.26)' : 'rgba(10,15,23,0.55)';
+      ctx.fillStyle = draining ? alertAt(1 - drain * (1 - ALERT_STAR_GHOST))
+        : on ? THEME.alert : ghost ? alertAt(ALERT_STAR_GHOST) : 'rgba(10,15,23,0.55)';
       ctx.fill();
-      ctx.strokeStyle = on ? 'rgba(12,4,6,0.85)' : ghost ? 'rgba(255,79,94,0.5)' : THEME.faint;
+      ctx.strokeStyle = on ? 'rgba(12,4,6,0.85)' : ghost ? alertAt(0.5) : THEME.faint;
       ctx.lineWidth = 1.3;
       ctx.stroke();
+    }
+
+    /**
+     * AND THE SAME THING IN WORDS, in the 13 px between the meter and the weapon plate.
+     *
+     * A playtester escaped four stars over 96 s and reported that the star COUNT was the only
+     * field of the HUD that ever differed — no state, no clock, no reason. `SEEN` and `REPORTED`
+     * say which of the two things has a fix on you; `EVADING 24s` is the drain as a number, for
+     * the player who wants to know whether to keep driving or to park. Composed in src/wanted.js
+     * so the harness shows a playtester the identical string.
+     */
+    if (s.wantedNote) {
+      ctx.textBaseline = 'alphabetic';
+      ctx.textAlign = 'right';
+      ctx.font = F_FONT_700_8_5;
+      if ('letterSpacing' in ctx) ctx.letterSpacing = '1.1px';
+      // Amber while the clock is running, alert while they have you: the health bar's own
+      // convention, so peripheral vision reports which of the two it is without being read.
+      ctx.fillStyle = flashing ? THEME.alert : THEME.healthLow;
+      ctx.fillText(s.wantedNote, L.w, 32);
+      if ('letterSpacing' in ctx) ctx.letterSpacing = '0px';
     }
 
     // --- weapon slot. A stub by design: the shapes are placeholders, the slot,
@@ -1334,7 +1861,7 @@ export class HUD {
 
     ctx.textBaseline = 'alphabetic';
     ctx.textAlign = 'left';
-    ctx.font = `700 8.5px ${FONT}`;
+    ctx.font = F_FONT_700_8_5;
     ctx.fillStyle = THEME.dim;
     if ('letterSpacing' in ctx) ctx.letterSpacing = '1.3px';
     ctx.fillText((w && w.name ? w.name : 'Unarmed').toUpperCase(), 9, by + 13);
@@ -1343,16 +1870,16 @@ export class HUD {
 
     ctx.textAlign = 'right';
     if (w && w.ammo != null) {
-      ctx.font = `600 10px ${MONO}`;
+      ctx.font = F_MONO_600_10;
       ctx.fillStyle = THEME.dim;
       const reserve = w.reserve == null ? '' : ` / ${w.reserve}`;
       const rw = reserve ? ctx.measureText(reserve).width : 0;
       if (reserve) ctx.fillText(reserve, bw - 9, by + 32);
-      ctx.font = `700 18px ${MONO}`;
+      ctx.font = F_MONO_700_18;
       ctx.fillStyle = THEME.text;
       ctx.fillText(String(w.ammo), bw - 9 - rw, by + 32);
     } else {
-      ctx.font = `700 16px ${MONO}`;
+      ctx.font = F_MONO_700_16;
       ctx.fillStyle = THEME.faint;
       ctx.fillText('--', bw - 9, by + 32);
     }
@@ -1453,7 +1980,7 @@ export class HUD {
       ctx.lineTo(cx + c * R, cy + sn * R);
       ctx.stroke();
       if (major) {
-        ctx.font = `600 8.5px ${MONO}`;
+        ctx.font = F_MONO_600_8_5;
         ctx.fillStyle = THEME.dim;
         ctx.fillText(String(v), cx + c * (R - 17), cy + sn * (R - 17));
       }
@@ -1480,22 +2007,22 @@ export class HUD {
     ctx.lineWidth = 1.2;
     ctx.stroke();
 
-    ctx.font = `700 37px ${MONO}`;
+    ctx.font = F_MONO_700_37;
     ctx.fillStyle = THEME.text;
     ctx.textBaseline = 'alphabetic';
     ctx.fillText(String(Math.round(kmh)), cx, cy + 41);
-    ctx.font = `700 8.5px ${FONT}`;
+    ctx.font = F_FONT_700_8_5;
     ctx.fillStyle = THEME.dim;
     if ('letterSpacing' in ctx) ctx.letterSpacing = '2.4px';
     ctx.fillText(this.units === 'mph' ? 'MPH' : 'KM/H', cx + 1, cy + 53);
     if ('letterSpacing' in ctx) ctx.letterSpacing = '0px';
 
-    this._chip(ctx, cx + 63, cy + 27, 32, 27, gearLabel, `700 15px ${MONO}`,
+    this._chip(ctx, cx + 63, cy + 27, 32, 27, gearLabel, F_MONO_700_15,
       gearLabel === 'R' ? THEME.alert : THEME.text, false);
     // Traction telltale, straight off vehicle.js's per-wheel slip. It lights before
     // the driver can feel the back stepping out on a controller.
     const slipping = d.slip > 0.55;
-    this._chip(ctx, cx - 63, cy + 27, 32, 27, 'TC', `700 11px ${FONT}`,
+    this._chip(ctx, cx - 63, cy + 27, 32, 27, 'TC', F_FONT_700_11,
       slipping ? '#12181f' : THEME.faint, slipping);
   }
 

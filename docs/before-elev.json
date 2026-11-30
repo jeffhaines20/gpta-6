@@ -1,0 +1,106 @@
+{
+ "frames": [
+  {
+   "bi": 76,
+   "edge": 0,
+   "len": 79.9,
+   "recipe": "bayTower",
+   "h": 35.2,
+   "span": 26,
+   "standoff": 18,
+   "hfov": 71.7,
+   "street": true,
+   "cam": [
+    -58.838143394316,
+    1.75,
+    -73.7847813706049
+   ],
+   "tgt": [
+    -46.515,
+    6.5,
+    -86.905
+   ],
+   "fov": 44.218896687503346,
+   "lots": []
+  },
+  {
+   "bi": 76,
+   "edge": 1,
+   "len": 123.2,
+   "recipe": "bayTower",
+   "h": 35.2,
+   "span": 26,
+   "standoff": 18,
+   "hfov": 71.7,
+   "street": false,
+   "cam": [
+    -14.151645315918184,
+    1.75,
+    -132.6346840743551
+   ],
+   "tgt": [
+    -14.045000000000002,
+    6.5,
+    -114.63499999999999
+   ],
+   "fov": 44.218896687503346,
+   "lots": []
+  },
+  {
+   "bi": 76,
+   "edge": 2,
+   "len": 78.4,
+   "recipe": "bayTower",
+   "h": 35.2,
+   "span": 26,
+   "standoff": 18,
+   "hfov": 71.7,
+   "street": true,
+   "cam": [
+    65.79966299401212,
+    1.75,
+    -75.89014582148299
+   ],
+   "tgt": [
+    47.8,
+    6.5,
+    -75.78
+   ],
+   "fov": 44.218896687503346,
+   "lots": []
+  }
+ ],
+ "results": [
+  {
+   "b": 76,
+   "tod": "noon",
+   "file": "docs/shots/before-elev76e0-noon.png",
+   "triangles": 582011,
+   "drawCalls": 191,
+   "near": 16,
+   "chunks": 83,
+   "peds": 0
+  },
+  {
+   "b": 76,
+   "tod": "noon",
+   "file": "docs/shots/before-elev76e1-noon.png",
+   "triangles": 611326,
+   "drawCalls": 183,
+   "near": 16,
+   "chunks": 83,
+   "peds": 0
+  },
+  {
+   "b": 76,
+   "tod": "noon",
+   "file": "docs/shots/before-elev76e2-noon.png",
+   "triangles": 558347,
+   "drawCalls": 158,
+   "near": 16,
+   "chunks": 85,
+   "peds": 0
+  }
+ ],
+ "errors": []
+}

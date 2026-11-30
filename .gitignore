@@ -1,4 +1,6 @@
-node_modules/
+# No trailing slash: `node_modules/` matches a directory and not a SYMLINK, and the harness links
+# node_modules -> /opt/node-tools/node_modules on a fresh machine, which then showed as untracked.
+node_modules
 # package-lock.json is deliberately NOT ignored. It was, until 2026-08-30, from
 # back when this repo declared no dependencies at all. Once CI existed that made
 # actions/setup-node's npm cache fail instantly with nothing to hash, and would
@@ -16,3 +18,115 @@ docs/drive*.json.bak
 .*.mjs
 labs/**/_*
 docs/shots/_*.png
+
+# Reprojected pano views: derived from CC BY-SA source imagery, regenerable
+# from tools/reproject-pano.mjs plus the index. Tracking them would double the
+# reference weight for nothing.
+reference/sarasota/mapillary/views/
+
+# Matched-camera frames: regenerable from tools/pano-match.mjs plus the reference
+# index. The measurements of record are the JSON beside them; the handful of frames
+# a finding was actually read from are force-added.
+docs/shots/pano-match/*.png
+
+# Glazing probe captures: many variants per run, regenerable from tools/glaz-probe.mjs.
+# The two corridor golden frames the finding was read from are force-added.
+docs/shots/glaz-*.png
+
+# Superseded lamp-onscreen probe captures. Its question is answered better by the
+# lamp-ab pair (committed) and tools/lamp-hysteresis.mjs, and each frame is ~1.3 MB.
+docs/shots/lamp-night-before.png
+docs/shots/lamp-night-after.png
+docs/shots/lamp-dusk-before.png
+docs/shots/lamp-dusk-after.png
+
+# Oak development captures: many per run, regenerable from tools/oak-shots.mjs.
+# The three the finding was read from are force-added.
+docs/shots/oak2-*.png
+docs/shots/oak-*.png
+
+# The oak bench writes a scratch page next to its frames so Chromium can load
+# it from the served tree. It is a build artifact of tools/oak-look.mjs, not a
+# frame worth keeping.
+docs/shots/.oak-look.html
+docs/shots/.tree-look.html
+# Foliage-round bench frames, same reasoning as the oak-* lines above: sixteen
+# of them is 12 MB, and what the round actually needs preserved is the NUMBERS
+# they score, which live in the ledger and in docs/foliage-grain.json. Frames
+# that cannot be regenerated once the geometry moves are exactly the case the
+# instrument was built to replace.
+docs/shots/tree3-*.png
+
+# Blind comparison sets are copies of frames that already exist under their own
+# tags; the directory is rebuilt per review round and its key must not be read by
+# whoever is judging.
+docs/shots/blind/
+
+# Scratch capture dir for the audio/wanted wiring round.
+.wire-shots/
+
+# Glazing probe working sets. panomatch-{before,after} stays: it is the eight
+# before/after pairs the ledger cites as evidence. ref/ is reference-DERIVED crops,
+# and reproject-pano.mjs states the policy plainly - those are regenerable from the
+# tool plus the index, and committing them doubles the reference weight for nothing.
+# look/ is iteration scratch, the same class as the oak bench frames already ignored.
+docs/shots/pane-tint/ref/
+docs/shots/pane-tint/look/
+
+# Canopy-shadow A/B working frames: eight per camera per time of day (three
+# stencil arms, a repeat for the noise floor, the shadow-pass-off arm, the
+# ground-ID render, the derived masks and the amplified difference), all
+# regenerable from tools/canopy-shadow.mjs plus the JSON it writes. The pairs
+# the finding is actually read from are cropped out as docs/shots/canopy-ab-*,
+# which stays tracked.
+docs/shots/cs-*.png
+docs/shots/csaz-*.png
+
+# Glazing-round hero frames: two full sets of six at 1.6-1.9 MB, regenerable
+# from tools/hero-shots.mjs with HERO_TAG=glazing-{before,after} plus the two
+# audit JSONs beside them, which ARE tracked. The matched crops the finding is
+# actually read from are docs/shots/glazing-ab-*, and those stay.
+docs/shots/glazing-before-*.png
+docs/shots/glazing-after-*.png
+
+# whitebox-repeat.mjs's capture set: N full frames per run, 1.9 MB each, and the
+# finding is in docs/whitebox-repeat-*.json rather than in any one of them.
+docs/shots/repeat/
+# Night-spill A/B frames: six per camera per page load at 1.4 MB, regenerable
+# from tools/shop-spill.mjs, and what the round is read from is the JSON beside
+# them (docs/shop-spill-*.json), which IS tracked. Same policy as the oak bench,
+# the glazing heroes and the canopy A/B sets above.
+docs/shots/shop-spill/
+
+.serve-sentinel
+
+# Subagent worktrees. The agent system checks out a full copy of the repo per
+# builder under here; the work comes back as a branch, never as these files.
+.claude/worktrees/
+
+# Round-5 car sweep frames: ten arms at dusk (r5b-*), six at night (r5c-*), five
+# front levels (r5f-*) and the two isolation arms of the final pair, at 1.8 MB
+# each. Regenerable from tools/hero-shots.mjs with the HERO_ARMS list in
+# tools/ground-albedo.mjs, and what the round is read from is the JSON beside
+# them (docs/r5*-audits.json, docs/car-lens-landmarks-*.json), which IS tracked.
+# Same policy as the oak bench, the glazing heroes and the canopy A/B sets above.
+# The PAIR the finding is read from - r5ab-r4car-* and r5ab-r5car-* - stays, as
+# does docs/shots/car-r5-lamp-*, the crops it is looked at in.
+docs/shots/r5b-*.png
+docs/shots/r5c-*.png
+docs/shots/r5f-*.png
+docs/shots/r5ab-r5albOnly-*.png
+docs/shots/r5ab-r5frontOnly-*.png
+
+# tools/mutation-sweep.mjs holds this while it runs, so two instances cannot share the
+# working tree and revert each other mid-gate. Never committed.
+.mutation-sweep.lock
+
+# paint-tone's two VERIFICATION scratch files. `--grid` writes a grid-labelled view
+# of a frame so a box can be placed in that image's own pixel numbers, and `--sample`
+# writes the boxes drawn over the frame so the placement can be checked by eye. Both
+# are overwritten on every invocation and neither is a result: the results are the
+# committed ROWS and RENDER tables in the tool, which anybody can re-derive by running
+# it. Tracking them would mean a 2 MB churn every time somebody checks a box.
+docs/shots/paint-tone-grid.png
+docs/shots/paint-tone-sample.png

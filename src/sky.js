@@ -205,11 +205,24 @@ uniform float uBetaM;
 uniform vec3  uBetaO;            // ozone absorption at the layer's peak density
 uniform float uMieG;
 uniform vec2  uMsBoost;          // multiple-scattering gain: (Rayleigh, Mie)
+// uBetaR softened toward its own luminance for the MULTIPLY-scattered term only.
+// Equal luminance to uBetaR by construction, so it can only move hue. See the end
+// of scatter().
+uniform vec3  uMsBetaR;
+// How much of that whitening survives at the ANTI-SOLAR point. 1 = the isotropic
+// behaviour it shipped with; 0 = whitening on the solar half only. See the
+// directional-scope block at the end of scatter().
+uniform float uMsWhitenAnti;
 uniform float uMsAniso;          // forward bias of that term, 0 = isotropic
 uniform vec3  uMsWarm;           // its tint toward the sun, luminance normalised to 1
 uniform vec3  uMsCool;           // ...and away from it, likewise
 uniform vec4  uGlowShape;        // urban skyglow: (layer height, self-extinction, g(zenith), 1/(g(0)-g(zenith)))
 uniform vec3  uGroundAlbedo;
+// The dome's OWN cosine-weighted upper-hemisphere illuminance, in lux, pushed
+// from _deriveFromProbe each refresh. groundRadiance() needs the light ON the
+// ground and half of that light is the sky; this is that half, measured off the
+// model instead of approximated from the sun. See groundRadiance().
+uniform float uSkyIlluminance;
 uniform float uGroundHaze;       // 1/radian: how fast the ground wins under the horizon
 uniform float uOvercast;
 uniform vec3  uCloudTint;        // deck albedo/tint, linear
@@ -446,8 +459,112 @@ vec3 scatter(vec3 dir) {
   float lowW = mix(1.0, 0.30, smoothstep(0.02, 0.50, dir.y));
   vec3 msTint = mix(uMsCool, uMsWarm, fwd) * max(0.0, 1.0 + uMsAniso * lowW * mu);
 
+  // THE MULTIPLY-SCATTERED TERM WAS ENRICHING BLUE TWICE AND EXTINGUISHING IT
+  // ONCE, AND THAT IS WHY GOLDEN HOUR RENDERED AS A NOON SKY.
+  //
+  // Its source term is deliberately given a SHORT sun leg - the raised uMsSunDir
+  // and MS_PATH 0.45 - because the light that reaches this sample by an ensemble
+  // of paths was made in air the earth's curvature puts closer to the sun. That
+  // is right, and it is what makes twilight survive at all. But the last
+  // scattering event was then charged the FULL single-event Rayleigh spectrum,
+  // uBetaR, which prefers blue 5.7:1. So the model took light that had barely
+  // been reddened and scattered it as if it were fresh sunlight: at an 8 deg sun
+  // the MS sun leg comes out [0.96, 0.91, 0.79] and uBetaR turns that into a
+  // blue/red of 4.7, against single scattering's 1.34 through the same air.
+  //
+  // MEASURED, not reasoned about. tools/sky-terms.mjs switches each term off in
+  // turn and re-reads the dome's own integrals. At golden hour the MS term
+  // carries 59% of the sky's energy (skyLux 8,519 whole against 3,572 with the
+  // MS gain at zero) and it is the term that makes it blue: the sky's
+  // cosine-weighted hemispherical COLOUR sits at chroma -0.348 whole and -0.137
+  // with the MS term removed. A hemispherical ambient at -0.348 with an 8 deg sun
+  // is a noon sky, and it is what put golden's ground plane at R-B -5.8 - cooler
+  // than its own noon.
+  //
+  // A field that has scattered several times is not spectrally selective the way
+  // one event is: every event both scatters blue harder and extinguishes it
+  // harder, and over an ensemble of long paths the two cancel toward grey. That
+  // desaturation is a standard property of multiple scattering and this model had
+  // no representation of it. uMsBetaR is uBetaR mixed toward its own luminance.
+  //
+  // AND THE MIX IS NORMALISED, BECAUSE ON ITS OWN IT IS NOT ENERGY-NEUTRAL. The
+  // first version of this asserted that mixing toward luminance(uBetaR) preserves
+  // luminance "by construction". It does not: msR and msTint are both per-channel,
+  // so the luminance of their product with beta is not the product of their
+  // luminances. Measured on the sweep, the un-normalised mix moved golden's skyLux
+  // by 2.7% and dusk's by 5.3% - a hue control quietly acting as a brightness
+  // control, on exactly the quantity the plausibility envelope gates. So the
+  // whitened term is rescaled against the same term computed with uBetaR, which
+  // holds its luminance EXACTLY, per texel. What the whitening does is
+  // redistribute this term across wavelength; it neither adds nor removes any of
+  // it, and the sweep now reproduces base skyLux, zenith and horizon to the digit
+  // at every whitening.
+  //
+  // _pushUniforms fades it in over a band rather than monotonically; see there.
+  //
+  // AND IT IS SCOPED BY DIRECTION, BECAUSE THE CORRECTION WAS SIZED ON THE SOLAR
+  // HALF AND APPLIED TO THE WHOLE DOME.
+  //
+  // The paragraph above argues that a field which has scattered several times is
+  // not spectrally selective the way one event is. That argument is about PATH
+  // MULTIPLICITY, and path multiplicity in this model is not isotropic - it is
+  // the axis fwd already parameterises, and msTint above already says so in
+  // words: warm toward the sun "where the light that got here crossed the low,
+  // reddened atmosphere", cool away from it "where it came over the top". The
+  // long low path IS the many-event ensemble the desaturation argument describes;
+  // the short high one is much closer to single-scattered and keeps its Rayleigh
+  // selectivity.
+  //
+  // Applied isotropically, the correction therefore did two different things. On
+  // the solar half it fixed golden hour, and that is measured and kept. On the
+  // anti-solar half it stripped the blue out of the one thing this file's own
+  // forward-bias comment says must survive - the Belt of Venus and the earth's
+  // shadow, "the reason a photograph taken facing away from a sunset is blue
+  // rather than orange". uMsCool asserts a blue-enriched anti-solar field and the
+  // whitening then removed the mechanism that renders it blue; the two terms
+  // cancelled where they should have composed.
+  //
+  // MEASURED, on the dome's own LUT (tools/sky-hue.mjs, golden), before and
+  // after, so this is not an argument about a screenshot:
+  //
+  //   elevation      SOLAR chroma        CROSS chroma         ANTI chroma
+  //     band        before   after     before   after      before   after
+  //    60-80        -0.131  -0.202     -0.155  -0.272      -0.189  -0.346
+  //    40-60        -0.084  -0.120     -0.142  -0.261      -0.213  -0.392
+  //    25-40        +0.022  +0.005     -0.109  -0.231      -0.208  -0.398
+  //    12-25        +0.215  +0.206     -0.028  -0.155      -0.151  -0.345
+  //     4-12        +0.454  +0.447     +0.176  +0.046      +0.052  -0.150
+  //     0-4         +0.640  +0.634     +0.387  +0.267      +0.324  +0.096
+  //
+  // Golden hour's warm peak is the bottom two rows of the SOLAR column and it
+  // moves by 0.007: +0.454 -> +0.447 and +0.640 -> +0.634. Everything away from
+  // the sun goes back to blue. The upper bands move on the solar side too, and
+  // that is not a leak: with an 8 degree sun the ZENITH is 82 degrees from it in
+  // every azimuth, so a "solar-azimuth" sample at 60-90 degrees of elevation is
+  // not a forward direction and fwd is right to say so.
+  //
+  // The same scoping is what the low-sun end of the band in
+  // _pushUniforms already does in elevation - "the model ALREADY carries the
+  // field's spectral history there, and whitening on top of it double-counts" -
+  // and this is that same statement in azimuth.
+  //
+  // ENERGY IS STILL NEUTRAL, and by the SAME mechanism rather than a new one: the
+  // rescale below is per texel, so whatever beta this line hands it, the term
+  // leaves with the luminance it would have had under uBetaR. Making the mix
+  // direction-dependent cannot move skyLux, zenithNits or horizonNits, and
+  // tools/sky-terms.mjs asserts that at every arm.
+  const vec3 MS_LUMA = vec3(0.2126, 0.7152, 0.0722);
+  vec3 msRay = msR * uMsBoost.x * msTint;
+  float wDir = mix(uMsWhitenAnti, 1.0, fwd);
+  vec3 betaMs = mix(uBetaR, uMsBetaR, wDir);
+  // Betas scaled off 1e-6 before the ratio so neither dot product is denormal.
+  vec3 msWhitened = msRay * (betaMs * 1e6);
+  vec3 msAsIs     = msRay * (uBetaR * 1e6);
+  float wy = dot(msWhitened, MS_LUMA), ty = dot(msAsIs, MS_LUMA);
+  msWhitened *= wy > 1e-20 ? ty / wy : 1.0;
+
   vec3 L = uSunIlluminance * (
-      sumR * uBetaR * phaseR + msR * uBetaR * uMsBoost.x * msTint
+      sumR * uBetaR * phaseR + msWhitened * 1e-6
     + sumM * uBetaM * phaseM + msM * uBetaM * uMsBoost.y * msTint);
 
   return L;
@@ -456,10 +573,62 @@ vec3 scatter(vec3 dir) {
 // Radiance of the lit ground the dome stands in for beyond the draw distance.
 // Direction-independent: at these distances what varies with direction is the
 // haze in front of it, not the terrain behind it.
+//
+// THE SKY HALF OF E WAS A STAND-IN, AND IT COLLAPSED AT LOW SUN. It read
+// uSunIlluminance * 0.16 * ndl - sixteen per cent of the extraterrestrial normal
+// illuminance, cosine-weighted - which is a reasonable noon number and a badly
+// wrong shape. A sky's illuminance is SCATTERED light: it does not follow
+// sin(elevation), it falls off far more slowly, and by golden hour it is most of
+// the light on the street rather than a fifth of it. Against the dome's own
+// cosine-weighted upper-hemisphere integral, measured at the corridor camera
+// with tools/sky-once.mjs on 2026-09-05:
+//
+//   preset   the stand-in   the dome's own integral   the stand-in is
+//   noon      19,763 lux             15,126 lux         31% OVER
+//   golden     2,840                  8,503             67% UNDER
+//   dusk           0.8                1,595             1,990x under
+//   night          0.8                    0.197         4x over
+//
+// Dusk is the one worth reading twice. This file's dusk preset puts the sun at
+// elevation EXACTLY 0, so 0.16 * ndl is exactly zero and the whole of E was the
+// night-glow constant below: 0.8 lux, a ground radiance of 0.03 nits, standing in
+// for a street that measures 100 nits in the same frame. The dome's lower
+// hemisphere at dusk was black, and the only reason that is not obvious in a
+// dusk frame is that uGroundHaze keeps the sky in front of it for the first few
+// degrees.
+//
+// So at golden hour the dome was showing every wall in the city a ground lit by a
+// third of the light the same dome puts on the street, and the warm bounce a low
+// sun makes - the thing a Florida afternoon shadow is made of - was most of what
+// went missing. Replaced by that integral, which this file already computes every
+// refresh for skyLux. No new physics and no invented energy: the same quantity,
+// measured rather than approximated.
+//
+// NOT CIRCULAR. skyLux integrates the UPPER hemisphere only and groundRadiance()
+// writes only BELOW the horizon, so the value fed back here is one this term
+// cannot influence. _deriveFromProbe() pushes it between the probe read and the
+// LUT render, so the LUT reads this refresh's sky and not the last one's.
+//
+// THE NIGHT TERM IS GONE, not overlooked. (uNightHorizon + uNightZenith) * PI
+// used to be added here as the night sky's own irradiance; it is a constant
+// 0.80 lux at every hour, and uSkyIlluminance already integrates the glow that
+// makes it - 0.197 lux at night - so keeping both counted the same light twice
+// and, at night, four times over. Nothing visible rests on it: the ground bounce
+// at night goes from 0.033 nits to 0.012 - the sky's 0.197 lux through the new
+// albedo - against a shaded wall that reads 0.278 nits in the same frame. Two
+// hundredths of a nit, on a wall lit almost entirely by street lamps this dome
+// knows nothing about, is far under the run-to-run spread the ledger records for
+// a night frame.
+//
+// It stays ACHROMATIC, and that is an inherited simplification rather than a
+// finding: the real sky irradiance is blue, so a grey sky term makes this bounce
+// warmer than physics would. Making it spectral is a one-line change and it was
+// measured before being left alone - it takes noon's E from blue/red 0.85 to 0.97
+// and removes about as much warmth from the shadows as the albedo below adds.
+// That is a separate decision with its own evidence and it is not folded in here.
 vec3 groundRadiance() {
   float ndl = max(uSunDir.y, 0.0);
-  vec3 skyE = vec3(uSunIlluminance * 0.16 * ndl) + (uNightHorizon + uNightZenith) * PI;
-  vec3 E = uSunIlluminance * ndl * sunTransmittance(uSunDir.y) + skyE;
+  vec3 E = uSunIlluminance * ndl * sunTransmittance(uSunDir.y) + vec3(uSkyIlluminance);
   return uGroundAlbedo * E / PI;
 }
 
@@ -573,6 +742,7 @@ uniform float uSunDiscRadiance;
 uniform float uMoonRadiance;
 uniform float uMoonPhase;
 uniform float uStarIntensity;
+uniform float uStarAA;           // 1: the star's pixel size off the continuous lattice coordinate (#124)
 uniform float uStarKeep;         // fraction of lattice cells that host NO star
 uniform float uStarGain;         // nits at magnitude 1
 uniform float uMilkyWay;
@@ -637,7 +807,8 @@ vec3 stars(vec3 d) {
   vec3 cell = floor(s);
   float h = hash13(cell);
   vec3 offset = vec3(h, hash13(cell + 11.7), hash13(cell + 23.1)) - 0.5;
-  float dist = length(fract(s) - 0.5 - offset * 0.7);
+  vec3 rel = fract(s) - 0.5 - offset * 0.7;
+  float dist = length(rel);
   float exists = step(uStarKeep, hash13(cell + 41.3));
   // pow 11: a steep magnitude distribution, so a handful read as genuinely bright
   // and the bulk sit near the noise floor.
@@ -650,7 +821,18 @@ vec3 stars(vec3 d) {
   // hard-edged 2x2 block: the size was the pixel grid, not the star. Working in
   // pixels lets a bright star be genuinely bigger and carry a real point spread,
   // and the whole spread still fits inside one 0.49-degree cell.
-  float w = max(fwidth(dist), 1e-4);
+  //
+  // AND fwidth(dist) WAS ITSELF THE BRACKETS (#124). dist is measured inside the star's own cell, so
+  // it JUMPS at every cell face, and the derivative of a jump is the jump: across the one row of pixels
+  // that straddles a face the pixel read as a whole cell wide, px fell toward 0, and that row lit at
+  // the star's full core. An occupied cell drew its own faces as 1-px lines, nearly straight because a
+  // plane through a sphere is, over a few pixels - the strokes #118's reviewer measured round two stars
+  // at fivepoints night. Differentiated through the CONTINUOUS coordinate instead: dist's gradient in
+  // cell space is rel / dist, and s = d * 118 has no jump anywhere, so the chain rule gives the same
+  // number wherever dist was smooth - every star the size it was - and nothing at a face.
+  vec3 relDir = rel / max(dist, 1e-6);
+  float wSmooth = abs(dot(relDir, dFdx(s))) + abs(dot(relDir, dFdy(s)));
+  float w = max(mix(fwidth(dist), wSmooth, uStarAA), 1e-4);
   float px = dist / w;
   float size = 0.55 + 1.75 * pow(mag, 0.33);
   float core = 1.0 - smoothstep(size * 0.70, size * 1.45, px);
@@ -892,6 +1074,15 @@ function fullscreenTriangle() {
   return g;
 }
 
+/**
+ * #124: how a star's pixel size is measured. 1 ships, off the continuous lattice coordinate; 0 is
+ * fwidth(dist), which drew every occupied cell's faces as 1-px strokes. Module-level and shared into
+ * every dome, so tools/star-strokes.html can render both off one page load.
+ */
+const STAR_AA = { uStarAA: { value: 1 } };
+export function setStarAA(k) { STAR_AA.uStarAA.value = k ? 1 : 0; return STAR_AA.uStarAA.value; }
+export function starAA() { return STAR_AA.uStarAA.value; }
+
 export class Sky {
   /**
    * @param {THREE.WebGLRenderer} renderer
@@ -957,6 +1148,11 @@ export class Sky {
       zenithChroma: null,
       horizonChroma: null,
       ambientChroma: null,
+      // Null until the probe has been read: a consumer must be able to tell "the
+      // ambient is neutral" from "the dome has not been measured yet", and
+      // daynight.js's bounce falls back to the preset's authored skyColor on null
+      // rather than lighting the city with [1,1,1].
+      ambientRGB: null,
       hueRotation: null,
       skyLux: 0,
       sunLux: 0,
@@ -966,9 +1162,18 @@ export class Sky {
       inscatterClamp: 1,
     };
     // Exposed-unit ceilings for what reaches post.js. daynight.js audits these at
-    // 1.2 and 3.0; sitting just under leaves the gate meaningful.
-    this.fogCeiling = opts.fogCeiling ?? 1.1;
-    this.inscatterCeiling = opts.inscatterCeiling ?? 2.7;
+    // 0.60 and 1.744; sitting just under leaves the gate meaningful.
+    //
+    // 1.1 -> 0.545 and 2.7 -> 1.528 when src/post.js gained a display transfer
+    // function. These are ACES-INPUT ceilings expressing a DISPLAY intent - the
+    // far field must not read as a white sheet - so inserting a transfer between
+    // input and display changes what the same number permits. Restated to the
+    // identical display value: 255*aces(1.1) = 210 = 255*srgb(aces(0.545)), and
+    // 255*aces(2.7) = 241 = 255*srgb(aces(1.528)). The pair they shadow in
+    // daynight.js moved by the same restatement and by the same ratio, so "just
+    // under the gate" still holds.
+    this.fogCeiling = opts.fogCeiling ?? 0.545;
+    this.inscatterCeiling = opts.inscatterCeiling ?? 1.528;
 
     const t0 = performance.now();
 
@@ -1023,11 +1228,63 @@ export class Sky {
       // PLAUSIBLE_SKY rather than at the single-scattering value, which is roughly
       // a third of a real sky and far too saturated.
       uMsBoost: { value: new THREE.Vector2(0.115, 0.030) },
+      // Seeded at uBetaR, i.e. no whitening; _pushUniforms writes the faded value
+      // on the first refresh, which the constructor performs before anything
+      // renders the dome.
+      uMsBetaR: { value: new THREE.Vector3(...BETA_R) },
+      // Seeded at 1, i.e. the isotropic whitening this shipped with, so a build
+      // that never reaches _pushUniforms renders the old behaviour rather than an
+      // undefined one. _pushUniforms writes msWhitenAnti on the first refresh.
+      uMsWhitenAnti: { value: 1 },
       uMsAniso: { value: 0 },
       uMsWarm: { value: new THREE.Vector3(1, 1, 1) },
       uMsCool: { value: new THREE.Vector3(1, 1, 1) },
       uGlowShape: { value: new THREE.Vector4(0.09, 0.035, 0.92, 0.145) },
-      uGroundAlbedo: { value: srgb(0x6b6455) },
+      // THE STREET UNDER THE DOME WAS DARKER THAN THE STREET IT STANDS ON.
+      //
+      // This is the reflectance groundRadiance() multiplies E by, so it is the
+      // only warm light in the whole model that reaches a surface the sun cannot
+      // see: below the horizon the dome IS the district's ground bounce, and the
+      // PMREM hands it to every vertical and down-facing normal in the city. At
+      // 0x6b6455 it was linear [0.147, 0.127, 0.091], luminance 0.129 - BELOW
+      // every ground surface the district actually has.
+      //
+      // Measured, not asserted. tools/sky-once.mjs parks an albedo-1 Lambertian
+      // patch facing up in the frame, so its radiance IS E/pi in whatever colour
+      // the light arrives in; a horizontal region's radiance divided by that
+      // patch's is the region's reflectance with the illuminant already
+      // cancelled. Corridor camera, noon, streaming settled, traffic frozen:
+      //
+      //   surface                       effective albedo        luminance   B/R
+      //   clay-paver plaza (1000x200)  [0.241, 0.166, 0.136]      0.180    0.56
+      //   the same, sky-only           [0.297, 0.201, 0.158]      0.210    0.53
+      //   carriageway + markings       [0.157, 0.151, 0.156]      0.153    0.99
+      //   the same, sky-only           [0.172, 0.165, 0.166]      0.166    0.97
+      //   THE DOME SAID                [0.147, 0.127, 0.091]      0.129    0.62
+      //
+      // Every channel of the authored value sat under every measured surface.
+      // 0x807866 is [0.216, 0.188, 0.133], luminance 0.190: the middle of that
+      // measured span in brightness, at the hue the file already had.
+      //
+      // THE HUE IS DELIBERATELY NOT MOVED, and it is the more interesting half.
+      // The district has two ground families and they are 0.56 and 0.99 in
+      // blue/red - clay pavers and asphalt - so the authored 0.62 is already
+      // inside the measured range and no measurement forces it either way.
+      // tools/ground-albedo.mjs swept the plaza's own colour (0x877167, the top
+      // row above) through the running district and it is WORTH SOMETHING: the
+      // shaded wall goes to blue/red 1.010 against 1.048 for the value shipped
+      // here, because red is the channel that does the work. It is not taken,
+      // because it is justified by one of the district's two ground families and
+      // contradicted by the other, and because a bounce tuned past its own
+      // measurement is how a street stops looking like Florida and starts looking
+      // like a filter. The sweep is committed; the number is there to be taken by
+      // anyone who can show the mix is more paver than road.
+      uGroundAlbedo: { value: srgb(0x807866) },
+      // Overwritten from the probe on the first refresh(), which the constructor
+      // performs before anything renders the dome; the seed is noon's measured
+      // value so a LUT rendered before any probe lands is wrong by a little
+      // rather than black.
+      uSkyIlluminance: { value: 15126 },
       uGroundHaze: { value: 8 },
       uOvercast: { value: 0 },
       uCloudTint: { value: new THREE.Vector3() },
@@ -1096,6 +1353,64 @@ export class Sky {
     // solar/anti-solar ratio at a given elevation, which is at the low end of what
     // a twilight sky actually does. Energy-preserving; see scatter().
     this.msAniso = opts.msAniso ?? 0.60;
+
+    // How far the MULTIPLY-scattered term's last scattering event is softened
+    // from the single-event Rayleigh spectrum toward grey, at a sun ON THE
+    // HORIZON; _pushUniforms fades it to zero as the sun climbs. See the end of
+    // scatter() for why the term needed it at all and why the change cannot move
+    // a single photometric number.
+    //
+    // 1.0 is the physical limit, not an aggressive setting: it says a field that
+    // has scattered many times has forgotten which wavelength it is, which is
+    // where an ensemble of long paths ends up. It is a settable option because
+    // the value is a trade against how blue the DUSK zenith stays - the MS term
+    // is the whole of a twilight sky, so whitening it hands the zenith's colour
+    // over to uMsCool - and that trade was swept rather than assumed
+    // (tools/sky-terms.mjs, docs/skyterms-*.json).
+    this.msWhiten = opts.msWhiten ?? 0.85;
+
+    // ...and how much of that whitening survives at the ANTI-SOLAR point. The
+    // correction above was sized on the solar half - golden hour's warm peak and
+    // the ground plane under it - and shipped isotropic, which took the blue out
+    // of the anti-solar sky as well. See the directional-scope block at the end
+    // of scatter() for the physical argument; this is the number it costs.
+    //
+    // SWEPT, NOT CHOSEN. On the dome (tools/sky-terms.mjs, golden,
+    // docs/skyterms-anti.json), and on the frame (tools/hero-shots.mjs
+    // HERO_ARMS=anti100,anti50,anti25,anti00 - one streamed district, one camera,
+    // the arms swapped between shutters, docs/shots/wa-anti*):
+    //
+    //   anti  zenith  ambient  horizon | 5pts ground R-B  plaza R-B  sky x400  peak
+    //   1.00  -0.158   -0.036    0.462 |      +23.3         +39.0     -0.001   0.324
+    //   0.50  -0.237   -0.106    0.412 |      +16.6         +32.4     -0.010   0.282
+    //   0.25  -0.275   -0.141    0.387 |      +13.2         +29.1     -0.017   0.261
+    //   0.00  -0.312   -0.175    0.360 |       +9.8         +25.7        -       -
+    //   (the build before the whitening, for scale: ambient -0.348, ground -5.8,
+    //    plaza +4.7, sky x400 -0.070, peak 0.151)
+    //
+    // 0.25 IS NOT ZERO AND THAT IS THE POINT. Zero would assert that the
+    // anti-solar field is purely single-scattered, which is false - it is
+    // multiply scattered too, it has simply not been through the reddening path.
+    // A floor says the correction is scoped, not switched off.
+    //
+    // WHAT IT BUYS AND WHAT IT COSTS, on the frame:
+    //   - the corridor sky rect the review measured goes +0.0021 -> -0.0225, so
+    //     golden is blue again and the day is MONOTONIC: noon -0.153, golden
+    //     -0.022, dusk -0.010. At 0.50 the golden-to-dusk margin is 0.004, which
+    //     is inside a cloud, so 0.50 does not actually settle the defect.
+    //   - the ground plane keeps 65% of the previous round's win (-5.8 -> +23.3
+    //     -> +13.2) and the plaza 71% (+4.7 -> +39.0 -> +29.1). That is the cost,
+    //     it is real, and it is the trade this knob IS.
+    //
+    // AND THE FRAME CANNOT SHOW MORE THAN THIS, WHICH IS WORTH KNOWING BEFORE THE
+    // NEXT ROUND SPENDS ITSELF ON IT. Neither hero camera contains any anti-solar
+    // sky: at golden the sun sits 44 deg (corridor) and 46 deg (fivepoints) off
+    // the lens axis, the frames span +/-43 and +/-38 deg, so the most
+    // away-from-the-sun column in either frame is 81-83 deg from the sun and the
+    // rect the reviews read (x 330-600) is 60-71 deg from it, where fwd is
+    // 0.67-0.75 by construction. A review that reads that rect as "the dome away
+    // from the sun" is reading the CROSS sector.
+    this.msWhitenAnti = opts.msWhitenAnti ?? 0.25;
 
     // Cloud deck. `cloudiness` is the fraction of sky the deck covers in CLEAR
     // weather; weather.js's overcast drives it the rest of the way to solid.
@@ -1168,6 +1483,7 @@ export class Sky {
         uMoonRadiance: { value: 0 },
         uMoonPhase: { value: 1 },
         uStarIntensity: { value: opts.stars === false ? 0 : 1 },
+        uStarAA: STAR_AA.uStarAA,
         uStarKeep: { value: 0 },
         uStarGain: { value: 0 },
         uMilkyWay: { value: 0 },
@@ -1219,11 +1535,12 @@ export class Sky {
 
     this._lastRefresh = -1e9;
     this._t0 = performance.now();     // cloud advection origin
+    this._cloudPinnedS = null;        // non-null freezes the deck; see freezeCloudDrift
     this._dirty = true;
     this._rayMatrix = new THREE.Matrix4();
     this._camRotation = new THREE.Matrix4();
     this.stats = { refreshes: 0, envRefreshes: 0, lastRefreshMs: 0, worstRefreshMs: 0,
-                   lastEnvMs: 0, lastReadbackMs: 0 };
+                   lastEnvMs: 0, lastReadbackMs: 0, viewUpdates: 0 };
     this._post = null;
     this._postWeather = null;
     this._envScene = null;
@@ -1311,29 +1628,80 @@ export class Sky {
 
   // ------------------------------------------------------------------ update
   /**
-   * Per frame. One matrix multiply, a dozen uniform writes and, if a PostStack
-   * was attached, the aerial-perspective params pushed into it again — because
+   * The camera half of the per-frame update, and the ONLY part of it that reads
+   * the camera: uRayMatrix, the uniform DOME_VERT builds every view ray from.
+   *
+   * It is separate from updateFrame() because the two want opposite ends of the
+   * frame. The fog/exposure chain below has to run before TimeOfDay
+   * normalises the post exposure; this has to run after whatever writes the
+   * camera transform, or the dome is drawn for a different camera than the
+   * geometry beside it. Measured at 30 deg, held for one rendered frame, when
+   * district/main.js called it ahead of chase.update(): tools/lamp-viewlag.mjs.
+   * The whole sky rotating a frame late is a worse artefact than the light pool's
+   * was, because the dome carries the entire rotation rather than a ranking.
+   *
+   * The camera's world matrix is refreshed here rather than assumed, for the same
+   * reason LightPool.setView() does it: ChaseCamera writes camera.position and
+   * calls lookAt(), which touch the local matrix and quaternion and NOT
+   * matrixWorld, and nothing refreshes matrixWorld until WebGLRenderer.render()
+   * does it at the END of the frame. Reading it here without the refresh gets
+   * the previous frame's rotation even when the call itself is correctly placed —
+   * so moving the call alone would not have been enough. updateMatrixWorld() is
+   * what the renderer does to the same object a few lines later; this is a
+   * re-computation, not a mutation of intent.
+   */
+  updateView(camera) {
+    if (!camera || !camera.isCamera) return this;
+    camera.updateMatrixWorld();
+    this._rayMatrix.copy(camera.projectionMatrixInverse);
+    // Rotation only: the ray direction must not carry the camera's translation.
+    this._camRotation.extractRotation(camera.matrixWorld);
+    this._rayMatrix.premultiply(this._camRotation);
+    this.domeMaterial.uniforms.uRayMatrix.value.copy(this._rayMatrix);
+    // Counted so a harness can assert the camera half ran this frame rather than
+    // reading a stale-but-plausible uniform and calling it a pass.
+    this.stats.viewUpdates++;
+    return this;
+  }
+
+  /**
+   * Everything else in the per-frame update: cloud drift, and — if a PostStack
+   * was attached — the aerial-perspective params pushed into it again, because
    * TimeOfDay._applyPost() rewrites those from its own hex table on every
    * apply()/setWeather(), and the last writer wins.
+   *
+   * Order-sensitive against weather.js and TimeOfDay, not against the camera:
+   * both the sky and weather write fog terms as physical radiance, and only once
+   * both have written can TimeOfDay check them against the camera stop.
    *
    * It never generates anything. The scattering LUT is regenerated only by
    * refresh(), or by the opt-in throttled path below (autoRefresh), which still
    * leaves the PMREM environment map to an explicit call.
    */
-  update(camera, now = performance.now()) {
-    const u = this.domeMaterial.uniforms;
-    this._rayMatrix.copy(camera.projectionMatrixInverse);
-    // Rotation only: the ray direction must not carry the camera's translation.
-    this._camRotation.extractRotation(camera.matrixWorld);
-    this._rayMatrix.premultiply(this._camRotation);
-    u.uRayMatrix.value.copy(this._rayMatrix);
+  updateFrame(now = performance.now()) {
     // The deck drifts. Two float writes; nothing regenerates.
-    this._pushCloudDrift(u, now);
+    this._pushCloudDrift(this.domeMaterial.uniforms, now);
     if (this._post) this.applyToPost(this._post, this._postWeather);
     if (this.autoRefresh && this._dirty && now - this._lastRefresh >= this.minRefreshMs) {
       // No environment map and no GPU sync on this path: it runs inside a frame.
       this.refresh({ environment: false, sync: false });
     }
+    return this;
+  }
+
+  /**
+   * Both halves, in the order a caller that does not care gets them. Kept for
+   * every caller whose camera is already final by the time the sky runs — the
+   * sky lab writes the camera in applyCamera() at the top of its frame, so one
+   * call is correct there and splitting it would buy nothing.
+   *
+   * district/main.js is the caller that does care: its camera is not written
+   * until chase.update(), well after the fog chain has to run, so it calls the
+   * two halves at the two points in its loop that each of them needs.
+   */
+  update(camera, now = performance.now()) {
+    this.updateView(camera);
+    this.updateFrame(now);
     return this;
   }
 
@@ -1465,7 +1833,49 @@ export class Sky {
     // Multiple-scattering anisotropy. Faded out as the sun climbs: the asymmetry
     // is a twilight phenomenon, and leaving it on at noon would move the zenith,
     // which is the one number the noon envelope has least room in.
-    u.uMsAniso.value = this.msAniso * (1 - smoothstep(0.05, 0.45, this.sunDirection.y));
+    const lowSun = 1 - smoothstep(0.05, 0.45, this.sunDirection.y);
+    u.uMsAniso.value = this.msAniso * lowSun;
+
+    // The MS term's last scattering event, softened toward grey. Applied over a
+    // BAND rather than monotonically, and the shape is fitted rather than
+    // derived - stated here because that is a trade, not a rule.
+    //
+    // The high end is the same fade uMsAniso uses, for the same reason: at a high
+    // sun the multiply-scattered field IS nearly fresh sunlight, the correction
+    // has nothing to correct, and noon's zenith is the number its envelope has
+    // least room in. At noon this is exactly zero and the shader is uBetaR again.
+    //
+    // The low end exists because the correction stops being needed before the sun
+    // reaches the horizon, and measured, applying it there costs something real.
+    // At a horizon sun the MS tints are extreme - uMsWarm and uMsCool are derived
+    // from a transmittance that is 500:1 red-to-blue - so the model ALREADY
+    // carries the field's spectral history there, and whitening on top of it
+    // double-counts. tools/sky-terms.mjs, dusk, sweeping msWhiten 0 -> 1:
+    //
+    //   whiten   zenith chroma   hemispherical ambient chroma   horizon chroma
+    //   0.00        -0.279               -0.083                     +0.557
+    //   0.40        -0.110               +0.071                     +0.658
+    //   0.70        +0.023               +0.187                     +0.727
+    //   1.00        +0.161               +0.304                     +0.791
+    //
+    // A dusk zenith at +0.16 is a warm zenith, and a blue-violet twilight zenith
+    // is the single thing the ozone term in this file was added for. The band
+    // leaves dusk at an applied weight of 0.13 (zenith ~-0.22, still blue) and
+    // golden at 0.74, which is where the defect is.
+    const msBand = smoothstep(-0.02, 0.06, this.sunDirection.y) * lowSun;
+    const wWhite = this.msWhiten * msBand;
+    const betaRY = luminance(BETA_R);
+    u.uMsBetaR.value.set(
+      BETA_R[0] + (betaRY - BETA_R[0]) * wWhite,
+      BETA_R[1] + (betaRY - BETA_R[1]) * wWhite,
+      BETA_R[2] + (betaRY - BETA_R[2]) * wWhite,
+    );
+    // Direction is the shader's business - it is the only place mu exists - so
+    // only the scalar crosses. Clamped because this is a mix weight and a value
+    // outside [0,1] extrapolates beta past its own luminance, which is a negative
+    // scattering coefficient in one channel.
+    u.uMsWhitenAnti.value = Math.min(1, Math.max(0, this.msWhitenAnti));
+
     const tMs = this._transmittanceAt(MS_ALTITUDE, Math.max(this.sunDirection.y, -0.01));
     const msN = tMs.map((v) => v / Math.max(luminance(tMs), 1e-9));
     // Softened with a fractional power: the raw beam transmittance at the horizon
@@ -1610,10 +2020,53 @@ export class Sky {
     this._pushCloudDrift(d);
   }
 
+  /**
+   * PIN THE CLOUD CLOCK, because the comment below was true and the harness is not.
+   *
+   * "a capture taken 20 s later than another is still the same sky" is correct
+   * arithmetic for a 20 s gap. Headless capture through SwiftShader runs well under
+   * 1 fps, so two arms of one A/B are MINUTES apart, not seconds, and the deck moves
+   * a hundred times further than the comment assumed.
+   *
+   * Measured, on a five-arm sweep whose capture order (ge0, ge5, ge1, ge2, ge3) was
+   * deliberately scrambled against its gain order (0,1,2,3,5) - which turned it into
+   * a natural experiment. Mean |d| over the sky band, correlated against both:
+   *
+   *     with CAPTURE distance   r = 0.9674
+   *     with GAIN    distance   r = 0.0295
+   *
+   * The pair with the LARGEST gain difference and the smallest capture separation
+   * (ge0 vs ge5, adjacent) moved the sky least at 1.296; the pair with a smaller gain
+   * difference and the largest separation (ge0 vs ge3) moved it most at 3.298. Two
+   * blind reviewers independently reported the sky as a large fraction of the pair -
+   * 36.9% of the noon difference energy and 79.9% of the night - and both said they
+   * could not tell from the PNGs whether it was an evolving cloud field or a second
+   * changed term. It is the clouds.
+   *
+   * So every arm pair this harness has ever shot carries a sky offset proportional to
+   * how far apart the two arms were captured. Frozen, one sky serves every arm.
+   */
+  freezeCloudDrift(atSeconds = null) {
+    this._cloudPinnedS = atSeconds == null ? (performance.now() - this._t0) / 1000 : atSeconds;
+    return { frozen: true, atSeconds: +this._cloudPinnedS.toFixed(3) };
+  }
+
+  unfreezeCloudDrift() {
+    this._cloudPinnedS = null;
+    return { frozen: false };
+  }
+
+  cloudDriftState() {
+    return { frozen: this._cloudPinnedS != null,
+      atSeconds: this._cloudPinnedS == null
+        ? +((performance.now() - this._t0) / 1000).toFixed(3) : +this._cloudPinnedS.toFixed(3) };
+  }
+
   _pushCloudDrift(d, now = performance.now()) {
-    // 5.5 m/s at 2.2 km over a 34 km tile is 0.00016 UV per second: the deck
-    // moves, but a capture taken 20 s later than another is still the same sky.
-    const s = (now - this._t0) / 1000;
+    // 5.5 m/s at 2.2 km over a 34 km tile is 0.00016 UV per second. See
+    // freezeCloudDrift above: that is negligible over 20 s and NOT negligible over
+    // the minutes a headless arm sweep takes.
+    const s = this._cloudPinnedS != null ? this._cloudPinnedS : (now - this._t0) / 1000;
     d.uCloudDrift.value.set(
       (-this.cloudWind.x * s) / this.cloudTileMetres,
       (-this.cloudWind.y * s) / this.cloudTileMetres,
@@ -1760,7 +2213,31 @@ export class Sky {
     a.zenithNits = luminance(zen);
     a.zenithChroma = chroma(zen);
     a.ambientChroma = chroma(up);
+    // The same integral as ambientChroma, kept as a UNIT-LUMINANCE RGB rather
+    // than reduced to one number. ambientChroma says how warm the ambient is;
+    // this says what colour it is, and daynight.js's district bounce needs the
+    // colour: the mass across the street is lit by this sky and returns it
+    // multiplied by the walls' own albedo. Reading it from here rather than from
+    // the preset's authored skyColor means the bounce tracks weather and the hour
+    // off the model instead of off a hex somebody has to remember to re-derive -
+    // and the two HAVE drifted: at noon the preset says 0xbcd6f5 (chroma -0.295)
+    // where this integral measures -0.449.
+    {
+      const y = Math.max(luminance(up), 1e-12);
+      a.ambientRGB = [up[0] / y, up[1] / y, up[2] / y];
+    }
     a.skyLux = lux;
+
+    // Hand the ground bounce the sky's own illuminance, HERE and not in
+    // _pushUniforms(). _pushUniforms runs before the probe is rendered, so a
+    // value set there would light the LUT's lower hemisphere with the previous
+    // refresh's sky - and across a time-of-day change that is the previous
+    // HOUR's sky, which is how a ground bounce ends up one preset behind the
+    // sun that made it. refresh() renders the probe, calls this, and only then
+    // renders the LUT. The throttled autoRefresh path reads the probe
+    // asynchronously and so runs one refresh behind; that path exists for a
+    // weather transition, where this term moves slowly and by little.
+    this._uniforms.uSkyIlluminance.value = lux;
 
     // Direct sun illuminance on a surface facing it, after extinction. daynight.js
     // quotes 100,000 lux at noon; this is the same quantity measured off the model.
@@ -1875,6 +2352,22 @@ export class Sky {
    */
   get recommendedEnvironmentIntensity() { return 1; }
 
+  /**
+   * The reflectance groundRadiance() multiplies E by, linear, as a plain triple.
+   *
+   * Exposed because daynight.js's district bounce needs the same number: the
+   * light a street surface gets back off the mass across the road includes what
+   * the PAVEMENT threw onto that mass first, and at a 75.6 deg noon sun that
+   * third bounce is the largest warm term in the whole model - it is the only
+   * path by which the sunlit street reaches a surface the sun cannot see. Two
+   * copies of a measured reflectance would drift; audit().groundBounce.albedo
+   * reports the same value and is the heavier way to ask for it.
+   */
+  get groundAlbedo() {
+    const a = this._uniforms.uGroundAlbedo.value;
+    return [a.r, a.g, a.b];
+  }
+
   // ------------------------------------------------------------------ audit
   report() {
     const a = this.atmosphere;
@@ -1910,6 +2403,60 @@ export class Sky {
         inLut: false,
       },
       msAniso: +this._uniforms.uMsAniso.value.toFixed(2),
+      // THE MS WHITENING: what is applied at this hour, and what it is applied to.
+      //
+      // The claim it has to answer for is that it moves HUE and not brightness,
+      // and that claim cannot be settled from inside one frame: the shader
+      // rescales the whitened term against the un-whitened one per texel, so the
+      // residual is exactly zero by construction and reporting it would only be
+      // reporting the construction back. What settles it is an A/B on the LUT -
+      // refresh at msWhiten 0, read the integrals, refresh at the authored value,
+      // read them again - and tools/daynight-sweep.mjs runs exactly that and
+      // fails if skyLux, zenithNits or horizonNits move, OR if the hue does not.
+      // These fields are what that arm needs to report which state it was in.
+      msWhiten: (() => {
+        const b = this._uniforms.uMsBetaR.value;
+        const y0 = luminance(BETA_R);
+        return {
+          authored: this.msWhiten,
+          // The band weight actually in force, recovered from the uniform.
+          applied: +(1 - (b.x - y0) / (BETA_R[0] - y0)).toFixed(4),
+          betaR: [+(b.x * 1e6).toFixed(3), +(b.y * 1e6).toFixed(3), +(b.z * 1e6).toFixed(3)],
+          // 5.707 is uBetaR untouched; 1.000 is fully grey.
+          blueOverRed: +(b.z / b.x).toFixed(3),
+          normalised: true,
+          // The directional scope. `applied` above is the weight at the SOLAR
+          // point; multiply by this to get the weight at the anti-solar one.
+          anti: +this._uniforms.uMsWhitenAnti.value.toFixed(3),
+        };
+      })(),
+      // THE GROUND BOUNCE, as three numbers, because it was invisible.
+      //
+      // The dome's lower hemisphere is the only warm fill in the district and
+      // nothing reported it, so a term that had collapsed to 0.03 nits at dusk
+      // sat there for as long as it did without anything to notice it. These are
+      // groundRadiance()'s own inputs and its output: the reflectance, the light
+      // reaching the ground (sun after extinction plus the sky's own measured
+      // illuminance), and the radiance every shaded wall in the city is filled
+      // with. daynight-sweep.mjs writes all three into docs/daynight.json for
+      // every preset from now on.
+      groundBounce: (() => {
+        const alb = this._uniforms.uGroundAlbedo.value;
+        const ndl = Math.max(this.sunDirection.y, 0);
+        const t = this._transmittance(this.sunDirection.y);
+        const eSun = SUN_ILLUMINANCE * ndl * luminance(t);
+        const eSky = this._uniforms.uSkyIlluminance.value;
+        const albY = luminance3(alb);
+        return {
+          albedo: [+alb.r.toFixed(4), +alb.g.toFixed(4), +alb.b.toFixed(4)],
+          albedoLuminance: +albY.toFixed(4),
+          albedoBlueOverRed: +(alb.b / Math.max(1e-9, alb.r)).toFixed(3),
+          groundLux: +(eSun + eSky).toFixed(eSun + eSky < 10 ? 3 : 0),
+          fromSunLux: +eSun.toFixed(eSun < 10 ? 3 : 0),
+          fromSkyLux: +eSky.toFixed(eSky < 10 ? 3 : 0),
+          radianceNits: +(albY * (eSun + eSky) / Math.PI).toFixed(3),
+        };
+      })(),
       nightZenithNits: this.nightZenithNits,
       nightHorizonNits: this.nightHorizonNits,
       msTransportRad: MS_TRANSPORT,
@@ -1971,7 +2518,12 @@ export class Sky {
     if (a.exposure) {
       const midSky = Math.sqrt(Math.max(0, a.zenithNits) * Math.max(0, a.horizonNits)) * a.exposure;
       a.midSkyExposed = +midSky.toFixed(3);
-      if (midSky > 1.0) {
+      // 1.0 -> 0.491 for the display transfer in src/post.js, by the same
+      // restatement as the two ceilings above: this gate is written in ACES input
+      // and means a display value, and 255*aces(1.0) = 205 = 255*srgb(aces(0.491)).
+      // Held at 1.0 it would have stopped firing until mid-sky reached 229/255,
+      // which is a blown sky the gate exists to catch.
+      if (midSky > 0.491) {
         flags.push(`mid-sky renders at ${midSky.toFixed(2)}x ACES saturation for ${this.presetName}`
           + ` (zenith ${a.zenithNits.toPrecision(3)} nits, horizon ${a.horizonNits.toPrecision(3)} nits`
           + ` at a 1/${Math.round(1 / a.exposure)} stop) — the sky is blown, not merely bright`);

@@ -1,0 +1,350 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>aa-resolve</title>
+<!--
+  BACKLOG #150: A GEOMETRY EDGE'S DISPLAYED VALUE AGAINST ITS COVERAGE, THROUGH THE REAL POSTSTACK.
+
+  The district cannot say what a pixel's coverage was: the resolve has already averaged it away. This page can,
+  because it draws the same geometry three times. The FRAME is the scene through src/post.js at the arm being
+  tested; the COVERAGE mask is the same geometry drawn white (the subject) on black into a plain 4-sample target
+  and resolved, so its red channel IS the subject's coverage of each pixel, on this rasteriser's own sample
+  pattern; the ID mask draws every mesh in its own colour into another, so a pixel whose resolved colour is one
+  mesh's colour exactly is a pixel whose samples all landed on one surface. Every number below is a displayed
+  value read against its coverage, and "a pixel whose samples agree" is read off the ID mask rather than assumed
+  from the coverage mask (which cannot see a backdrop's own border against the clear).
+
+  The panels, each its own subject on its own backdrop, in exposed units (exposure 1, so radiance is exposed):
+
+      sky005 sky020 sky039 sky150   a dark bar (1/26 of the backdrop) on a ShaderMaterial "sky" at 0.05, 0.20,
+                                    0.39 (fivepoints' noon sky, read off #145's frame) and 1.5 (ACES's shoulder),
+                                    near-vertical and near-horizontal edges both
+      lit                           a surface at 0.39 against one at a quarter of it: two lit surfaces
+      lamp                          a disc at 40 on a backdrop at 0.002: a lamp at night, bright on dark
+      blend                         a dark bar on 0.39 under three overlays - additive, normal at 0.3 and a
+                                    multiply at 0.5 - each straddling the bar's edge, each judged against
+                                    where the module's attenuated second output puts it
+      leaf                          an alpha-to-coverage disc (#145's foliage route) on 0.39
+
+  Bloom, AO and fog are off and nothing is lit, so what reaches the display is the resolve and the display
+  chain and nothing else. The stop is DUSK's order of magnitude (1/400), not 1: every level above is an EXPOSED
+  value and the radiance drawn is that over the stop, so a build that hands H a stale exposure - three's
+  toneMappingExposure defaults to 1 - reads every uniform pixel as an edge here instead of agreeing by luck.
+  The page publishes per-pixel summaries; tools/aa-resolve.mjs judges them.
+-->
+<style>html,body{margin:0;background:#000}canvas{display:block}</style>
+<script type="module">
+import * as THREE from '../vendor/three.module.min.js';
+import { PostStack } from '../src/post.js';
+import { halfToFloat } from './bloom-math.mjs';
+
+const W = 800, H = 450;
+const STOP = 1 / 400;                                  // the composite's exposure; panel levels are exposed
+try {
+  const renderer = new THREE.WebGLRenderer({ antialias: false, preserveDrawingBuffer: true });
+  renderer.setPixelRatio(1);
+  renderer.setSize(W, H);
+  document.body.appendChild(renderer.domElement);
+  const gl = renderer.getContext();
+
+  // One world unit is one pixel: an orthographic camera over the frame, y up, so a pixel's (x, y_top) is
+  // the point (x - W/2, H/2 - y_top).
+  const scene = new THREE.Scene();
+  const camera = new THREE.OrthographicCamera(-W / 2, W / 2, H / 2, -H / 2, 0.1, 100);
+  camera.position.set(0, 0, 10);
+  camera.lookAt(0, 0, 0);
+  camera.updateMatrixWorld(true);
+  const at = (x, y) => [x - W / 2, H / 2 - y];
+
+  const skyMat = (L) => new THREE.ShaderMaterial({
+    uniforms: { uL: { value: L / STOP } },
+    vertexShader: 'void main() { gl_Position = projectionMatrix * modelViewMatrix * vec4( position, 1.0 ); }',
+    // The dome's shape: a ShaderMaterial that writes its colour and then includes colorspace_fragment.
+    fragmentShader: 'uniform float uL;\nvoid main() {\n  gl_FragColor = vec4( vec3( uL ), 1.0 );\n  #include <colorspace_fragment>\n}',
+  });
+  const emit = (L) => new THREE.MeshStandardMaterial({ color: 0x000000, roughness: 1, metalness: 0,
+    emissive: new THREE.Color().setRGB(1, 1, 1, THREE.LinearSRGBColorSpace), emissiveIntensity: L / STOP });
+  const WHITE = new THREE.MeshBasicMaterial({ color: 0xffffff });
+  const BLACK = new THREE.MeshBasicMaterial({ color: 0x000000 });
+  // Each mesh's ID colour: seeded, every channel in [0.15, 0.95] and at least 0.08 from every earlier mesh's in
+  // some channel, so a quarter of one mixed with another misses both by 0.02 or more, and half-float rounding
+  // (at most 2^-11 here) cannot be mistaken for a mixture.
+  let seed = 150;
+  const rnd = () => { seed = (Math.imul(seed ^ (seed >>> 15), 2246822507) + 0x9e3779b9) >>> 0; return seed / 4294967296; };
+  const ids = [];
+  const nextId = () => {
+    for (;;) {
+      const c = [0, 1, 2].map(() => 0.15 + 0.8 * rnd());
+      if (ids.every((d) => Math.max(...c.map((v, k) => Math.abs(v - d[k]))) >= 0.08)) { ids.push(c); return c; }
+    }
+  };
+
+  const meshes = [];   // { mesh, role: 'backdrop' | 'subject' | 'overlay' | 'raw', mask, idMask, id }
+  const add = (geo, mat, role, x, y, z, rot = 0, maskMat = null, idTemplate = null) => {
+    const m = new THREE.Mesh(geo, mat);
+    const [wx, wy] = at(x, y);
+    m.position.set(wx, wy, z);
+    m.rotation.z = rot;
+    scene.add(m);
+    const id = nextId();
+    const idMask = (idTemplate ?? new THREE.MeshBasicMaterial()).clone();
+    idMask.color = new THREE.Color().setRGB(id[0], id[1], id[2], THREE.LinearSRGBColorSpace);
+    meshes.push({ mesh: m, role, mask: maskMat ?? (role === 'subject' ? WHITE : BLACK), idMask, id });
+    return m;
+  };
+  // A panel: its rect (top-left x, y, w, h) and what is in it.
+  const PANELS = [];
+  const PW = 180, PH = 200;
+  const panel = (name, col, row, info) => {
+    const x = 15 + col * (PW + 15), y = 15 + row * (PH + 20);
+    PANELS.push({ name, rect: [x, y, x + PW, y + PH], ...info });
+    return { x, y, cx: x + PW / 2, cy: y + PH / 2 };
+  };
+  const backdrop = (p, mat) => add(new THREE.PlaneGeometry(PW, PH), mat, 'backdrop', p.cx, p.cy, -5);
+  // Two bars per panel: one 7 degrees off vertical, one 65 degrees off it, so both scan directions cross edges
+  // at every sub-pixel phase. Both end INSIDE their own panel: a bar that ran on into the next panel or into the
+  // clear between them put another panel's levels into this one's plateaus (the first run of this page did that).
+  const bars = (p, mat, w = 14) => {
+    add(new THREE.PlaneGeometry(w, PH * 0.85), mat, 'subject', p.x + PW * 0.3, p.cy, -4, 7 * Math.PI / 180);
+    add(new THREE.PlaneGeometry(w, PW * 0.8), mat, 'subject', p.x + PW * 0.66, p.cy + 30, -4, 65 * Math.PI / 180);
+  };
+
+  for (const [i, L] of [0.05, 0.2, 0.39, 1.5].entries()) {
+    const p = panel(`sky${String(Math.round(L * 100)).padStart(3, '0')}`, i, 0, { bright: L, dark: L / 26, subjectIsBright: false });
+    backdrop(p, skyMat(L));
+    bars(p, emit(L / 26));
+  }
+  {
+    // Two lit surfaces: the right-hand half-plane at a quarter of the left, its edge 7 degrees off vertical.
+    const p = panel('lit', 0, 1, { bright: 0.39, dark: 0.39 / 4, subjectIsBright: false });
+    backdrop(p, emit(0.39));
+    // Half as wide as the panel and a little shorter, so its tilted corners stay inside it.
+    add(new THREE.PlaneGeometry(PW * 0.45, PH * 0.9), emit(0.39 / 4), 'subject', p.x + PW * 0.72, p.cy, -4, 7 * Math.PI / 180);
+  }
+  {
+    const p = panel('lamp', 1, 1, { bright: 40, dark: 0.002, subjectIsBright: true });
+    backdrop(p, emit(0.002));
+    add(new THREE.CircleGeometry(38, 96), emit(40), 'subject', p.cx, p.cy, -4);
+  }
+  const blendInfo = {};
+  {
+    const p = panel('blend', 2, 1, { bright: 0.39, dark: 0.39 / 26, subjectIsBright: false });
+    backdrop(p, emit(0.39));
+    add(new THREE.PlaneGeometry(14, PH * 0.9), emit(0.39 / 26), 'subject', p.cx, p.cy, -4, 7 * Math.PI / 180);
+    // Three overlays straddling the bar, stacked down the panel. The multiply is three's own: premultiplied.
+    // Each one's effect on what is under it, in exposed units, is published as final = a * surface + u, so the
+    // runner predicts from the materials this page built rather than from a second copy of their numbers.
+    const mk = (mat, yOff) => add(new THREE.PlaneGeometry(PW - 20, 50), mat, 'overlay', p.cx, p.y + yOff, -3);
+    const ADD = 0.1, NORM = 0.6, NORM_A = 0.3, MUL = 0.5;
+    mk(new THREE.MeshBasicMaterial({ color: new THREE.Color().setRGB(ADD / STOP, ADD / STOP, ADD / STOP, THREE.LinearSRGBColorSpace),
+      blending: THREE.AdditiveBlending, transparent: true, depthWrite: false }), 35);
+    mk(new THREE.MeshBasicMaterial({ color: new THREE.Color().setRGB(NORM / STOP, NORM / STOP, NORM / STOP, THREE.LinearSRGBColorSpace),
+      transparent: true, opacity: NORM_A, depthWrite: false }), 100);
+    mk(new THREE.MeshBasicMaterial({ color: new THREE.Color().setRGB(MUL, MUL, MUL, THREE.LinearSRGBColorSpace),
+      blending: THREE.MultiplyBlending, premultipliedAlpha: true, transparent: true, depthWrite: false }), 165);
+    // The strips, 3 px inside each overlay so no pixel of an overlay's own border is read.
+    blendInfo.add = [p.x + 13, p.y + 13, p.x + PW - 13, p.y + 57];
+    blendInfo.normal = [p.x + 13, p.y + 78, p.x + PW - 13, p.y + 122];
+    blendInfo.multiply = [p.x + 13, p.y + 143, p.x + PW - 13, p.y + 187];
+    blendInfo.params = { add: { a: 1, u: ADD }, normal: { a: 1 - NORM_A, u: NORM_A * NORM }, multiply: { a: MUL, u: 0 } };
+  }
+  {
+    const p = panel('leaf', 3, 1, { bright: 0.39, dark: 0.39 / 26, subjectIsBright: false });
+    backdrop(p, emit(0.39));
+    // An alpha map with a disc in it: alpha falls from 1 to 0 over the disc's rim, so the test cuts inside it.
+    const N = 128, a = new Uint8Array(N * N * 4);
+    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+      const r = Math.hypot(x + 0.5 - N / 2, y + 0.5 - N / 2) / (N / 2);
+      const v = Math.round(255 * Math.min(1, Math.max(0, (0.9 - r) / 0.2 + 0.5)));
+      a.set([v, v, v, 255], (y * N + x) * 4);
+    }
+    const am = new THREE.DataTexture(a, N, N); am.needsUpdate = true; am.magFilter = THREE.LinearFilter;
+    const leafMat = emit(0.39 / 26); leafMat.alphaMap = am; leafMat.alphaTest = 0.5; leafMat.alphaToCoverage = true;
+    const leafMask = new THREE.MeshBasicMaterial({ color: 0xffffff, alphaMap: am, alphaTest: 0.5, alphaToCoverage: true });
+    add(new THREE.PlaneGeometry(120, 120), leafMat, 'subject', p.cx + 3.3, p.cy + 2.7, -4, 0.3, leafMask, leafMask);
+  }
+
+  const post = new PostStack(renderer, scene, camera);
+  post.setSize(W, H);
+  const q = post.params;
+  q.exposure = STOP;
+  q.bloomStrength = 0;
+  q.bloomGlare = 0;
+  q.aoEnabled = false;
+  q.fogDensity = 0;
+
+  // ---------------------------------------------------------------- readbacks
+  const frame = () => {                                  // the display, encoded luma, TOP-DOWN
+    post.render();
+    renderer.setRenderTarget(null);
+    const px = new Uint8Array(W * H * 4);
+    gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, px);
+    const out = new Uint8Array(W * H * 3);
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const i = ((H - 1 - y) * W + x) * 4, o = (y * W + x) * 3;
+      out[o] = px[i]; out[o + 1] = px[i + 1]; out[o + 2] = px[i + 2];
+    }
+    return out;
+  };
+  const maskRT = new THREE.WebGLRenderTarget(W, H, { type: THREE.HalfFloatType, samples: 4 });
+  const drawMask = (pick) => {                           // RGB of a mask pass, TOP-DOWN
+    const saved = meshes.map((m) => [m.mesh.material, m.mesh.visible]);
+    for (const m of meshes) { m.mesh.material = pick(m); m.mesh.visible = m.role !== 'overlay' && m.role !== 'raw'; }
+    renderer.setRenderTarget(maskRT);
+    renderer.setClearColor(0x000000, 1);
+    renderer.clear();
+    renderer.render(scene, camera);
+    renderer.setRenderTarget(null);
+    meshes.forEach((m, i) => { m.mesh.material = saved[i][0]; m.mesh.visible = saved[i][1]; });
+    const raw = new Uint16Array(W * H * 4);
+    renderer.readRenderTargetPixels(maskRT, 0, 0, W, H, raw);
+    const c = new Float32Array(W * H * 3);
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      for (let k = 0; k < 3; k++) c[(y * W + x) * 3 + k] = halfToFloat(raw[((H - 1 - y) * W + x) * 4 + k]);
+    }
+    return c;
+  };
+  const coverage = () => { const m = drawMask((x) => x.mask), c = new Float32Array(W * H); for (let i = 0; i < W * H; i++) c[i] = m[i * 3]; return c; };
+  // 1 where every sample of the pixel landed on ONE mesh (or on none): its resolved ID colour is that mesh's.
+  const uniformity = () => {
+    const m = drawMask((x) => x.idMask), u = new Uint8Array(W * H);
+    for (let i = 0; i < W * H; i++) {
+      const r = m[i * 3], g = m[i * 3 + 1], b = m[i * 3 + 2];
+      if (r === 0 && g === 0 && b === 0) { u[i] = 1; continue; }
+      u[i] = ids.some((d) => Math.abs(r - d[0]) < 2e-3 && Math.abs(g - d[1]) < 2e-3 && Math.abs(b - d[2]) < 2e-3) ? 1 : 0;
+    }
+    return u;
+  };
+  // Which scene materials carry the define, and what their compiled fragment shaders say.
+  const programs = () => {
+    const seen = new Set(), out = { materials: 0, defined: 0, compiledWithDefine: 0, compiledWrites: 0, compiledDeclares: 0, uncompiled: 0 };
+    scene.traverse((o) => {
+      if (!o.material || !o.visible) return;
+      for (const m of [].concat(o.material)) {
+        if (seen.has(m)) continue; seen.add(m); out.materials++;
+        if (m.defines && 'HDR_MS_LUMA' in m.defines) out.defined++;
+        const prog = renderer.properties.get(m).currentProgram;
+        if (!prog || !prog.program) { out.uncompiled++; continue; }
+        const fs = gl.getAttachedShaders(prog.program).map((s) => gl.getShaderSource(s)).find((s) => s.includes('gl_FragColor') || s.includes('pc_fragColor')) ?? '';
+        if (/#define HDR_MS_LUMA\b/.test(fs)) out.compiledWithDefine++;
+        if (fs.includes('msLumaWrite( gl_FragColor );')) out.compiledWrites++;
+        if (fs.includes('layout( location = 1 ) out highp vec4 pc_msLuma;')) out.compiledDeclares++;
+      }
+    });
+    const cm = post.compositeMat;
+    out.compositeDefine = !!(cm.defines && 'MS_RESOLVE' in cm.defines);
+    return out;
+  };
+
+  const arm = (aa, resolve) => {
+    const st = post.setAA(aa);
+    post.setMsResolve(resolve);
+    post.render(); post.render();                       // compile and settle: two frames before the one read
+    const img = frame();
+    return { aa, resolve, state: post.aaState(), census: JSON.parse(JSON.stringify(post._msMaterials.census)), programs: programs(), img, st };
+  };
+
+  const cov = coverage();
+  const uni = uniformity();
+  const A = {};
+  A.msaa = arm('msaa', 'linear');
+  A.off = arm('off', 'linear');
+  A.fxaa = arm('msaa+fxaa', 'linear');
+  A.display = arm('msaa', 'display');
+  A.displayFxaa = arm('msaa+fxaa', 'display');
+  A.again = arm('msaa', 'linear');                       // off, on, off again: nothing may be left behind
+  // A material the census cannot vouch for: a RawShaderMaterial gets no prefix. The frame must fall back to the
+  // linear resolve, not read an attachment that material left undefined. It ARRIVES while the resolve is applied,
+  // with the second attachment on the target: refused from a standing start, the target never had a second
+  // attachment to drop, and a build that kept one on refusal passed every check here (the sweep's
+  // ms-refusal-target came back MISSED until this arm was ordered so).
+  post.setAA('msaa'); post.setMsResolve('display'); post.render(); post.render();
+  const rawFrom = { attachments: post.aaState().attachments, msApplied: post.aaState().msApplied };
+  const raw = new THREE.RawShaderMaterial({
+    vertexShader: 'precision highp float; attribute vec3 position; uniform mat4 modelViewMatrix; uniform mat4 projectionMatrix; void main() { gl_Position = projectionMatrix * modelViewMatrix * vec4( position, 1.0 ); }',
+    fragmentShader: 'precision highp float; void main() { gl_FragColor = vec4( 0.2, 0.2, 0.2, 1.0 ); }',
+  });
+  add(new THREE.PlaneGeometry(40, 20), raw, 'raw', W - 40, H - 15, -2);
+  A.rawDisplay = arm('msaa', 'display');
+  A.rawLinear = arm('msaa', 'linear');
+  post.setMsResolve('linear');
+
+  // ---------------------------------------------------------------- summaries
+  const lumaOf = (img, i) => 0.2126 * img[i * 3] + 0.7152 * img[i * 3 + 1] + 0.0722 * img[i * 3 + 2];
+  const inRect = (r, x, y) => x >= r[0] && x < r[2] && y >= r[1] && y < r[3];
+  // An EDGE pixel is one the subject partly covers; a PLATEAU pixel one whose samples all landed on one surface
+  // (the ID mask) with no pixel within 2 px whose samples did not.
+  const edge = new Uint8Array(W * H);
+  for (let i = 0; i < W * H; i++) edge[i] = cov[i] > 1e-3 && cov[i] < 1 - 1e-3 ? 1 : 0;
+  const nearEdge = new Uint8Array(W * H);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    if (!edge[y * W + x] && uni[y * W + x]) continue;
+    for (let dy = -2; dy <= 2; dy++) for (let dy2 = -2; dy2 <= 2; dy2++) {
+      const X = x + dy2, Y = y + dy;
+      if (X >= 0 && X < W && Y >= 0 && Y < H) nearEdge[Y * W + X] = 1;
+    }
+  }
+  const median = (a) => { if (!a.length) return NaN; const s = Float64Array.from(a).sort(); return s[s.length >> 1]; };
+  const panelStats = (img, P, rect = P.rect) => {
+    const subj = [], bg = [], pts = [];
+    for (let y = rect[1]; y < rect[3]; y++) for (let x = rect[0]; x < rect[2]; x++) {
+      const i = y * W + x;
+      if (!nearEdge[i]) (cov[i] > 0.5 ? subj : bg).push(lumaOf(img, i));
+      else if (edge[i]) pts.push([i, cov[i]]);
+    }
+    const dS = median(subj), dB = median(bg);
+    const dBright = P.subjectIsBright ? dS : dB, dDark = P.subjectIsBright ? dB : dS;
+    const levels = {};
+    let n = 0, se = 0, sb = 0, mid = 0;
+    for (const [i, c] of pts) {
+      const cBright = P.subjectIsBright ? c : 1 - c;
+      const f = (lumaOf(img, i) - dDark) / (dBright - dDark);
+      const key = (Math.round(cBright * 8) / 8).toFixed(3);
+      (levels[key] ??= []).push(f);
+      n++; se += (f - cBright) ** 2; sb += f - cBright;
+      if (f > 0.12 && f < 0.88) mid++;
+    }
+    const lv = {};
+    for (const [k, a] of Object.entries(levels)) lv[k] = { n: a.length, mean: a.reduce((s, v) => s + v, 0) / a.length };
+    return { dBright, dDark, edgePx: n, rms: n ? Math.sqrt(se / n) : NaN, bias: n ? sb / n : NaN, midFrac: n ? mid / n : NaN, levels: lv };
+  };
+  const summary = { W, H, panels: PANELS, blendInfo, rawFrom, arms: {}, coverageLevels: {}, nonUniform: uni.reduce((s, v) => s + (v ? 0 : 1), 0) };
+  for (let i = 0; i < W * H; i++) if (edge[i]) { const k = cov[i].toFixed(4); summary.coverageLevels[k] = (summary.coverageLevels[k] ?? 0) + 1; }
+  for (const [name, a] of Object.entries(A)) {
+    const per = {};
+    for (const P of PANELS) if (P.name !== 'blend') per[P.name] = panelStats(a.img, P);
+    // Under each overlay: the same statistic over its strip, against the strip's own plateaus.
+    const pb = PANELS.find((P) => P.name === 'blend');
+    for (const k of ['add', 'normal', 'multiply']) per[`blend_${k}`] = panelStats(a.img, pb, blendInfo[k]);
+    summary.arms[name] = { aa: a.aa, resolve: a.resolve, state: a.state, census: a.census, programs: a.programs, panels: per };
+  }
+  // Pixel-level comparisons between arms, over the whole frame, by what the mask says each pixel is.
+  const cmp = (X, Y, region = null) => {
+    let plateauDiff = 0, plateauN = 0, edgeDarker = 0, edgeBrighter = 0, edgeN = 0, same = 0;
+    const at = [];                                       // the first plateau pixels that moved, for a reader
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      if (region && !inRect(region, x, y)) continue;
+      const i = y * W + x;
+      const d = X[i * 3] !== Y[i * 3] || X[i * 3 + 1] !== Y[i * 3 + 1] || X[i * 3 + 2] !== Y[i * 3 + 2];
+      if (!d) same++;
+      if (!uni[i]) { edgeN++; const lx = lumaOf(X, i), ly = lumaOf(Y, i); if (ly < lx - 0.5) edgeDarker++; if (ly > lx + 0.5) edgeBrighter++; }
+      else { plateauN++; if (d) { plateauDiff++; if (at.length < 24) at.push([x, y, +lumaOf(X, i).toFixed(1), +lumaOf(Y, i).toFixed(1), +cov[i].toFixed(3)]); } }
+    }
+    return { plateauN, plateauDiff, edgeN, edgeDarker, edgeBrighter, same, at };
+  };
+  summary.compare = {
+    displayVsMsaa: cmp(A.msaa.img, A.display.img),
+    againVsMsaa: cmp(A.msaa.img, A.again.img),
+    rawDisplayVsRawLinear: cmp(A.rawLinear.img, A.rawDisplay.img),
+    blendAdd: cmp(A.msaa.img, A.display.img, blendInfo.add),
+    blendNormal: cmp(A.msaa.img, A.display.img, blendInfo.normal),
+    blendMultiply: cmp(A.msaa.img, A.display.img, blendInfo.multiply),
+    fxaaDisplayVsFxaa: cmp(A.fxaa.img, A.displayFxaa.img),
+  };
+  // The frames themselves, for the runner to write out and for aa-edges to read: encoded RGB, top-down.
+  const b64 = (u8) => { let s = ''; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return btoa(s); };
+  summary.frames = Object.fromEntries(Object.entries(A).map(([k, a]) => [k, b64(a.img)]));
+  window.__aaResolve = summary;
+} catch (e) {
+  window.__aaResolve = { error: `${e.message}\n${e.stack}` };
+}
+</script>

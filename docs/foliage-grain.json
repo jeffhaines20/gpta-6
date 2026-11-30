@@ -1,0 +1,16 @@
+{
+ "generated": "2026-09-04",
+ "reference": {
+  "n": 33,
+  "refused": 0,
+  "boundaryD": 1.538,
+  "holesPerK": 3.57,
+  "holeMedian": 8,
+  "xings": 49.98,
+  "openFrac": 0.401,
+  "texture": 0.2467,
+  "longestStraight": 218,
+  "straightFrac": 0.044,
+  "straightFracInner": 0.007
+ }
+}
