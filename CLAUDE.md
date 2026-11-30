@@ -339,6 +339,13 @@ car-detail alone, and the table said two gates. The check now takes the fastest 
 read WHICH check failed in each catcher: a timing line is a statement about the neighbours, and a
 catcher whose only failure is one is the box, not the row.
 
+**A NON-ZERO EXIT THAT NAMES NOTHING IS THE FIFTH.** On 2026-11-29, at load 20-29, glare-shape (and
+once car-cabin) exited non-zero on rows neither gate can reach, printing no FAIL line and no stack
+trace, only "the page did not publish a report". On `leaf-transmit-bark` it was the ONLY catcher, so
+the sweep printed "caught-but-noted-inert by glare-shape" over a row no check had failed; alone on the
+clean tree at load 20 the same gate passed 15 of 15. The sweep now marks such a catcher `(silent)` and
+lists the rows nothing stronger caught. A gate that gave up has not looked.
+
 ## An unnamed mesh is invisible to every instrument that buckets by name
 
 `tri-breakdown` reported an `unnamed` row of 31,548 triangles, 9.4% of the colour
