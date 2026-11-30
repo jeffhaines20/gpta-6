@@ -4772,11 +4772,23 @@ if (inert.length) {
   console.log('\nINERT — measured to change nothing at HEAD, so there is nothing for a gate to see:');
   for (const r of inert) console.log(`  ${r.m.id}  ${r.m.inert}`);
 }
-if (wrongNote.length) {
+// A note is falsified by a check that FAILED, not by a gate that gave up or timed the box. Without the
+// split, `leaf-transmit-bark` read "the note has stopped being true" off glare-shape(silent) alone.
+const weakCatch = (g) => silentExit(g) || timingOnly(g);
+const falsified = wrongNote.filter((r) => r.gates.some((g) => !weakCatch(g)));
+const unproven = wrongNote.filter((r) => r.gates.every(weakCatch));
+if (falsified.length) {
   console.log('\nNOTED INERT BUT CAUGHT — the note has stopped being true, which is a finding:');
-  for (const r of wrongNote) {
+  for (const r of falsified) {
     console.log(`  ${r.m.id}  caught by ${r.gates.map((g) => g.name).join(', ')}`);
     console.log(`      the note says: ${r.m.inert}`);
+  }
+}
+if (unproven.length) {
+  console.log('\nNOTED INERT, AND "CAUGHT" ONLY BY A GATE THAT GAVE UP OR TIMED THE BOX — no check failed, so the');
+  console.log('note stands until one does. Rerun those gates alone on the clean tree:');
+  for (const r of unproven) {
+    console.log(`  ${r.m.id}  ${r.gates.map((g) => `${g.name}${silentExit(g) ? '(silent)' : '(timing)'}`).join(', ')}`);
   }
 }
 
