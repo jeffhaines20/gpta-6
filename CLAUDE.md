@@ -343,8 +343,9 @@ catcher whose only failure is one is the box, not the row.
 once car-cabin) exited non-zero on rows neither gate can reach, printing no FAIL line and no stack
 trace, only "the page did not publish a report". On `leaf-transmit-bark` it was the ONLY catcher, so
 the sweep printed "caught-but-noted-inert by glare-shape" over a row no check had failed; alone on the
-clean tree at load 20 the same gate passed 15 of 15. The sweep now marks such a catcher `(silent)` and
-lists the rows nothing stronger caught. A gate that gave up has not looked.
+clean tree at load 20 the same gate passed 15 of 15. The sweep now marks such a catcher `(silent)`,
+lists the rows nothing stronger caught, and reports a noted-inert row as falsified only when a check
+FAILED. A gate that gave up has not looked.
 
 ## An unnamed mesh is invisible to every instrument that buckets by name
 
