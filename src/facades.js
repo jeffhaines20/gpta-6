@@ -883,11 +883,17 @@ export function litInterior(rec, cell, blind = cell.blind) {
  * LIT_PAINT.shipped, and drawLit with it is the painter as it stood before #151, statement for
  * statement - the default argument, so no existing caller changes.
  *   frame       the glazing bars glazingBars gives - the ones drawOpening paints into the albedo -
- *               are black in the emissive: a bar is opaque, and a lit room is seen through it
+ *               are black in the emissive: a bar is opaque, and a lit room is seen through it.
+ *               THE PROPOSAL, alone: LIT_PAINT.frame is the arm the blind review is shown (win1)
  *   blindsOpen  ISOLATION: a fully drawn blind painted as no blind
  *   noInterior  ISOLATION: no ceiling band, jambs or furniture - the glow gradient alone
  *   furnishGap  ISOLATION: a k >= 0.78 cell, which draws nothing, gets the counter
  *   emScale     ISOLATION: the emissive canvas's scale against the panel (0.5 ships)
+ *   flatten     each pane part filled with its own linear-light mean, for the room term to redistribute
+ *   room        src/materials.js applyLitRoom on (the shader's, not the painting's)
+ * 'candidate' is all three of frame, flatten and room - the composition this round built first and
+ * measured: at the hero cameras the room is ceiling, so it reads flatter than the frame alone in 11 of 15
+ * lit windows (BACKLOG #151). Kept as a gated arm, not proposed; the name is the round's history.
  */
 const LIT_SHIPPED = Object.freeze({ frame: false, blindsOpen: false, noInterior: false, furnishGap: false, emScale: 0.5,
   flatten: false, room: false });
@@ -900,7 +906,7 @@ export const LIT_PAINT = Object.freeze({
   furnishGap: Object.freeze({ ...LIT_SHIPPED, furnishGap: true }),
   fullRes: Object.freeze({ ...LIT_SHIPPED, emScale: 1 }),
   flat: Object.freeze({ ...LIT_SHIPPED, flatten: true }),
-  // The candidate's terms: the room on its flattened painting, and all three.
+  // The room on its flattened painting, and all three (measured, not proposed: see above).
   room: Object.freeze({ ...LIT_SHIPPED, flatten: true, room: true }),
   candidate: Object.freeze({ ...LIT_SHIPPED, frame: true, flatten: true, room: true }),
 });

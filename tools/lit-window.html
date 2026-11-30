@@ -8,13 +8,15 @@
   Two halves. The CANVASES, read straight off the painter: every recipe's shipped maps hashed (the node
   side holds the pre-#151 hashes), the shipped painting replayed through the variant path, and the
   candidate's painting against the shipped one - where it may differ (lit panes only), the bars it must
-  black out, and the light it must keep. The RENDERS: one wall per recipe built the way the streamer
+  black out, and the light it must keep - and the FRAME alone, the arm the blind review is shown, which may
+  only darken and only on its bars. The RENDERS: one wall per recipe built the way the streamer
   builds one, drawn with the REAL memoised facadeMaterial at night into a float target with no tone
   mapping, so an "unchanged" pixel is unchanged to the bit:
     dflt    the untouched default, before any setLitWindows call
     pre     a REPLICA of the facade material before #151: the same maps on a MeshStandardMaterial with
             applyGlazingEnv and applyGlassRoom and nothing else. dflt and off must equal it bit for bit.
-    cand    setLitWindows('candidate')
+    cand    setLitWindows('candidate'), the whole composition: the frame, the flattened panes and the room
+    frameD  setLitWindows('frame'), the frame alone - the arm the blind review is shown - dark
     norm    the candidate's painting with the room term held off - the light the room only redistributes
     off     setLitWindows('shipped') after every other arm
     up      cand and dflt again with the camera 2.2 m higher: the room's ceiling line moves on the pane,
@@ -71,6 +73,31 @@ try {
         for (let k = 0; k < 4; k++) { const d = Math.abs(cand[i * 4 + k] - ship[i * 4 + k]); if (d) { odiff++; omax = Math.max(omax, d); } }
       }
       out.outsideMax[tod] = omax; out.outsideDiffer[tod] = odiff;
+      // THE FRAME ALONE (the arm the blind review is shown): against the shipped painting it may only DARKEN, and
+      // only on the bars - each bar's rect at this canvas's scale, one texel wider for the antialiased edge.
+      {
+        const frC = litEmissiveCanvas(name, tod, 'frame'), fr = bytes(frC), Sf = frC.width / P;
+        const onBar = new Uint8Array(frC.width * frC.height);
+        const revF = rec.win.reveal * (P / 1024);
+        for (const c of m.cells) {
+          if (!c.lit[tod] || rec.shape === 'deck') continue;
+          const gx = c.x + revF, gy = c.y + revF, gw = c.w - revF * 2, gh = c.h - revF * 1.4;
+          for (const [bx, by, bw, bh] of glazingBarsOf(rec, gx, gy, gw, gh)) {
+            for (let y = Math.max(0, Math.floor(by * Sf) - 1); y < Math.min(frC.height, Math.ceil((by + bh) * Sf) + 1); y++) {
+              for (let x = Math.max(0, Math.floor(bx * Sf) - 1); x < Math.min(frC.width, Math.ceil((bx + bw) * Sf) + 1); x++) onBar[y * frC.width + x] = 1;
+            }
+          }
+        }
+        let differ = 0, offBar = 0, brighter = 0;
+        for (let i = 0; i < onBar.length; i++) {
+          let d = false;
+          for (let k = 0; k < 4; k++) { if (fr[i * 4 + k] !== ship[i * 4 + k]) d = true; if (k < 3 && fr[i * 4 + k] > ship[i * 4 + k]) brighter++; }
+          if (!d) continue;
+          differ++;
+          if (!onBar[i]) offBar++;
+        }
+        (out.frameOnly ??= {})[tod] = { differ, offBar, brighter };
+      }
       if (tod !== 'night') continue;
       // The frame, and the light each pane keeps, per lit cell.
       const rev = rec.win.reveal * (P / 1024);
@@ -306,6 +333,11 @@ try {
     const off = flip(render(wall));
     light(false);
     const shipD = flip(render(wall));
+    // THE FRAME ALONE, dark, from the same eye: the arm the blind review is shown. Then back to shipped, which
+    // is where the run must end and what `off` above already proved renders as the build before.
+    setLitWindows('frame');
+    const frameD = flip(render(wall));
+    setLitWindows('shipped');
     light(true);
 
     // FILTERING SPREADS A PANE'S CHANGE: a mip texel covering a lit cell and the wall beside it moves
@@ -323,7 +355,7 @@ try {
     for (let i = 0; i < W * H; i++) {
       for (let c = 0; c < 4; c++) {
         const k = i * 4 + c;
-        for (const b of [dflt, pre, cand, off, norm, candD, normD, candDUp, normDUp, candDRa, normDRa, candNoon, candGolden, shipD]) if (!Number.isFinite(b[k])) st.nonFinite++;
+        for (const b of [dflt, pre, cand, off, norm, candD, normD, candDUp, normDUp, candDRa, normDRa, candNoon, candGolden, shipD, frameD]) if (!Number.isFinite(b[k])) st.nonFinite++;
         const a = Math.abs(dflt[k] - pre[k]), o = Math.abs(off[k] - pre[k]);
         if (a) { st.dfltVsPreDiffer++; st.dfltVsPreMax = Math.max(st.dfltVsPreMax, a); }
         if (o) { st.offVsPreDiffer++; st.offVsPreMax = Math.max(st.offVsPreMax, o); }
@@ -419,7 +451,7 @@ try {
       const a = ldi(shipD, idx, set), b = ldi(candD, idx, set);
       const edge = idx.some((p) => { const x = p % W, y = (p - x) / W; return x === 0 || y === 0 || x === W - 1 || y === H - 1; });
       panes.push({ cell: ci, kind: litInterior(rec, cell).kind, blind: cell.blind, px: idx.length, n: b.n, edge,
-        keep: ys > 0 ? yc / ys : null, roomKeep: yn > 0 ? yc / yn : null, ldiShip: a.ldi, ldiCand: b.ldi,
+        keep: ys > 0 ? yc / ys : null, roomKeep: yn > 0 ? yc / yn : null, ldiShip: a.ldi, ldiCand: b.ldi, ldiFrame: ldi(frameD, idx, set).ldi,
         ldiLitShip: ldi(dflt, idx, set).ldi, ldiLitCand: ldi(cand, idx, set).ldi });
     }
     r.stats = st; r.panes = panes; r.candRead = candRead; r.offRead = offRead;

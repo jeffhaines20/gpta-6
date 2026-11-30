@@ -4141,6 +4141,12 @@ const MUTATIONS = [
     why: 'the room multiplied onto the PAINTED interior: a painted ceiling band under a cast ceiling, a painted counter under a cast floor - the structure counted twice',
   },
   {
+    id: 'lit-frame-arm-off', file: 'src/facades.js',
+    find: '  frame: Object.freeze({ ...LIT_SHIPPED, frame: true }),',
+    to: '  frame: Object.freeze({ ...LIT_SHIPPED, frame: false }),',
+    why: 'the arm the blind review is shown, painted as shipped: every frame of the "after" capture is the "before", and every check on the composition still passes because the composition sets its own frame',
+  },
+  {
     id: 'lit-frame-off', file: 'src/facades.js',
     find: '  candidate: Object.freeze({ ...LIT_SHIPPED, frame: true, flatten: true, room: true }),',
     to: '  candidate: Object.freeze({ ...LIT_SHIPPED, frame: false, flatten: true, room: true }),',

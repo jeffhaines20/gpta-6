@@ -66,7 +66,7 @@ export const PRE_151 = {
 /** The recipes with glass (every one but the parking deck, which draws a ceiling band and no room). */
 export const GLAZED = Object.keys(RECIPES).filter((n) => RECIPES[n].shape !== 'deck');
 /** Fixed, so a check cannot vanish when a population is empty. */
-export const CHECK_COUNT = 16;
+export const CHECK_COUNT = 17;
 /** A pane counts toward the detail and light checks with at least this many pixels whose kernel fits inside it. */
 export const MIN_INTERIOR = 1000;
 
@@ -111,6 +111,11 @@ export function verdict(r) {
     all.every((n) => C[n]?.outsideDiffer?.dusk === 0 && C[n]?.outsideDiffer?.night === 0 && num(S(n).outside?.[8]) === 0),
     list(all, (n) => `texels ${C[n]?.outsideDiffer?.dusk ?? '?'}/${C[n]?.outsideDiffer?.night ?? '?'}, px beyond 0/2/4/8 `
       + `${['0', '2', '4', '8'].map((k) => S(n).outside?.[k] ?? '?').join('/')}`));
+  const fo = (n, t) => C[n]?.frameOnly?.[t] ?? {};
+  add('THE FRAME ALONE, the arm the blind review is shown: against the shipped painting it only darkens, only on its bars, and darkens something on every glazed recipe',
+    all.every((n) => ['dusk', 'night'].every((t) => num(fo(n, t).offBar) === 0 && num(fo(n, t).brighter) === 0))
+      && GLAZED.every((n) => (num(fo(n, 'night').differ) ?? 0) > 0) && all.filter((n) => !GLAZED.includes(n)).every((n) => num(fo(n, 'night').differ) === 0),
+    list(all, (n) => `${['dusk', 'night'].map((t) => `${fo(n, t).differ ?? '?'} texels (${fo(n, t).offBar ?? '?'} off a bar, ${fo(n, t).brighter ?? '?'} brighter)`).join(' / ')}`));
   add('THE FRAME: every glazing bar darkens the pane it crosses to at most 0.6 of the level beside it',
     GLAZED.every((n) => (num(C[n]?.bars) ?? 0) > 0 && C[n]?.barsDark === C[n]?.bars),
     list(GLAZED, (n) => `${C[n]?.barsDark ?? '?'}/${C[n]?.bars ?? '?'}, deepest kept ${Math.max(...(C[n]?.barDepth ?? []).filter(Number.isFinite), 0).toFixed(3)}`));
@@ -133,14 +138,23 @@ export function verdict(r) {
     inView.length >= 10 && keepLo >= 0.95 && keepHi <= 1.05, `${inView.length} panes, ${keepLo.toFixed(4)} .. ${keepHi.toFixed(4)}`);
   const pool = GLAZED.flatMap(panesOf);
   const ship = pool.map((p) => num(p.ldiShip)).filter((v) => v !== null).sort((a, b) => a - b);
+  const frame = pool.map((p) => num(p.ldiFrame)).filter((v) => v !== null).sort((a, b) => a - b);
   const cand = pool.map((p) => num(p.ldiCand)).filter((v) => v !== null).sort((a, b) => a - b);
   const floor = ship.length ? 2 * ship[0] : null;
   const med = (a) => (a.length ? a[a.length >> 1] : null);
-  add('SOMETHING INSIDE: every lit unblinded pane reads at least twice the flattest shipped pane\'s detail, and the median rises 1.5x',
-    pool.length >= 20 && cand.length === pool.length && floor !== null && cand[0] >= floor && med(cand) >= 1.5 * med(ship),
+  // The composition against the frame alone, pane for pane: what the flatten and the room add or take away in
+  // THIS page's eye-level views. Printed, not asserted - the composition is kept as a measured arm, not proposed,
+  // and the hero cameras' answer to the same question is tools/win-detail.mjs's.
+  const both = pool.filter((p) => num(p.ldiFrame) !== null && num(p.ldiCand) !== null);
+  const roomOver = both.map((p) => p.ldiCand / p.ldiFrame).sort((a, b) => a - b);
+  add('THE FRAME PUTS THE WINDOW BACK: with the frame alone every lit unblinded pane reads at least twice the flattest shipped pane\'s detail, and the median rises 1.5x',
+    pool.length >= 20 && frame.length === pool.length && floor !== null && frame[0] >= floor && med(frame) >= 1.5 * med(ship),
     `${pool.length} panes; shipped min ${ship[0]?.toFixed(4) ?? '?'} median ${med(ship)?.toFixed(4) ?? '?'}, `
-    + `candidate min ${cand[0]?.toFixed(4) ?? '?'} median ${med(cand)?.toFixed(4) ?? '?'} (floor ${floor?.toFixed(4) ?? '?'}); `
-    + `shipped panes under the floor ${floor === null ? '?' : ship.filter((v) => v < floor).length}`);
+    + `frame min ${frame[0]?.toFixed(4) ?? '?'} median ${med(frame)?.toFixed(4) ?? '?'} (floor ${floor?.toFixed(4) ?? '?'}); `
+    + `shipped panes under the floor ${floor === null ? '?' : ship.filter((v) => v < floor).length}; `
+    + `the composition over the frame alone, pane for pane: p10 ${roomOver[Math.floor(roomOver.length * 0.1)]?.toFixed(2) ?? '?'} `
+    + `median ${med(roomOver)?.toFixed(2) ?? '?'} p90 ${roomOver[Math.floor(roomOver.length * 0.9)]?.toFixed(2) ?? '?'}, `
+    + `${roomOver.filter((v) => v < 1).length} of ${roomOver.length} below it (composition median ${med(cand)?.toFixed(4) ?? '?'})`);
   add('ONE compiled program serves every recipe - the room term\'s per-recipe numbers are uniforms',
     num(r?.programs?.litRoom) === 1, `${r?.programs?.litRoom ?? '?'} program(s) for ${all.length} recipes`);
   add('every facade material carries the exact patch chain glazeEnv|glassRoom|litRoom',
@@ -155,9 +169,11 @@ function goodReport() {
     const deck = !GLAZED.includes(n);
     canvases[n] = { hashes: { ...PRE_151[n] }, replay: { dusk: 0, night: 0 }, outsideDiffer: { dusk: 0, night: 0 },
       bars: deck ? 0 : 12, barsDark: deck ? 0 : 12, barDepth: deck ? [] : [0.1, 0.12], deckUnchanged: deck ? 0 : null,
+      frameOnly: { dusk: { differ: deck ? 0 : 300, offBar: 0, brighter: 0 }, night: { differ: deck ? 0 : 400, offBar: 0, brighter: 0 } },
       conserve: deck ? [] : [1, 2, 3, 4].map((i) => ({ cell: i, worst: 0.4 })) };
-    const panes = deck ? [{ kind: 'deck', blind: 0, n: 3000, ldiShip: 0.01, ldiCand: 0.01, roomKeep: 1, edge: false }]
+    const panes = deck ? [{ kind: 'deck', blind: 0, n: 3000, ldiShip: 0.01, ldiCand: 0.01, ldiFrame: 0.01, roomKeep: 1, edge: false }]
       : [0, 1, 2, 3].map((i) => ({ kind: 'counter', blind: 0, n: 3000 + i, ldiShip: 0.006 + 0.002 * i, ldiCand: 0.018 + 0.002 * i,
+        ldiFrame: 0.017 + 0.002 * i,
         roomKeep: 0.99 + 0.005 * i, edge: false }));
     recipes[n] = { tags: 'glazeEnv|glassRoom|litRoom', panes, stats: { dfltVsPreMax: 0, dfltVsPreDiffer: 0, offVsPreMax: 0, offVsPreDiffer: 0,
       nonFinite: 0, noonMax: 0, goldenMax: 0, outside: { 0: 900, 2: 40, 4: 2, 8: 0, 16: 0 }, solidRoomMax: 0, solidPx: deck ? 0 : 2000,
@@ -199,8 +215,13 @@ export function selftest() {
   bad('a candidate that reaches golden', (r) => { r.recipes.deco.stats.goldenMax = 1e-6; }, 'and it cannot reach a daylight pixel');
   bad('a painting that spills outside a lit cell', (r) => { r.canvases.retailStrip.outsideDiffer.night = 12; }, 'the candidate paints no texel outside');
   bad('a render that moves the wall far from any window', (r) => { r.recipes.bayTower.stats.outside[8] = 5; }, 'the candidate paints no texel outside');
-  bad('bars that do not darken', (r) => { r.canvases.retailStrip.barsDark = 0; }, 'THE FRAME');
-  bad('a glazed recipe with no bars found', (r) => { r.canvases.midOffice.bars = 0; r.canvases.midOffice.barsDark = 0; }, 'THE FRAME');
+  bad('bars that do not darken', (r) => { r.canvases.retailStrip.barsDark = 0; }, 'THE FRAME:');
+  bad('a frame arm that paints a texel off its bars', (r) => { r.canvases.deco.frameOnly.night.offBar = 3; }, 'THE FRAME ALONE');
+  bad('a frame arm that brightens a texel', (r) => { r.canvases.midOffice.frameOnly.dusk.brighter = 1; }, 'THE FRAME ALONE');
+  bad('a frame arm that does nothing', (r) => { r.canvases.bayTower.frameOnly.night.differ = 0; }, 'THE FRAME ALONE');
+  bad('a frame arm that paints the parking deck', (r) => { r.canvases.parking.frameOnly.night.differ = 5; }, 'THE FRAME ALONE');
+  bad('a report with no frame arm at all', (r) => { for (const c of Object.values(r.canvases)) delete c.frameOnly; }, 'THE FRAME ALONE');
+  bad('a glazed recipe with no bars found', (r) => { r.canvases.midOffice.bars = 0; r.canvases.midOffice.barsDark = 0; }, 'THE FRAME:');
   bad('a flattened level off its mean', (r) => { r.canvases.deco.conserve[0].worst = 3.2; }, 'FLATTEN KEEPS THE LIGHT');
   bad('a flatten nobody measured', (r) => { for (const n of GLAZED) r.canvases[n].conserve = []; }, 'FLATTEN KEEPS THE LIGHT');
   bad('a deck repainted', (r) => { r.canvases.parking.deckUnchanged = 40; }, 'the parking deck');
@@ -212,9 +233,10 @@ export function selftest() {
   bad('an oracle that saw nothing', (r) => { r.recipes.deco.stats.regN = 0; r.recipes.deco.stats.regAgree = 0; }, 'REGISTERED TO THE FACADE AND THE EYE');
   bad('a room that brightens its windows (no normalisation)', (r) => { r.recipes.deco.panes[1].roomKeep = 1.42; }, 'THE ROOM ADDS NO LIGHT');
   bad('a room that darkens its windows', (r) => { r.recipes.midOffice.panes[0].roomKeep = 0.9; }, 'THE ROOM ADDS NO LIGHT');
-  bad('THE SHIPPED BUILD: panes at the flat gradient\'s detail', (r) => { for (const n of GLAZED) for (const p of r.recipes[n].panes) p.ldiCand = p.ldiShip; }, 'SOMETHING INSIDE');
-  bad('one flat candidate pane', (r) => { r.recipes.warehouse.panes[2].ldiCand = 0.009; }, 'SOMETHING INSIDE');
-  bad('a pane whose detail was never read', (r) => { r.recipes.warehouse.panes[2].ldiCand = null; }, 'SOMETHING INSIDE');
+  bad('THE SHIPPED BUILD: panes at the flat gradient\'s detail', (r) => { for (const n of GLAZED) for (const p of r.recipes[n].panes) p.ldiFrame = p.ldiShip; }, 'THE FRAME PUTS THE WINDOW BACK');
+  bad('one flat pane under the frame', (r) => { r.recipes.warehouse.panes[2].ldiFrame = 0.009; }, 'THE FRAME PUTS THE WINDOW BACK');
+  bad('a pane whose frame detail was never read', (r) => { r.recipes.warehouse.panes[2].ldiFrame = null; }, 'THE FRAME PUTS THE WINDOW BACK');
+  bad('a frame arm that lifts every pane by only a fifth', (r) => { for (const n of GLAZED) for (const p of r.recipes[n].panes) p.ldiFrame = p.ldiShip * 1.2; }, 'THE FRAME PUTS THE WINDOW BACK');
   bad('a program per recipe', (r) => { r.programs.litRoom = 7; }, 'ONE compiled program');
   bad('the patch missing from one material', (r) => { r.recipes.deco.tags = 'glazeEnv|glassRoom'; }, 'every facade material carries');
   bad('the patches reordered', (r) => { r.recipes.deco.tags = 'glazeEnv|litRoom|glassRoom'; }, 'every facade material carries');

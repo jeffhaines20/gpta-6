@@ -2770,7 +2770,17 @@ export function glassRoomState() {
 // glow and a half-drawn one shows the room only below its hem. At noon and golden the emissive is
 // 0 (EMISSIVE_INTENSITY), and a finite factor on 0 is 0: the term cannot reach a daylight pixel.
 //
-// OFF IS THE BUILD BEFORE, BIT FOR BIT: uLitRoom 0 makes lr 0 and the branch never runs.
+// WHAT IT DOES AT THE HERO CAMERAS, MEASURED, AND WHY IT IS NOT WHAT WAS PROPOSED (BACKLOG #151). A
+// street-level eye looks UP into an upper floor, so the room it sees is ceiling - one finish at one level -
+// and with the painting's gradient and counter flattened away the pane reads as a single level: #123's
+// reviewer's own window at fivepoints night ran 0.02 to 0.49 down its height as shipped and 0.22 to 0.25
+// under this term, and the composition read below the frame alone in 11 of the 15 lit windows measured
+// there (tools/win-detail.mjs). The frame alone is the proposal; this term is kept, gated and off. What it
+// lacks is the room's LAMP: under a uniform field a ceiling has nothing on it to see from below, by
+// construction.
+//
+// OFF IS THE BUILD BEFORE, BIT FOR BIT: uLitRoom 0 fails the uniform branch the injection opens with, and
+// nothing below it runs.
 export const LIT_ROOM_U = { uLitRoom: { value: 0 } };
 const LIT_ROOM_SEAM = '#include <lights_fragment_end>';
 
@@ -2799,7 +2809,9 @@ uniform float uLitRoom;
 uniform vec2 uLitRoomPane;`)
       .replace(LIT_ROOM_SEAM, `${LIT_ROOM_SEAM}
 #if defined( USE_MAP ) && defined( USE_EMISSIVEMAP )
-{
+// A uniform branch first, so the shipped build - the switch at 0 - pays one comparison per fragment and not
+// the normal, the glass mask and the facing weight below it.
+if ( uLitRoom > 0.0 ) {
   vec3 lrN = inverseTransformDirection( nonPerturbedNormal, viewMatrix );
   float lr = uLitRoom * ${mask} * ( 1.0 - smoothstep( 0.55, 0.85, abs( lrN.y ) ) );
   if ( lr > 0.0 && max( totalEmissiveRadiance.r, max( totalEmissiveRadiance.g, totalEmissiveRadiance.b ) ) > 0.0 ) {

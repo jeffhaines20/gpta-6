@@ -565,11 +565,18 @@ export const ARM_STATE = {
   // #151, A LIT WINDOW AT NIGHT (src/facades.js LIT_PAINT, src/materials.js applyLitRoom): `litWindows` is a
   // PAINTING NAME pushed through __district.setLitWindows. win0 is 'shipped', the build before #151 bit for
   // bit - the same emissive texture objects and the room term's uniform at 0 (tools/lit-window.mjs renders the
-  // untouched default against a replica of the pre-#151 material) - and is what ships. win1 is the candidate:
-  // the glazing bars black in the emissive, each pane flattened to its own mean, and the room behind it lit by
-  // that light. Words, so an arm reads the module's table and cannot drift from it.
+  // untouched default against a replica of the pre-#151 material) - and is what ships. win1 is the candidate
+  // the blind review is shown: the FRAME alone, the glazing bars black in the emissive, which carries the move in
+  // the reviewer's own box (0.0048 -> 0.0204) and raises the index in 13 of the 15 measured lit windows at
+  // fivepoints. win2 is the whole composition - the frame, each pane flattened to its own mean, and #36's room
+  // behind it lit by that light - kept as an arm because it was built and measured, not because it is proposed:
+  // at the hero cameras the room shows ceiling, so the flatten takes the painted gradient and counter off the
+  // glass and puts back a field of one level (the reviewer's window reads 0.22-0.25 where it read 0.02-0.49),
+  // and in 11 of those 15 windows it reads below the frame alone (tools/win-detail.mjs, BACKLOG #151).
+  // Words, so an arm reads the module's table and cannot drift from it.
   win0: { albedo: null, skyProxy: false, nightGlowLux: 0, litWindows: 'shipped' },
-  win1: { albedo: null, skyProxy: false, nightGlowLux: 0, litWindows: 'candidate' },
+  win1: { albedo: null, skyProxy: false, nightGlowLux: 0, litWindows: 'frame' },
+  win2: { albedo: null, skyProxy: false, nightGlowLux: 0, litWindows: 'candidate' },
 };
 
 /**
