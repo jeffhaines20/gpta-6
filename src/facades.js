@@ -538,6 +538,20 @@ function bayEdges(rhythm, P) {
   return out;
 }
 
+/**
+ * The glazing bars of one opening - its mullions and its transom - as [x, y, w, h] rects in panel
+ * pixels, for the pane at (gx, gy, gw, gh). drawOpening paints exactly these into the albedo; #151's
+ * frame term blacks exactly these out of the emissive, because a bar is opaque and a lit room is
+ * seen through it. The arithmetic is the one drawOpening always used, term for term.
+ */
+function glazingBars(rec, P, gx, gy, gw, gh) {
+  const out = [];
+  const mw = Math.max(1.5, 2.6 * (P / 1024));
+  for (let i = 1; i <= rec.win.mullionsV; i++) out.push([gx + (gw * i) / (rec.win.mullionsV + 1) - mw / 2, gy, mw, gh]);
+  for (let i = 1; i <= rec.win.mullionsH; i++) out.push([gx, gy + (gh * i) / (rec.win.mullionsH + 1) - mw / 2, gw, mw]);
+  return out;
+}
+
 // One window opening: reveal, glass, soft occlusion under the lintel, sill and
 // its grime streak, mullions. Drawn into albedo and RM together; lit state is
 // recorded on the cell and rendered by drawLit so extra times of day cost a
@@ -737,16 +751,11 @@ function drawOpening(L, rec, cell, r) {
     rm.g.fillRect(gx, gy, gw, bh);
   }
 
-  // Mullions and transom.
+  // Mullions and transom. Their rects come from glazingBars, which drawLit's frame term reads
+  // too (#151), so the bars a lit window is seen through cannot drift from the bars painted here.
   if (rec.win.mullionsV || rec.win.mullionsH) {
     al.g.fillStyle = hsl(rec.wall.h, Math.max(0, rec.wall.s - 8), Math.max(10, rec.wall.l - 34));
-    const mw = Math.max(1.5, 2.6 * (L.P / 1024));
-    for (let i = 1; i <= rec.win.mullionsV; i++) {
-      al.g.fillRect(gx + (gw * i) / (rec.win.mullionsV + 1) - mw / 2, gy, mw, gh);
-    }
-    for (let i = 1; i <= rec.win.mullionsH; i++) {
-      al.g.fillRect(gx, gy + (gh * i) / (rec.win.mullionsH + 1) - mw / 2, gw, mw);
-    }
+    for (const [bx, by, bw, bh2] of glazingBars(rec, L.P, gx, gy, gw, gh)) al.g.fillRect(bx, by, bw, bh2);
   }
 
   // Recessed-reveal shading. This is the detail Phase 1's critic singled out as
@@ -846,9 +855,41 @@ function drawOpening(L, rec, cell, r) {
   }
 }
 
+/**
+ * #151: WHICH INTERIOR drawLit paints behind a lit cell, from the cell alone - drawLit branches on
+ * exactly this, so a probe that names a window's furniture reads the painter's own rule rather than
+ * a copy of it. `k` is the cell's furniture key, null where no interior is drawn.
+ *   deck       a parking deck: a ceiling band and nothing else
+ *   blind      a fully drawn blind: a flat, dim glow, no interior by design
+ *   partition  k < 0.36, a partition or curtain against one jamb
+ *   counter    0.36 <= k < 0.78, a counter or desk across the lower room
+ *   none       k >= 0.78, the ceiling band and the jambs only
+ */
+export function litInterior(rec, cell, blind = cell.blind) {
+  if (rec.shape === 'deck') return { kind: 'deck', k: null };
+  if (blind === 2) return { kind: 'blind', k: null };
+  const k = (cell.rank * 7.3) % 1;
+  return { kind: k < 0.36 ? 'partition' : k < 0.78 ? 'counter' : 'none', k };
+}
+
+/**
+ * #151: HOW A LIT CELL IS PAINTED, as terms a probe can switch one at a time. Every term is off in
+ * LIT_PAINT.shipped, and drawLit with it is the painter as it stood before #151, statement for
+ * statement - the default argument, so no existing caller changes.
+ *   frame       the glazing bars glazingBars gives - the ones drawOpening paints into the albedo -
+ *               are black in the emissive: a bar is opaque, and a lit room is seen through it
+ *   blindsOpen  ISOLATION: a fully drawn blind painted as no blind
+ *   noInterior  ISOLATION: no ceiling band, jambs or furniture - the glow gradient alone
+ *   furnishGap  ISOLATION: a k >= 0.78 cell, which draws nothing, gets the counter
+ *   emScale     ISOLATION: the emissive canvas's scale against the panel (0.5 ships)
+ */
+export const LIT_PAINT = Object.freeze({
+  shipped: Object.freeze({ frame: false, blindsOpen: false, noInterior: false, furnishGap: false, emScale: 0.5 }),
+});
+
 // Emissive for one cell at one time of day. Also draws the light spilling onto
 // the reveal, which is what makes a lit window read as recessed at night.
-function drawLit(L, rec, cell, tod) {
+function drawLit(L, rec, cell, tod, paint = LIT_PAINT.shipped) {
   if (!cell.lit[tod]) return;
   const eg = L.em.g;
   const rev = rec.win.reveal * (L.P / 1024);
@@ -868,15 +909,16 @@ function drawLit(L, rec, cell, tod) {
   }
 
   // A fully drawn blind diffuses rather than blocks: dimmer, flatter, no hotspot.
-  const a = cell.blind === 2 ? cell.glow * 0.42 : cell.glow;
+  const blind = paint.blindsOpen && cell.blind === 2 ? 0 : cell.blind;
+  const a = blind === 2 ? cell.glow * 0.42 : cell.glow;
   const g0 = eg.createLinearGradient(0, gy, 0, gy + gh);
   g0.addColorStop(0, `rgba(${ct},${a})`);
-  g0.addColorStop(0.62, `rgba(${ct},${a * (cell.blind === 2 ? 0.92 : 0.74)})`);
-  g0.addColorStop(1, `rgba(${ct},${a * (cell.blind === 2 ? 0.85 : 0.44)})`);
+  g0.addColorStop(0.62, `rgba(${ct},${a * (blind === 2 ? 0.92 : 0.74)})`);
+  g0.addColorStop(1, `rgba(${ct},${a * (blind === 2 ? 0.85 : 0.44)})`);
   eg.fillStyle = g0;
   eg.fillRect(gx, gy, gw, gh);
 
-  if (cell.blind === 1) {
+  if (blind === 1) {
     // Half-drawn: the blind is lit from behind, the open part is the bright part.
     eg.fillStyle = `rgba(${ct},${a * 0.30})`;
     eg.fillRect(gx, gy, gw, gh * 0.4);
@@ -894,8 +936,9 @@ function drawLit(L, rec, cell, tod) {
   // same cell list once per time of day, so a window's furniture has to be the
   // same at dusk as it is at night, and a draw that consumed from the sequence
   // would put the two hours out of step.
-  if (cell.blind !== 2) {
-    const k = (cell.rank * 7.3) % 1;
+  if (blind !== 2 && !paint.noInterior) {
+    const { k: k0 } = litInterior(rec, cell, blind);
+    const k = paint.furnishGap && k0 >= 0.78 ? 0.36 + ((k0 - 0.78) / 0.22) * 0.42 : k0;
     const cg = eg.createLinearGradient(0, gy, 0, gy + gh * 0.32);
     cg.addColorStop(0, `rgba(${ct},${a * 0.30})`);
     cg.addColorStop(1, `rgba(${ct},0)`);
@@ -924,6 +967,12 @@ function drawLit(L, rec, cell, tod) {
       eg.fillStyle = `rgba(${ct},${a * 0.18})`;
       eg.fillRect(gx, ty, gw, Math.max(1, gh * 0.05));
     }
+  }
+
+  // #151's frame: the bars drawOpening paints are opaque, so no room light comes through them.
+  if (paint.frame) {
+    eg.fillStyle = '#000';
+    for (const [bx, by, bw, bh2] of glazingBars(rec, L.P, gx, gy, gw, gh)) eg.fillRect(bx, by, bw, bh2);
   }
 
   // Spill onto the reveal. Weak, but it is the difference between a glowing
@@ -1321,7 +1370,9 @@ function buildPanel(name, opts = {}) {
     em[t] = out;
   }
 
-  return { albedo: L.al.c, emissive: em, rm: L.rm.c, recipe: rec, windows: cells.length };
+  // `cells` is handed back (#151) so a probe can name the window a pixel landed in - its blind,
+  // its rank, its furniture - from the list drawLit painted, not from a second copy of this loop.
+  return { albedo: L.al.c, emissive: em, rm: L.rm.c, recipe: rec, windows: cells.length, cells };
 }
 
 // ------------------------------------------------------------------ trim atlas
@@ -2005,7 +2056,7 @@ export function facadeMaps(name) {
     return {
       map: toTexture(p.albedo, { srgb: true, repeatU: ru, repeatV: rv }),
       rmMap: toTexture(p.rm, { repeatU: ru, repeatV: rv }),
-      emissive, tileU, tileV, recipe: rec, windows: p.windows,
+      emissive, tileU, tileV, recipe: rec, windows: p.windows, cells: p.cells,
     };
   });
 }
@@ -2072,6 +2123,32 @@ export function glassRoomGeometry(rec) {
     width: (2 * rec.tileU) / rec.rhythm.length,
     depth: 6.0,
   };
+}
+
+/**
+ * #151: WHICH PAINTED WINDOW a facade surface point lands in, from its UV in metres - the numbers
+ * the geometry carries (facadeEdge writes u0 + s along the wall and the height up it) - through the
+ * same tiling the material samples with: repeat 1/tileU and 1/tileV, wrapped, and the canvas flipped
+ * so v = 1 is the panel's top row. Returns null off every cell; otherwise the cell drawLit painted,
+ * whether the point is on the PANE (inside the reveal border, where the interior is drawn) and where
+ * on it, as (across, down from the head) in 0..1, and which repeat of the tile it is, so two
+ * buildings - or two repeats along one wall - showing the same cell are two windows.
+ */
+export function facadeCellAt(name, u, v) {
+  const m = facadeMaps(name);
+  const rec = m.recipe, P = rec.panel;
+  const tu = Math.floor(u / m.tileU), tv = Math.floor(v / m.tileV);
+  const x = (u / m.tileU - tu) * P, y = (1 - (v / m.tileV - tv)) * P;
+  const rev = rec.win.reveal * (P / 1024);
+  for (let i = 0; i < m.cells.length; i++) {
+    const c = m.cells[i];
+    if (x < c.x || x >= c.x + c.w || y < c.y || y >= c.y + c.h) continue;
+    const gx = c.x + rev, gy = c.y + rev, gw = c.w - rev * 2, gh = c.h - rev * 1.4;
+    const inPane = x >= gx && x < gx + gw && y >= gy && y < gy + gh;
+    return { index: i, cell: c, inPane, tile: [tu, tv],
+      pane: inPane ? [(x - gx) / gw, (y - gy) / gh] : null };
+  }
+  return null;
 }
 
 /**
@@ -2206,9 +2283,83 @@ export function setFacadeTime(name, time) {
   const m = cache.get(`mat:${name}`);
   if (!m) return;
   const maps = facadeMaps(name);
-  m.emissiveMap = maps.emissive[time] ?? maps.emissive.night;
+  // #151: the lit-window painting setLitWindows has switched to, if it is not the one that ships.
+  // The shipped branch is the line this function always ran: the same texture objects.
+  m.emissiveMap = litActive === 'shipped' ? maps.emissive[time] ?? maps.emissive.night
+    : litEmissive(name, maps.emissive[time] ? time : 'night', litActive);
+  m.userData.facadeTime = time;
   m.emissiveIntensity = EMISSIVE_INTENSITY[time] * maps.recipe.interior;
   m.needsUpdate = true;
+}
+
+// ------------------------------------------------- #151: lit windows painted another way
+//
+// A painting other than LIT_PAINT.shipped is a SECOND set of emissive maps, painted from the same
+// memoised cells by the same drawLit, built the first time a material is switched to it and kept,
+// so an A/B is one page load and switching back is free. The shipped maps are never touched: the
+// shipped arm IS the build before, the same texture objects, which is what makes it bit for bit.
+// Cost, while a variant is on: one 512 x 512 RGBA map per recipe per lit hour, 1.4 MB with its mips.
+let litActive = 'shipped';
+const litVariants = new Map();
+function litEmissive(name, tod, variant) {
+  const key = `${variant}:${name}:${tod}`;
+  if (litVariants.has(key)) return litVariants.get(key);
+  const maps = facadeMaps(name), rec = maps.recipe, P = rec.panel, paint = LIT_PAINT[variant];
+  const s = paint.emScale;
+  const c = canvas(Math.round(P * s)), g = c.getContext('2d');
+  g.setTransform(s, 0, 0, s, 0, 0);
+  g.fillStyle = '#000';
+  g.fillRect(0, 0, P, P);
+  for (const cell of maps.cells) drawLit({ P, em: { c, g } }, rec, cell, tod, paint);
+  const t = toTexture(c, { srgb: true, repeatU: 1 / maps.tileU, repeatV: 1 / maps.tileV });
+  t.userData.litVariant = variant;
+  litVariants.set(key, t);
+  return t;
+}
+
+/** The canvas a lit hour is painted on under a painting, for a gate to read; shipped is the map that ships. */
+export function litEmissiveCanvas(name, tod, variant = 'shipped') {
+  if (!(variant in LIT_PAINT)) throw new Error(`litEmissiveCanvas: no painting '${variant}'`);
+  return variant === 'shipped' ? facadeMaps(name).emissive[tod].image : litEmissive(name, tod, variant).image;
+}
+/** A shipped painting replayed through the variant path, so a gate can prove the path is the painter. */
+export function litEmissiveReplay(name, tod) {
+  const maps = facadeMaps(name), rec = maps.recipe, P = rec.panel, s = LIT_PAINT.shipped.emScale;
+  const c = canvas(Math.round(P * s)), g = c.getContext('2d');
+  g.setTransform(s, 0, 0, s, 0, 0);
+  g.fillStyle = '#000';
+  g.fillRect(0, 0, P, P);
+  for (const cell of maps.cells) drawLit({ P, em: { c, g } }, rec, cell, tod, LIT_PAINT.shipped);
+  return c;
+}
+
+/**
+ * Switch every facade material's lit windows to a painting in LIT_PAINT ('shipped' is the build).
+ * Returns what the materials now HOLD, read back off their emissive maps, so an arm records what it
+ * reached rather than what it asked for.
+ */
+export function setLitWindows(variant = 'shipped') {
+  if (typeof variant !== 'string' || !(variant in LIT_PAINT)) {
+    throw new Error(`setLitWindows: unknown painting '${variant}' (want one of ${Object.keys(LIT_PAINT).join(', ')})`);
+  }
+  litActive = variant;
+  for (const n of RECIPE_NAMES) {
+    const m = cache.get(`mat:${n}`);
+    if (m) setFacadeTime(n, m.userData.facadeTime ?? 'night');
+  }
+  return litWindowsState();
+}
+export function litWindowsState() {
+  const held = {};
+  let materials = 0;
+  for (const n of RECIPE_NAMES) {
+    const m = cache.get(`mat:${n}`);
+    if (!m) continue;
+    materials++;
+    const v = m.emissiveMap?.userData?.litVariant ?? (Object.values(facadeMaps(n).emissive).includes(m.emissiveMap) ? 'shipped' : 'other');
+    held[v] = (held[v] ?? 0) + 1;
+  }
+  return { variant: litActive, materials, held, built: litVariants.size };
 }
 
 /**
