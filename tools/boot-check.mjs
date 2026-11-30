@@ -35,6 +35,7 @@ import { launchOptions } from './browser.mjs';
 import { ensureServer } from './serve.mjs';
 import { bucketSource, trisSource } from './tri-buckets.mjs';
 import { luma, triangleArea, globeArea, physicalLuminance } from './globe-math.mjs';
+import { CENSUS_PAGE_SRC, verdict as censusVerdict } from './hdr-census.mjs';
 // #136's arithmetic as SOURCE for page.evaluate, one IIFE so the functions share a scope. globeArea (#140)
 // reads the head buffer whichever kind it is, and calls triangleArea for facets.
 const globeMathSource = `(() => { const luma = ${luma.toString()}; const triangleArea = ${triangleArea.toString()};\n`
@@ -178,6 +179,34 @@ if (state.global && state.frames > 2) {
   check('the wreck ledger is clean on a fresh load',
     !!live.wreck && live.wreck.wrecks === 0 && !live.wreck.wreckedNow,
     live.wreck ? JSON.stringify(live.wreck) : '-');
+
+  // #120: THE SCENE TARGET OF THE PAGE THAT SHIPS. tools/hdr-finite.mjs reproduces the two parked cars whose pixels
+  // were not radiances and is where #120's positive controls live; nothing else reads the RUNNING game's scene target,
+  // and sanitize() repairs every NaN and negative channel before the display, so no other check here could see one.
+  // The wire first: the live chunk table carries src/post.js's scene ceiling, and the live parked pool's material is
+  // the program with src/carbody.js's albedo clamp in it (the key was bumped with the clamp, so a program under the
+  // old key would be the one without). Then a SENTINEL, not a control: the census of this boot frame's own target, at
+  // whatever the spawn camera and the boot preset hold - it fails on a bad value from ANY material, and it says so
+  // in its detail when it passes on an empty frame.
+  {
+    const h = await page.evaluate(async (censusSrc) => {
+      const d = window.__district;
+      const THREE = await import('/vendor/three.module.min.js');
+      const chunkCeiling = THREE.ShaderChunk.opaque_fragment.includes('/* #120 scene ceiling */');
+      const parkedKey = d.furniture?.parked?.material?.customProgramCacheKey?.() ?? null;
+      d.post.render();
+      const rt = d.post.hdr, W = rt.width, H = rt.height;
+      const raw = new Uint16Array(W * H * 4);
+      d.renderer.readRenderTargetPixels(rt, 0, 0, W, H, raw);
+      const c = (0, eval)(censusSrc)(raw, W, H, 12);
+      return { chunkCeiling, parkedKey, W, H, samples: rt.samples, census: c, filled: d.furniture?.parked?.filled ?? null };
+    }, CENSUS_PAGE_SRC);
+    check('#120: the live chunk table carries the scene ceiling', h.chunkCeiling === true, String(h.chunkCeiling));
+    check('#120: the live parked pool compiles the program with the albedo clamp', /albedo120$/.test(h.parkedKey ?? ''), String(h.parkedKey));
+    for (const v of censusVerdict(h.census, '#120 sentinel: ')) {
+      check(v.name, v.ok, `${v.detail}; ${h.W}x${h.H}, ${h.samples} samples, ${h.filled} parked cars filled, finite max ${h.census.finiteMax}`);
+    }
+  }
 
 /**
  * EVERY CAR IN THE SCENE IS PRICED AS A CAR.
