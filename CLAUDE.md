@@ -3223,6 +3223,8 @@ selftest under a second), `leaf-optics --selftest` (offline, under a second), an
 second; its district mode loads the page and is run like boot-check, not from this list).
 `glare-shape` and `glare-shape --selftest` (#123: a purpose-built page, 9-21 s at load 19-20; the selftest about 3 s),
 `glare-profile --selftest` (#123's district probe, offline, milliseconds).
+`lit-window` and `lit-window --selftest` (#151: a purpose-built page, about 40 s on a loaded box; the selftest under a
+second), `win-detail --selftest` (#151's local-detail index, offline, milliseconds).
 **Fifty-six entries in 241 s** on 2026-10-19, run alone; fifty-nine in 607 s on 2026-10-22 at load 12; mutation-sweep's offline list, seventy entries, in 516 s on 2026-11-29 at load 14-18. **Add a new gate to BOTH lists** — this one
 and `mutation-sweep`'s offline list: `car-shapes` sat on this one and not the sweep's, so nothing it
 asserted had ever been swept, and a row written for a new car-shapes check came back MISSED against

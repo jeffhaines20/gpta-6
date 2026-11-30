@@ -2805,7 +2805,6 @@ uniform vec2 uLitRoomPane;`)
   if ( lr > 0.0 && max( totalEmissiveRadiance.r, max( totalEmissiveRadiance.g, totalEmissiveRadiance.b ) ) > 0.0 ) {
     // The eye ray in the room's frame - applyGlassRoom's construction, term for term.
     vec3 lrDir = inverseTransformDirection( geometryPosition, viewMatrix );
-    vec3 lrWorld = cameraPosition + lrDir * length( geometryPosition );
     float dn = max( - dot( lrDir, lrN ), 0.02 );
     float dy = lrDir.y;
     float vP = vMapUv.y * uGlassRoomGeo.w;

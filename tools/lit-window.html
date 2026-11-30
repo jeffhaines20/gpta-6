@@ -167,12 +167,13 @@ try {
   const camera = new THREE.PerspectiveCamera(55, W / H, 0.1, 400);
   const rt = new THREE.WebGLRenderTarget(W, H, { type: THREE.FloatType });
 
-  function wallFor(name, mat) {
+  // baseY stands the wall that far up, with its texture's v still starting at 0 - a building on a rise.
+  function wallFor(name, mat, baseY = 0) {
     const rec = RECIPES[name], g = glassRoomGeometry(rec);
     const w = 2 * rec.tileU, h = Math.min(2 * g.tileV, 24);
     const geo = new THREE.BufferGeometry();
-    const x0 = -w / 2, x1 = w / 2;
-    geo.setAttribute('position', new THREE.Float32BufferAttribute([x0, 0, 0, x1, 0, 0, x1, h, 0, x0, h, 0], 3));
+    const x0 = -w / 2, x1 = w / 2, b = baseY;
+    geo.setAttribute('position', new THREE.Float32BufferAttribute([x0, b, 0, x1, b, 0, x1, b + h, 0, x0, b + h, 0], 3));
     geo.setAttribute('normal', new THREE.Float32BufferAttribute([0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1], 3));
     const u0 = -((w % rec.tileU) / 2) + 0.37;
     geo.setAttribute('uv', new THREE.Float32BufferAttribute([u0, 0, u0 + w, 0, u0 + w, h, u0, h], 2));
@@ -189,9 +190,9 @@ try {
     return applyGlassRoom(glazed, { geo: { value: new THREE.Vector4(g.floorM, g.floor, g.ceiling, g.tileV) },
       dim: { value: new THREE.Vector2(g.width, g.depth) } });
   }
-  const aim = (wall, lift = 0) => {
-    camera.position.set(2.0, 1.6 + lift, 13.0);
-    camera.lookAt(0, Math.min(wall.h * 0.55, 9), 0);
+  const aim = (wall, lift = 0, baseY = 0) => {
+    camera.position.set(2.0, 1.6 + lift + baseY, 13.0);
+    camera.lookAt(0, Math.min(wall.h * 0.55, 9) + baseY, 0);
     camera.updateMatrixWorld();
     lamp.position.set(-4, 4.5, 6);
   };
@@ -225,7 +226,10 @@ try {
   const flip = (b) => { const o = new Float32Array(W * H * 4); for (let y = 0; y < H; y++) o.set(b.subarray((H - 1 - y) * W * 4, (H - y) * W * 4), y * W * 4); return o; };
   // DARK: the sky and the lamp off, so a frame is the emissive alone and cand / norm IS the room's factor.
   const light = (on) => { scene.environmentIntensity = on ? 1 : 0; lamp.visible = on; };
-  const CAM = { x: 2.0, y: 1.6, z: 13.0 }, LIFT = 2.2;
+  // LIFT raises the eye alone, so the room's lines must move; RAISE stands the wall AND the eye 7.3 m up (a
+  // non-multiple of every floor height), so a room hung off world height rather than the texture's floor
+  // bands lands on the wrong surfaces - glass-room's construction for #36.
+  const CAM = { x: 2.0, y: 1.6, z: 13.0 }, LIFT = 2.2, RAISE = 7.3;
   // #36's finishes, as the oracle reads them: luminance for the mean a pane sees, green for the factor.
   const RHO = { C: 0.2126 * 0.70 + 0.7152 * 0.68 + 0.0722 * 0.63, W: 0.2126 * 0.50 + 0.7152 * 0.45 + 0.0722 * 0.37,
     F: 0.2126 * 0.20 + 0.7152 * 0.15 + 0.0722 * 0.11 };
@@ -243,9 +247,9 @@ try {
     // packed map - GLASS where it is 1 (pane-audit's test), SOLID where it is exactly 0 (roughness >= 0.44 or
     // metalness <= 0.34: a blind, the wall). Taken again for the raised eye, because a raised camera puts
     // other wall points under the same pixels.
-    const mapsAt = (lift) => {
-      aim(wall, lift);
-      const uvb = render(wallFor(name, uvMat)), rmb = render(wallFor(name, rmMatFor(name)));
+    const mapsAt = (lift, baseY = 0) => {
+      aim(wall, lift, baseY);
+      const uvb = render(wallFor(name, uvMat, baseY)), rmb = render(wallFor(name, rmMatFor(name), baseY));
       const M = { cellOf: new Int32Array(W * H).fill(-1), onPane: new Uint8Array(W * H), litPx: new Uint8Array(W * H),
         down: new Float32Array(W * H).fill(NaN), across: new Float32Array(W * H).fill(NaN), vAt: new Float32Array(W * H).fill(NaN),
         glass: new Uint8Array(W * H), solid: new Uint8Array(W * H) };
@@ -265,7 +269,7 @@ try {
       aim(wall);
       return M;
     };
-    const M0 = mapsAt(0), MUp = mapsAt(LIFT);
+    const M0 = mapsAt(0), MUp = mapsAt(LIFT), MRa = mapsAt(0, RAISE);
     const { cellOf, onPane, litPx, down, across, vAt, glass, solid } = M0;
     const dflt = flip(dfltFrames[name]);
     const pre = flip(render(wallFor(name, replicaFor(name))));
@@ -282,6 +286,12 @@ try {
     const candDUp = flip(render(wall));
     setLitRoom(0);
     const normDUp = flip(render(wall));
+    const wallRa = wallFor(name, mat, RAISE);
+    aim(wallRa, 0, RAISE);
+    setLitRoom(1);
+    const candDRa = flip(render(wallRa));
+    setLitRoom(0);
+    const normDRa = flip(render(wallRa));
     setLitRoom(1); light(true); aim(wall);
     setFacadeTime(name, 'noon');
     const candNoon = flip(render(wall));
@@ -309,11 +319,11 @@ try {
     const st = { dfltVsPreMax: 0, dfltVsPreDiffer: 0, offVsPreMax: 0, offVsPreDiffer: 0, nonFinite: 0,
       outside: { 0: 0, 2: 0, 4: 0, 8: 0, 16: 0 }, outsideMax16: 0, noonMax: 0, goldenMax: 0,
       solidRoomMax: 0, solidPx: 0 };
-    const regPts = { '': {}, Up: {} };
+    const regPts = { '': {}, Up: {}, Ra: {} };
     for (let i = 0; i < W * H; i++) {
       for (let c = 0; c < 4; c++) {
         const k = i * 4 + c;
-        for (const b of [dflt, pre, cand, off, norm, candD, normD, candDUp, normDUp, candNoon, candGolden, shipD]) if (!Number.isFinite(b[k])) st.nonFinite++;
+        for (const b of [dflt, pre, cand, off, norm, candD, normD, candDUp, normDUp, candDRa, normDRa, candNoon, candGolden, shipD]) if (!Number.isFinite(b[k])) st.nonFinite++;
         const a = Math.abs(dflt[k] - pre[k]), o = Math.abs(off[k] - pre[k]);
         if (a) { st.dfltVsPreDiffer++; st.dfltVsPreMax = Math.max(st.dfltVsPreMax, a); }
         if (o) { st.offVsPreDiffer++; st.offVsPreMax = Math.max(st.offVsPreMax, o); }
@@ -336,7 +346,8 @@ try {
       // floor or the back wall - under the furniture line below 0.85 m - and the pane's mean reflectance for
       // that slope is the closed form's. The green channel is compared, because cand / norm on one channel is
       // the factor exactly: the emissive texel is the same sample in both renders.
-      for (const [cy, cD, nD, key, MM] of [[CAM.y, candD, normD, '', M0], [CAM.y + LIFT, candDUp, normDUp, 'Up', MUp]]) {
+      for (const [cy, cD, nD, key, MM, base] of [[CAM.y, candD, normD, '', M0, 0], [CAM.y + LIFT, candDUp, normDUp, 'Up', MUp, 0],
+        [CAM.y + RAISE, candDRa, normDRa, 'Ra', MRa, RAISE]]) {
         if (!(MM.litPx[i] && MM.onPane[i] && MM.glass[i] && Number.isFinite(MM.vAt[i]) && MM.cellOf[i] >= 0)) continue;
         const v = MM.vAt[i], band = Math.floor(v / g.floorM);
         const yHi = band * g.floorM + g.ceiling, yLo = band * g.floorM + g.floor;
@@ -344,7 +355,8 @@ try {
         {
           const nE = nD[i * 4 + 1];
           if (!(nE > 0)) continue;
-          const slope = (v - cy) / CAM.z, reach = v + D * slope;
+          // the ray's slope from the WORLD (where the wall stands), the room's floor and ceiling from the TEXTURE
+          const slope = (v + base - cy) / CAM.z, reach = v + D * slope;
           const cls = reach > yHi ? 'C' : reach < yLo ? 'F' : reach - yLo < 0.85 ? 'U' : 'W';
           const fC = slope > 0 ? Math.min(1, Math.max(0, (head - Math.max(yHi - D * slope, sill)) / span)) : 0;
           const fF = slope < 0 ? Math.min(1, Math.max(0, (Math.min(yLo - D * slope, head) - sill) / span)) : 0;
@@ -356,8 +368,8 @@ try {
         }
       }
     }
-    for (const key of ['', 'Up']) {
-      let agree = 0, n = 0, ceil = 0, worst = 0;
+    for (const key of ['', 'Up', 'Ra']) {
+      let agree = 0, n = 0, ceil = 0;
       for (const pts of Object.values(regPts[key])) {
         // the bars (emissive 0) and their filtered edges are not the room: keep pixels at the pane's own level
         const lv = pts.map((p) => p[2]).sort((a, b) => a - b), med = lv[lv.length >> 1];
@@ -371,6 +383,11 @@ try {
       }
       st[`regAgree${key}`] = agree; st[`regN${key}`] = n; st[`ceilShare${key}`] = n ? ceil / n : null;
     }
+    // the raised wall against the base one: the same relative view, so a room registered to the texture renders
+    // them alike; reported so a raised-wall disagreement can be told apart from the oracle's own arithmetic
+    { let c = 0, n = 0, cm = 0, nm = 0;
+      for (let i = 0; i < W * H * 4; i++) { const a = Math.abs(candDRa[i] - candD[i]), b = Math.abs(normDRa[i] - normD[i]); if (a) c++; if (b) n++; cm = Math.max(cm, a); nm = Math.max(nm, b); }
+      st.raisedVsBase = { candDiffer: c, candMax: cm, normDiffer: n, normMax: nm }; }
     // Per lit pane: the light it keeps, the light the room keeps, and its detail - each on the emissive alone.
     const comps = new Map();
     for (let i = 0; i < W * H; i++) {

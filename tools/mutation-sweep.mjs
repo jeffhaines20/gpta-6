@@ -290,6 +290,14 @@ const OFFLINE = [
   // arm is asserted against a replica of the pre-#36 material bit for bit, whole frame.
   'glass-room',
   'glass-room --selftest',
+  // #151's page, about 40 s on a loaded box: every recipe's lit-window painting read off the painter, and one
+  // wall per recipe through the REAL facade material at night into a float target. Nothing else on this list
+  // paints a lit window or compiles the room term, so every lit-* row below is invisible to the rest of it.
+  // It launches with the CPU 2D canvas, because its pre-#151 digests are compared across page loads.
+  'lit-window',
+  'lit-window --selftest',
+  // Milliseconds: the local-detail index every #151 number is read on, with its known-bads.
+  'win-detail --selftest',
   // Under a second each: the instruments #36's numbers rest on. glass-sweep reads a lever surface off
   // an arms capture (its selftest is the synthesis on arrays whose answer is known); glaz-probe carries
   // the flat-fill metric (paneStructure) with known-bad cases; pane-tint is the photograph detector.
@@ -4078,6 +4086,82 @@ const MUTATIONS = [
     find: '    ceiling: Math.min(head + 0.12, fm - 0.02),',
     to: '    ceiling: Math.min(head - 0.6, fm - 0.02),',
     why: 'the ceiling hung 0.6 m below the window head: a slab across the top of every pane',
+  },
+  // ---- #151: a lit window at night (src/facades.js LIT_PAINT, drawLit's frame and flatten, setLitWindows;
+  // src/materials.js applyLitRoom). lit-window is the only gate on this list that paints a lit window or
+  // compiles the room term; every row below is invisible to the rest of it, and each leaves a frame that
+  // still reads as a lit window.
+  {
+    id: 'lit-room-leak', file: 'src/materials.js',
+    find: '  float lr = uLitRoom * ${mask} * ( 1.0 - smoothstep( 0.55, 0.85, abs( lrN.y ) ) );',
+    to: '  float lr = uLitRoom * ( 1.0 - smoothstep( 0.55, 0.85, abs( lrN.y ) ) );',
+    why: 'the glass mask dropped: the room shows through every drawn blind, so a blind stops being a diffuser and a lit wall texel takes a ceiling',
+  },
+  {
+    id: 'lit-room-default-on', file: 'src/materials.js',
+    find: 'export const LIT_ROOM_U = { uLitRoom: { value: 0 } };',
+    to: 'export const LIT_ROOM_U = { uLitRoom: { value: 1 } };',
+    why: 'the room switched on for the district before its blind review, on the SHIPPED painting it was never meant to multiply: every arm that sets the switch itself still passes',
+  },
+  {
+    id: 'lit-paint-default-on', file: 'src/facades.js',
+    find: "let litActive = 'shipped';",
+    to: "let litActive = 'candidate';",
+    why: 'the candidate\'s painting shipped by default with the room off: the bars and the flat panes on every facade, and nothing that sets the switch can tell',
+  },
+  {
+    id: 'lit-room-unnormalised', file: 'src/materials.js',
+    find: '    vec3 lrS = rho / max( seen, 1e-3 );',
+    to: '    vec3 lrS = rho / 0.455;',
+    why: 'the room\'s factor against the wall\'s reflectance instead of what the pane sees: a window seen from below, which sees mostly ceiling, burns half again as bright - the room adding light it was only to redistribute',
+  },
+  {
+    id: 'lit-room-eye-blind', file: 'src/materials.js',
+    find: '    vec3 lrDir = inverseTransformDirection( geometryPosition, viewMatrix );\n    float dn = max( - dot( lrDir, lrN ), 0.02 );',
+    to: '    vec3 lrDir = - lrN;\n    float dn = max( - dot( lrDir, lrN ), 0.02 );',
+    why: 'the room seen straight in from every eye: no ceiling, no line, no parallax - a back wall painted on the glass, the flat picture the term exists to replace',
+  },
+  {
+    id: 'lit-room-world-height', file: 'src/materials.js',
+    find: '    float dy = lrDir.y;\n    float vP = vMapUv.y * uGlassRoomGeo.w;',
+    to: '    float dy = lrDir.y;\n    float vP = ( cameraPosition + lrDir * length( geometryPosition ) ).y;',
+    why: 'the room off world height instead of the texture\'s floor bands: right on a building standing at y 0, a ceiling cutting the pane on any building on a rise',
+  },
+  {
+    id: 'lit-room-own-light', file: 'src/materials.js',
+    find: '    totalEmissiveRadiance *= mix( vec3( 1.0 ), lrS, lr );',
+    to: '    totalEmissiveRadiance = totalEmissiveRadiance * mix( vec3( 1.0 ), lrS, lr ) + 0.02 * lr * lrS;',
+    why: 'a room with a light of its own on top of the window\'s: brighter windows, and a room behind every lit pane however dark the hour asks it to be',
+  },
+  {
+    id: 'lit-flatten-off', file: 'src/facades.js',
+    find: '  candidate: Object.freeze({ ...LIT_SHIPPED, frame: true, flatten: true, room: true }),',
+    to: '  candidate: Object.freeze({ ...LIT_SHIPPED, frame: true, flatten: false, room: true }),',
+    why: 'the room multiplied onto the PAINTED interior: a painted ceiling band under a cast ceiling, a painted counter under a cast floor - the structure counted twice',
+  },
+  {
+    id: 'lit-frame-off', file: 'src/facades.js',
+    find: '  candidate: Object.freeze({ ...LIT_SHIPPED, frame: true, flatten: true, room: true }),',
+    to: '  candidate: Object.freeze({ ...LIT_SHIPPED, frame: false, flatten: true, room: true }),',
+    why: 'the candidate without its frame: a room behind every pane and no glazing bar in front of it at night, where the albedo has one by day',
+  },
+  {
+    id: 'lit-frame-misplaced', file: 'src/facades.js',
+    find: '    for (const [bx, by, bw, bh2] of glazingBars(rec, L.P, gx, gy, gw, gh)) eg.fillRect(bx, by, bw, bh2);',
+    to: '    for (const [bx, by, bw, bh2] of glazingBars(rec, L.P, gx, gy, gw, gh)) eg.fillRect(bx + bw * 3, by, bw, bh2);',
+    why: 'the night\'s bars painted beside the day\'s: a frame that moves between noon and dusk, by a bar width and a half - plausible in either frame alone',
+  },
+  {
+    id: 'lit-hem-own', file: 'src/facades.js',
+    find: '    const hem = blind === 1 ? gy + gh * (cell.blindH ?? 0.4) : gy;',
+    to: '    const hem = blind === 1 ? gy + gh * 0.4 : gy;',
+    why: 'a half-drawn blind split where the old painting guessed rather than where its albedo drew the hem: a lit band of cloth over glass, and glass light under the cloth',
+  },
+  {
+    id: 'lit-bars-drift', file: 'src/facades.js',
+    find: '  const mw = Math.max(1.5, 2.6 * (P / 1024));',
+    to: '  const mw = Math.max(1.5, 2.8 * (P / 1024));',
+    why: 'the shared bar rects quietly widened: the frame still sits on the albedo\'s bars because both read glazingBars, and every shipped albedo has changed - only the pre-#151 digests see it',
   },
   // ---- #144: a back-lit leaf's transmitted lamp light (src/streetfurniture.js LEAF_TRANSMIT,
   // RE_Transmit_Leaf, transmitLoopChunk, setLeafTransmit). canopy-lamp is the only gate on this list that

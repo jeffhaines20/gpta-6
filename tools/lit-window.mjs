@@ -124,9 +124,9 @@ export function verdict(r) {
     GLAZED.every((n) => num(S(n).solidRoomMax) === 0) && GLAZED.reduce((a, n) => a + (num(S(n).solidPx) ?? 0), 0) >= 5000,
     list(GLAZED, (n) => `max |d| ${S(n).solidRoomMax ?? '?'} over ${S(n).solidPx ?? '?'} px`));
   const agree = (n, k) => (num(S(n)[`regN${k}`]) ? S(n)[`regAgree${k}`] / S(n)[`regN${k}`] : null);
-  add('REGISTERED TO THE FACADE AND THE EYE: the room\'s factor equals an oracle derived from the camera and the recipe\'s geometry on >= 99% of lit glass pixels, from two eye heights 2.2 m apart',
-    GLAZED.every((n) => (agree(n, '') ?? 0) >= 0.99 && (agree(n, 'Up') ?? 0) >= 0.99 && (num(S(n).regN) ?? 0) >= 2000),
-    list(GLAZED, (n) => `${((agree(n, '') ?? 0) * 100).toFixed(2)}% / ${((agree(n, 'Up') ?? 0) * 100).toFixed(2)}% of ${S(n).regN ?? '?'}, ceiling ${num(S(n).ceilShare)?.toFixed(2) ?? '?'} -> ${num(S(n).ceilShareUp)?.toFixed(2) ?? '?'}`));
+  add('REGISTERED TO THE FACADE AND THE EYE: the room\'s factor equals an oracle derived from the camera and the recipe\'s geometry on >= 99% of lit glass pixels - from two eye heights 2.2 m apart, and on a wall standing 7.3 m up',
+    GLAZED.every((n) => ['', 'Up', 'Ra'].every((k) => (agree(n, k) ?? 0) >= 0.99 && (num(S(n)[`regN${k}`]) ?? 0) >= 2000)),
+    list(GLAZED, (n) => `${['', 'Up', 'Ra'].map((k) => `${((agree(n, k) ?? 0) * 100).toFixed(2)}%`).join(' / ')} of ${S(n).regN ?? '?'}, ceiling ${num(S(n).ceilShare)?.toFixed(2) ?? '?'} -> ${num(S(n).ceilShareUp)?.toFixed(2) ?? '?'}`));
   const inView = GLAZED.flatMap((n) => panesOf(n).filter((p) => p.edge === false).map((p) => ({ n, k: num(p.roomKeep) })));
   const keepLo = inView.reduce((a, x) => Math.min(a, x.k ?? -Infinity), Infinity), keepHi = inView.reduce((a, x) => Math.max(a, x.k ?? Infinity), -Infinity);
   add('THE ROOM ADDS NO LIGHT: each lit unblinded pane fully in view keeps its light within 5% through the room term',
@@ -161,7 +161,8 @@ function goodReport() {
         roomKeep: 0.99 + 0.005 * i, edge: false }));
     recipes[n] = { tags: 'glazeEnv|glassRoom|litRoom', panes, stats: { dfltVsPreMax: 0, dfltVsPreDiffer: 0, offVsPreMax: 0, offVsPreDiffer: 0,
       nonFinite: 0, noonMax: 0, goldenMax: 0, outside: { 0: 900, 2: 40, 4: 2, 8: 0, 16: 0 }, solidRoomMax: 0, solidPx: deck ? 0 : 2000,
-      regAgree: deck ? 0 : 5000, regN: deck ? 0 : 5000, regAgreeUp: deck ? 0 : 5000, regNUp: deck ? 0 : 5000, ceilShare: 0.7, ceilShareUp: 0.5 } };
+      regAgree: deck ? 0 : 5000, regN: deck ? 0 : 5000, regAgreeUp: deck ? 0 : 5000, regNUp: deck ? 0 : 5000,
+      regAgreeRa: deck ? 0 : 5000, regNRa: deck ? 0 : 5000, ceilShare: 0.7, ceilShareUp: 0.5 } };
   }
   return { boot: { variant: 'shipped', room: 0, held: {} }, end: { variant: 'shipped', room: 0, held: { shipped: 7 } },
     canvases, recipes, programs: { litRoom: 1 } };
@@ -207,6 +208,7 @@ export function selftest() {
   bad('a blind check with no blind in it', (r) => { for (const n of GLAZED) r.recipes[n].stats.solidPx = 0; }, 'A BLIND IS NEVER SEEN THROUGH');
   bad('a room hung off world height, not the facade', (r) => { r.recipes.retailStrip.stats.regAgree = 3000; }, 'REGISTERED TO THE FACADE AND THE EYE');
   bad('a room that ignores where the eye is', (r) => { r.recipes.bayTower.stats.regAgreeUp = 2400; }, 'REGISTERED TO THE FACADE AND THE EYE');
+  bad('a room hung off world height (the raised wall)', (r) => { r.recipes.midOffice.stats.regAgreeRa = 1700; }, 'REGISTERED TO THE FACADE AND THE EYE');
   bad('an oracle that saw nothing', (r) => { r.recipes.deco.stats.regN = 0; r.recipes.deco.stats.regAgree = 0; }, 'REGISTERED TO THE FACADE AND THE EYE');
   bad('a room that brightens its windows (no normalisation)', (r) => { r.recipes.deco.panes[1].roomKeep = 1.42; }, 'THE ROOM ADDS NO LIGHT');
   bad('a room that darkens its windows', (r) => { r.recipes.midOffice.panes[0].roomKeep = 0.9; }, 'THE ROOM ADDS NO LIGHT');
