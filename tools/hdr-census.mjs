@@ -19,8 +19,8 @@
 //
 //   node tools/hdr-census.mjs --selftest        the decoder, the census and the verdict on known buffers
 //   (CENSUS_PAGE_SRC is the same arithmetic as one expression for page.evaluate; the gates that read a live
-//    target inject it rather than copy it.)
-import { fileURLToPath } from 'node:url';
+//    target inject it rather than copy it. The module has no node import, so a purpose-built page imports
+//    censusOf itself: tools/hdr-finite.html does.)
 
 /** One IEEE 754 binary16 value from its 16 bits. -0 stays -0, which is not negative. */
 export function halfToFloat(h) {
@@ -91,7 +91,9 @@ export function floatToHalf(v) {
 }
 
 // ------------------------------------------------------------------ selftest
-const IS_MAIN = process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1];
+// No `node:url` import, so the page can load this module; outside node `process` does not exist.
+const IS_MAIN = typeof process !== 'undefined' && !!process.argv?.[1]
+  && decodeURIComponent(new URL(import.meta.url).pathname) === process.argv[1];
 if (IS_MAIN && process.argv.includes('--selftest')) {
   const checks = [];
   const check = (name, ok, detail = '') => checks.push({ name, ok: !!ok, detail });

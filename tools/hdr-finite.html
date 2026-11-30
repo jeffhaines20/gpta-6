@@ -1,0 +1,203 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>hdr-finite</title>
+<!--
+  #120: TWO PARKED CARS THAT WROTE WHAT A RADIANCE CANNOT BE INTO THE SCENE TARGET — the gate's page.
+
+  THE POLE (fivepoints' white coupe, #120's located pixel). Under 4x MSAA a primitive is shaded ONCE per pixel,
+  at the pixel CENTRE, and written to every sample it covers; when the triangle covers a sample and not the
+  centre, every varying is EXTRAPOLATED to the centre. The shells carry 2.9 mm slivers at the foot of the flank,
+  paint at two corners and trim at the third, so at 21 m a centre half a pixel off one is several of its widths
+  outside it and `vColor` comes out at three times the paint or more. The paint slot is metalness 0.60, so that
+  albedo reaches three's multiscattering as an F0 over one and `Fms = FssEss * Favg / ( 1 - Ems * Favg )` passes
+  its pole, blue first on a faintly blue white car. The live frame held (35968, 36000, -29552) at noon; sanitize()
+  shows (36000, 36000, 0), pure yellow. src/carbody.js ALBEDO_RANGE_GLSL clamps the albedo to [0, 1].
+
+  THE OVERFLOW (the corridor's near grey wagon). A sunlit edge's specular passes half float's 65,504 at noon and on
+  this rasteriser the overflow arrives as NaN: a run of NaN down the A-pillar, there with the multisampling off as
+  well. src/post.js CEILING_GLSL bounds every built-in material's output at SCENE_CEILING before the write.
+
+  The page renders both cars through the module's own pool, material and fill rule, at the hero cameras that
+  photographed them, under the real TimeOfDay, Sky and PostStack, and reads the resolved scene target back: a
+  WINDOW of the 1600x900 hero frame (setViewOffset), so the pixel grid is the hero frame's, at sub-pixel shifts.
+
+  ARMS. `shipped` is the module's material. `replica` is the same constructor with BOTH fixes taken back out of
+  its compiled shader: ALBEDO_RANGE_GLSL removed (asserted present once), and `#include <opaque_fragment>` resolved
+  to the chunk without CEILING_GLSL (asserted present once) - the build before #120 for the car, and the positive
+  control, since a page whose subjects never reach either defect would pass the shipped arm for the most
+  flattering reason. AA `off` renders both arms with no samples: nothing is extrapolated, so the arms must agree
+  bit for bit on every channel the replica holds finite and under the ceiling, and on every other one the shipped
+  arm must hold exactly the ceiling.
+
+  ?tod=noon,golden,dusk,night  ?phases=n  ?subjects=[{name, framing, slot, win, px}] (the driver's SUBJECTS)
+-->
+<style>html,body{margin:0;background:#000}canvas{display:block}</style>
+<script type="module">
+import * as THREE from '../vendor/three.module.min.js';
+import { trafficCarMaterial, retroEmissiveMap, ALBEDO_RANGE_GLSL } from '../src/carbody.js';
+import { TimeOfDay } from '../src/daynight.js';
+import { Sky } from '../src/sky.js';
+import { PostStack, SCENE_CEILING, CEILING_GLSL } from '../src/post.js';
+import { StreetFurniture, LAMP_POOL, PARKED_GROUND_Y } from '../src/streetfurniture.js';
+import { censusOf } from './hdr-census.mjs';
+
+const q = new URLSearchParams(location.search);
+const TODS = (q.get('tod') ?? 'noon,golden,dusk,night').split(',').filter(Boolean);
+const FULL = [1600, 900];
+const PHASES = Math.max(1, Number(q.get('phases') ?? 3));
+// THE SUBJECTS, one per hero framing that showed the defect, handed over by the driver as JSON: the framing's
+// placement (tools/hero-cams.mjs: wpA 3, wpB 4, back, side, height, fov, tgtY, fwd), the kerbside SLOT the car
+// stands in as src/streetfurniture.js planned it (x, z, yaw, hue, shell), a WINDOW of the 1600x900 hero frame
+// round it, and the hero frame's PIXEL the live census named. The module places and paints the car from the slot.
+const SUBJECTS = JSON.parse(q.get('subjects') ?? '[]');
+const out = { tods: TODS, phases: PHASES, subjects: [], runs: [], seam: null, ms: {} };
+const T0 = performance.now();
+try {
+  if (!SUBJECTS.length) throw new Error('no ?subjects');
+  for (const sj of SUBJECTS) {
+    if (!(sj.slot?.length === 5 && sj.slot.every(Number.isFinite) && sj.win?.length === 4 && sj.px?.length === 2)) throw new Error(`bad subject ${JSON.stringify(sj)}`);
+  }
+  const Ww = SUBJECTS[0].win[2], Hw = SUBJECTS[0].win[3];
+  if (!SUBJECTS.every((sj) => sj.win[2] === Ww && sj.win[3] === Hw)) throw new Error('every window must be one size');
+  const renderer = new THREE.WebGLRenderer({ antialias: false, preserveDrawingBuffer: true });
+  renderer.setPixelRatio(1);
+  renderer.setSize(Ww, Hw);
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  document.body.appendChild(renderer.domElement);
+
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(48, FULL[0] / FULL[1], 0.2, 1400);
+  const sky = new Sky(renderer, scene);
+  sky.freezeCloudDrift(0);
+  const tod = new TimeOfDay(scene, renderer);
+  const post = new PostStack(renderer, scene, camera);
+  post.setSize(Ww, Hw);
+  tod.attachPost(post);
+  tod.setSky(sky, null);
+
+  const district = await (await fetch('../data/district.json')).json();
+  const route = district.meta.route;
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(800, 800),
+    new THREE.MeshStandardMaterial({ color: 0x5a5a58, roughness: 0.95 }));
+  ground.rotation.x = -Math.PI / 2;
+  ground.receiveShadow = true;
+  scene.add(ground);
+
+  // ---- the pool, through the module: its meshes, its ONE shared material, its own fill and paint rule.
+  const furniture = new StreetFurniture(scene, { max: LAMP_POOL });
+  furniture.buildParkedCars({ count: 4 });
+  const shipped = furniture.parked.material;
+  const CHUNK = 1000;
+  const place = (slot) => {
+    const [sx, sz, syaw, shue, sshell] = slot;
+    furniture._parkChunk = CHUNK;
+    furniture._parkCells = new Map([[Math.floor(sx / CHUNK) * 46337 + Math.floor(sz / CHUNK), [{ x: sx, z: sz, yaw: syaw, hue: shue, shell: sshell }]]]);
+    const filled = furniture.refreshParked(sx, sz, true);
+    const m = furniture.parked.meshes[sshell];
+    const c = new THREE.Color(); m.getColorAt(0, c);
+    return { filled, mesh: m.name, count: m.count, colour: [c.r, c.g, c.b] };
+  };
+
+  // ---- the replica: the same constructor, BOTH fixes taken back out of its compiled shader.
+  const replica = trafficCarMaterial({ emissiveMap: retroEmissiveMap(), groundY: PARKED_GROUND_Y });
+  replica.emissive.copy(shipped.emissive);
+  replica.emissiveIntensity = shipped.emissiveIntensity;
+  const obc = replica.onBeforeCompile, key = replica.customProgramCacheKey();
+  const seen = { shipped: null, replica: null, ceilingInChunk: null, opaqueInclude: null };
+  const OPAQUE_INCLUDE = '#include <opaque_fragment>';
+  replica.onBeforeCompile = (sh, rr) => {
+    obc.call(replica, sh, rr);
+    seen.replica = sh.fragmentShader.split(ALBEDO_RANGE_GLSL).length - 1;
+    sh.fragmentShader = sh.fragmentShader.replace(ALBEDO_RANGE_GLSL, '');
+    // onBeforeCompile hands the shader over with its includes UNRESOLVED, so the ceiling is not in this text
+    // yet: resolve the one include here, to the chunk as it stood before src/post.js patched the ceiling in.
+    const chunk = THREE.ShaderChunk.opaque_fragment;
+    seen.ceilingInChunk = chunk.split(CEILING_GLSL).length - 1;
+    seen.opaqueInclude = sh.fragmentShader.split(OPAQUE_INCLUDE).length - 1;
+    sh.fragmentShader = sh.fragmentShader.replace(OPAQUE_INCLUDE, chunk.replace(CEILING_GLSL, ''));
+  };
+  replica.customProgramCacheKey = () => `${key}|replica120`;
+  const sobc = shipped.onBeforeCompile;
+  shipped.onBeforeCompile = (sh, rr) => { sobc.call(shipped, sh, rr); seen.shipped = sh.fragmentShader.split(ALBEDO_RANGE_GLSL).length - 1; };
+  const setArm = (arm) => { for (const m of furniture.parked.meshes) m.material = arm === 'replica' ? replica : shipped; };
+
+  const read = () => {
+    const rt = post.hdr;
+    const raw = new Uint16Array(rt.width * rt.height * 4);
+    renderer.readRenderTargetPixels(rt, 0, 0, rt.width, rt.height, raw);
+    return { raw, W: rt.width, H: rt.height };
+  };
+  const half = (h) => { const s = (h & 0x8000) ? -1 : 1, e = (h >> 10) & 0x1f, f = h & 0x3ff;
+    if (e === 0) return s * f * 5.9604644775390625e-8; if (e === 31) return f ? NaN : s * Infinity;
+    return s * Math.pow(2, e - 15) * (1 + f / 1024); };
+  const pxAt = ({ raw, W, H }, x, y) => { const i = ((H - 1 - y) * W + x) * 4;
+    return [0, 1, 2].map((k) => { const v = half(raw[i + k]); return Number.isFinite(v) ? v : String(v); }); };
+
+  for (const sj of SUBJECTS) {
+    const a = route[sj.framing.wpA ?? 3], b = route[sj.framing.wpB ?? 4];
+    const dx = b.x - a.x, dz = b.z - a.z, len = Math.hypot(dx, dz) || 1;
+    const F = sj.framing;
+    const cam = { pos: [a.x - (dx / len) * F.back + (-dz / len) * F.side, F.height, a.z - (dz / len) * F.back + (dx / len) * F.side],
+      at: [a.x + (dx / len) * F.fwd, F.tgtY, a.z + (dz / len) * F.fwd], fov: F.fov };
+    camera.fov = F.fov;
+    camera.position.set(...cam.pos);
+    camera.lookAt(...cam.at);
+    camera.updateMatrixWorld(true);
+    const placed = place(sj.slot);
+    out.subjects.push({ name: sj.name, camera: cam, ...placed });
+    const [WX, WY] = sj.win;
+    for (const t of TODS) {
+      tod.apply(t);
+      tod.follow(new THREE.Vector3(sj.slot[0], 0, sj.slot[1]));
+      for (const aa of ['msaa', 'off']) {
+        post.setAA(aa);
+        post.setSize(Ww, Hw);
+        const frames = {};
+        for (let py = 0; py < PHASES; py++) {
+          for (let px = 0; px < PHASES; px++) {
+            if (aa === 'off' && (px || py)) continue;        // the identity control needs one phase
+            const fx = px / PHASES, fy = py / PHASES;
+            camera.setViewOffset(FULL[0], FULL[1], WX + fx, WY + fy, Ww, Hw);
+            camera.updateProjectionMatrix();
+            camera.updateMatrixWorld(true);
+            sky.updateView(camera);
+            for (const arm of ['shipped', 'replica']) {
+              setArm(arm);
+              post.render();
+              const f = read();
+              const c = censusOf(f.raw, f.W, f.H, 40);
+              const run = { subject: sj.name, tod: t, aa, phase: [fx, fy], arm, samples: post.hdr.samples, census: c };
+              if (!px && !py) { run.px = pxAt(f, sj.px[0] - WX, sj.px[1] - WY); frames[arm] = f.raw; }
+              out.runs.push(run);
+            }
+          }
+        }
+        // The two arms against each other at the hero phase, channel by channel. With no samples nothing is
+        // extrapolated, so the albedo clamp moves nothing and the ceiling moves only what the replica could not
+        // hold: every RGB channel the replica holds finite and at or under the ceiling must match bit for bit,
+        // every other one must read exactly the ceiling in the shipped arm, and alpha (the tags) must match.
+        const A = frames.shipped, B = frames.replica;
+        const CEIL_BITS = (() => { const e = Math.floor(Math.log2(SCENE_CEILING)); return ((e + 15) << 10) | Math.round((SCENE_CEILING / 2 ** e - 1) * 1024); })();
+        const cmp = { goodSame: 0, goodDiffer: 0, badAtCeiling: 0, badElse: 0, alphaDiffer: 0, of: A.length / 4 };
+        for (let i = 0; i < A.length; i++) {
+          if (i % 4 === 3) { if (A[i] !== B[i]) cmp.alphaDiffer++; continue; }
+          const rv = half(B[i]);
+          if (Number.isFinite(rv) && rv <= SCENE_CEILING) { if (A[i] === B[i]) cmp.goodSame++; else cmp.goodDiffer++; }
+          else if (A[i] === CEIL_BITS) cmp.badAtCeiling++; else cmp.badElse++;
+        }
+        out.runs.push({ subject: sj.name, tod: t, aa, compare: cmp });
+      }
+      (out.light ??= {})[t] = { sun: tod.sun.intensity, exposure: post.params.exposure, preset: tod.presetName };
+    }
+    camera.clearViewOffset();
+  }
+  out.seam = seen;
+  out.ceiling = SCENE_CEILING;
+  out.skyCeiling = sky.maxRadiance;
+  out.ms.total = Math.round(performance.now() - T0);
+  window.__hdrFinite = out;
+} catch (e) {
+  window.__hdrFinite = { error: String(e && e.stack || e) };
+}
+</script>

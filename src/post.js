@@ -102,6 +102,70 @@ export function tagEmissionInAlpha(chunks = THREE.ShaderChunk) {
 tagEmissionInAlpha();
 
 /**
+ * #120: THE SCENE TARGET'S CEILING, WRITTEN BEFORE THE WRITE RATHER THAN REPAIRED AFTER IT.
+ *
+ * The scene target is RGBA half float, whose largest finite value is 65,504, and the district is lit in
+ * absolute nits under a 100,000 lux noon sun: a smooth surface's specular lobe passes 65,504 at grazing
+ * view on every sunlit car edge, and on this rasteriser the overflow ARRIVES AS NaN (src/weather.js
+ * measured it for wet asphalt; the composite's comment above sanitize() counted 14,259 NaN channels to 8
+ * Inf at the old corridor camera). #120's census of the resolved target found 148 such pixels at
+ * fivepoints' noon and 128 at the corridor's, in runs along the roof, boot-lid and A-pillar edges of the
+ * parked cars, and they are there with the multisampling off as well, so no resolve makes them.
+ *
+ * Every pass downstream already pins a channel past SCENE_CEILING to it: the bright pass's sanitize, the
+ * glare's, the composite's (`const float CEIL = 60000.0`), and src/sky.js clamps its own radiance to the
+ * same 60,000 "so half-float stays finite". So a sample whose channel overflows has always DISPLAYED as
+ * exactly this ceiling; what it did on the way was poison the four-sample resolve, which turned a pixel
+ * one sample of which caught the glint into a non-finite pixel - shown at the ceiling whole, where a
+ * camera's photosite clips at its full well and the pixel averages what each one holds (#150 measured the
+ * shipped linear resolve as the photographic one). Bounding each fragment's channels at the ceiling the
+ * rest of the chain already uses is the sky's own rule applied to every material three builds.
+ *
+ * A TERNARY PER CHANNEL, NOT mix() AND NOT min(). The composite's own history says why mix() is out: it
+ * computes x*(1-a) + y*a, and an Inf times 0 is NaN. And min() is free to answer NaN with the bound on
+ * some implementations, which would paint a NaN the shader made at the ceiling and hide it from
+ * tools/hdr-census.mjs; `c > CEIL ? CEIL : c` touches only a value that IS above the ceiling, so a NaN
+ * or a negative the shader produced reaches the census as what it is.
+ *
+ * For every channel at or under 60,000 this is the identity, bit for bit; it binds only on a value the
+ * target cannot hold or the composite would have pinned. Read off the vendored ShaderLib rather than
+ * assumed: every built-in COLOUR shader includes opaque_fragment, opaque or not - basic, lambert, phong,
+ * standard, physical, toon, matcap, points, dashed and sprite. The ones that do not are depth, distance,
+ * shadow and normal, which write no radiance, and background, backgroundCube, cube and equirect, which
+ * this build does not draw into the scene target; a ShaderMaterial that writes its own colour (the sky
+ * dome) has to bound it itself, and src/sky.js does.
+ */
+export const SCENE_CEILING = 60000;
+const CEILING_MARK = '/* #120 scene ceiling */';
+export const CEILING_GLSL = `
+${CEILING_MARK}
+{
+	const float SCENE_CEIL = ${SCENE_CEILING.toFixed(1)};
+	vec3 sceneC = gl_FragColor.rgb;
+	gl_FragColor.rgb = vec3( sceneC.r > SCENE_CEIL ? SCENE_CEIL : sceneC.r,
+		sceneC.g > SCENE_CEIL ? SCENE_CEIL : sceneC.g,
+		sceneC.b > SCENE_CEIL ? SCENE_CEIL : sceneC.b );
+}`;
+
+/**
+ * Patch the ceiling into `opaque_fragment`, straight after its gl_FragColor line. Exported for a gate to run
+ * against a copy of the chunk table; throws on a missing seam for the reason tagEmissionInAlpha does.
+ * @returns {boolean} true if it patched, false if the table was already patched
+ */
+export function ceilSceneOutput(chunks = THREE.ShaderChunk) {
+  const src = chunks.opaque_fragment;
+  if (typeof src !== 'string') throw new Error('ceilSceneOutput: no opaque_fragment chunk in this three build');
+  if (src.includes(CEILING_MARK)) return false;
+  if (!src.includes(OPAQUE_SEAM)) {
+    throw new Error('ceilSceneOutput: opaque_fragment no longer carries the expected gl_FragColor line; ' +
+      'the scene ceiling would silently do nothing');
+  }
+  chunks.opaque_fragment = src.replace(OPAQUE_SEAM, OPAQUE_SEAM + CEILING_GLSL);
+  return true;
+}
+ceilSceneOutput();
+
+/**
  * #145: A COVERED LEAF'S OWN TAG, and the one positive value the scene target's alpha carries on purpose.
  *
  * src/streetfurniture.js draws the stencil's cut zones with alpha to coverage, and there the alpha IS the

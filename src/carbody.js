@@ -1234,6 +1234,37 @@ const COLOR_VERTEX_DECL = '#include <color_vertex>';
 // has just taken the vertex colour, which is the glazing albedo the cabin replaces.
 const PROJECT_VERTEX_DECL = '#include <project_vertex>';
 const COLOR_FRAGMENT_DECL = '#include <color_fragment>';
+/**
+ * #120: AN ALBEDO IS A REFLECTANCE, SO IT IS IN [0, 1] - AND UNDER MSAA THE VERTEX COLOUR IS NOT.
+ *
+ * A multisampled target shades a primitive ONCE per pixel, at the pixel CENTRE, and writes the result to
+ * every sample the primitive covers. When it covers a sample and not the centre, every varying is
+ * EXTRAPOLATED to the centre, and `vColor` with it. The shells carry slivers 2.9 mm thick at the foot of
+ * each flank, paint at two corners and trim at the third (triangle 596 of the coupe runs 0.617 m down the
+ * flank ahead of the rear wheel): at 26 m a pixel is 26 mm across, so a centre half a pixel off the sliver
+ * is several of its widths outside it and the paint comes out at three or more times itself.
+ *
+ * The paint slot is metalness 0.60, so that albedo reaches three's indirect specular as an F0 OVER ONE, and
+ * `computeMultiscattering` divides by `1 - Ems * Favg` with `Ems = 0.55 * roughness` (DFGApprox's two
+ * terms sum to `1 - 0.55 * roughness` at every angle) and `Favg` the F0 pushed toward one. The denominator
+ * has a pole per channel. A faintly blue white car - the parked pool paints its whites at hue 0.58 - puts
+ * BLUE past it first, and #120's located pixel on fivepoints' white parked car was exactly that: the
+ * resolved scene target held (35968, 36000, -29552) at noon, which the composite's sanitize() turns into
+ * (36000, 36000, 0), pure yellow at every hour. The same car's roof and boot-lid edges held NaN.
+ *
+ * The bound is the definition, not a tuning: every input to this albedo is in [0, 1] (the vertex colours are
+ * bytes, instanceColor comes off setHSL in the working space, `color` is white), so the clamp is the identity
+ * for every fragment whose centre its triangle covers and binds only on an extrapolated one. And it is
+ * sufficient: with an albedo in [0, 1], F0 = mix(0.04, albedo, metalness) is in [0.04, 1], so Favg <= 1 and
+ * the denominator is at least 1 - 0.55 = 0.45 - no pole - and the diffuse share three keeps,
+ * `1 - max(FssEss + Fms * Ems)`, is at least 0 (the scattered total is at most Ess / (1 - Ems) = 1).
+ *
+ * tools/hdr-finite.mjs renders that car at the hero camera through this material and through a replica with
+ * this text taken back out; tools/hdr-census.mjs counts what a radiance cannot be in a scene target.
+ */
+export const ALBEDO_RANGE_GLSL = `
+	// #120: an extrapolated vertex colour is not an albedo (src/carbody.js ALBEDO_RANGE_GLSL)
+	diffuseColor.rgb = clamp( diffuseColor.rgb, 0.0, 1.0 );`;
 // Where the finish is final: metalnessmap_fragment is top-level in meshphysical_frag and the last word
 // on metalnessFactor (roughnessmap_fragment, just above it, on roughnessFactor). The lamps' chrome
 // overrides both here, after the palette has spoken.
@@ -1350,7 +1381,9 @@ void main() {`)
       // environment gain above uses — and the cabin carries the glass's own tint, normalised to
       // its luminance and taken half way, because what is seen through tinted glass is filtered by
       // it and a full-strength normalisation of this blue-grey would be a blue cabin.
-      .replace(COLOR_FRAGMENT_DECL, `${COLOR_FRAGMENT_DECL}
+      // #120's clamp comes FIRST: the vertex colour has just reached diffuseColor, and everything after it
+      // (the cabin's tint, divided by this albedo's luma; the plate; the lamps' faces) reads it.
+      .replace(COLOR_FRAGMENT_DECL, `${COLOR_FRAGMENT_DECL}${ALBEDO_RANGE_GLSL}
 	float cabinThroughW = 0.0;
 	vec3 cabinTint = vec3( 1.0 );
 	{
@@ -1425,7 +1458,8 @@ void main() {`)
   // BUMPED FOR THE LAMPS' FACES: a uniform, a define and a fragment block.
   // BUMPED FOR #130: a uniform and a block after opaque_fragment.
   // BUMPED FOR #125: CAR_FRAME_Y moved into the vertex shader's cabin varyings.
-  m.customProgramCacheKey = () => 'carLensFalloff9cabin31ao130frame125housing143';
+  // BUMPED FOR #120: a line after color_fragment (ALBEDO_RANGE_GLSL).
+  m.customProgramCacheKey = () => 'carLensFalloff9cabin31ao130frame125housing143albedo120';
   return m;
 }
 

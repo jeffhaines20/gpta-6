@@ -445,16 +445,19 @@ console.log('\n=== THE PAINT-SLOT TINT — what instanceColor is still allowed t
       : 'the mix call was not found at all');
   // RESTATED for the cabin, the plate's face, the lamps' faces, the cabin's v3 detail, its v3.1
   // switches, #130's glazing AO tag, #125's frame moving into the vertex shader and #143's housing
-  // lever (a uniform and two injected mixes), each of which bumped the key: the property is that the
-  // key is the CURRENT one and none of the keys before it, so a stale program cannot be handed back.
+  // lever (a uniform and two injected mixes), and #120's albedo clamp after color_fragment, each of which
+  // bumped the key: the property is that the key is the CURRENT one and none of the keys before it, so a
+  // stale program cannot be handed back.
   check('and the program cache key moved, or three would hand back the old program',
-    /'carLensFalloff9cabin31ao130frame125housing143'/.test(cb) && !/'carLensFalloff9cabin31ao130frame125'/.test(cb)
+    /'carLensFalloff9cabin31ao130frame125housing143albedo120'/.test(cb)
+      && !/'carLensFalloff9cabin31ao130frame125housing143'/.test(cb)
+      && !/'carLensFalloff9cabin31ao130frame125'/.test(cb)
       && !/'carLensFalloff9cabin31ao130'/.test(cb)
       && !/'carLensFalloff9cabin31'/.test(cb)
       && !/'carLensFalloff8cabin3'/.test(cb) && !/'carLensFalloff7lamp'/.test(cb)
       && !/'carLensFalloff6plate'/.test(cb) && !/'carLensFalloff5cabin'/.test(cb)
       && !/'carLensFalloff4tint'/.test(cb) && !/'carLensFalloff3env'/.test(cb),
-    'carLensFalloff9cabin31ao130frame125housing143');
+    'carLensFalloff9cabin31ao130frame125housing143albedo120');
 }
 
 console.log('\n' + '='.repeat(78));

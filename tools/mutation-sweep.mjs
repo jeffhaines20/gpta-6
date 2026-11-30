@@ -315,6 +315,15 @@ const OFFLINE = [
   // brighter than the sky, the near-black crown tiles), on synthetic frames. Its district mode loads the page and
   // is run like boot-check, not from this list.
   'leaf-silhouette --selftest',
+  // #120, 28 s at load 24: the two parked cars whose scene-target pixels were not radiances (a negative blue at
+  // fivepoints, NaN down the corridor wagon's A-pillar), through the module's own pool and material at the hero
+  // cameras, the real TimeOfDay, Sky and PostStack, against a replica of the build before. The only gate on this list
+  // that reads the scene target for what a radiance cannot be, so the albedo clamp and the scene ceiling are
+  // invisible to the rest of it: every other page reads the DISPLAY, where sanitize() has already repaired both.
+  // The census is the arithmetic it and any district probe run; its selftest plants #120's own finite pixel.
+  'hdr-census --selftest',
+  'hdr-finite',
+  'hdr-finite --selftest',
 ];
 
 /**
@@ -4360,6 +4369,69 @@ const MUTATIONS = [
     find: '      fin(fr.lamps) && fin(fr.lampsAll) && fr.lamps >= 1 && fr.lamps < fr.lampsAll,',
     to: '      fin(fr.lamps) && fin(fr.lampsAll) && fr.lamps >= 1,',
     why: "the verdict stops asking whether the occlusion test did anything: a page whose points all survive (a depth pass that held nothing, the heads drawn as occluders of their own points' absence) reports every centre in frame as in sight and passes",
+  },
+  // ---- #120: a car's albedo clamped to [0, 1] after the vertex colour reaches it (src/carbody.js ALBEDO_RANGE_GLSL),
+  // because MSAA shades a primitive at the pixel centre and extrapolates `vColor` there when the triangle covers a
+  // sample and not the centre; and the census that counts what a radiance cannot be (tools/hdr-census.mjs).
+  {
+    id: 'albedo-range-off', file: 'src/carbody.js',
+    find: '\tdiffuseColor.rgb = clamp( diffuseColor.rgb, 0.0, 1.0 );`;',
+    to: '\tdiffuseColor.rgb = diffuseColor.rgb;`;',
+    why: "the clamp a no-op and still in its seam: the shader text is inserted once, the replica takes it out once, and only what the shipped arm DRAWS changes - fivepoints' coupe back to (35968, 36000, -29552) and the corridor wagon's A-pillar to NaN; hdr-finite's shipped census",
+  },
+  {
+    id: 'albedo-range-unplaced', file: 'src/carbody.js',
+    find: '      .replace(COLOR_FRAGMENT_DECL, `${COLOR_FRAGMENT_DECL}${ALBEDO_RANGE_GLSL}',
+    to: '      .replace(COLOR_FRAGMENT_DECL, `${COLOR_FRAGMENT_DECL}',
+    why: "the constant exported and never inserted: everything that imports ALBEDO_RANGE_GLSL still finds a string to quote, and no car shader carries it; hdr-finite's seam reads 0 in both arms and its shipped census finds the build before #120",
+  },
+  {
+    id: 'albedo-range-min-only', file: 'src/carbody.js',
+    find: '\tdiffuseColor.rgb = clamp( diffuseColor.rgb, 0.0, 1.0 );`;',
+    to: '\tdiffuseColor.rgb = max( diffuseColor.rgb, 0.0 );`;',
+    why: "the floor kept and the ceiling dropped: no albedo goes negative, and an extrapolated one still reaches three's multiscattering at three times the paint, so the pole that put fivepoints' blue at -29552 is back; hdr-finite's shipped census",
+  },
+  {
+    id: 'albedo-range-max-only', file: 'src/carbody.js',
+    find: '\tdiffuseColor.rgb = clamp( diffuseColor.rgb, 0.0, 1.0 );`;',
+    to: '\tdiffuseColor.rgb = min( diffuseColor.rgb, 1.0 );`;',
+    why: "the ceiling kept and the floor dropped: no pole, and a centre extrapolated past the TRIM corner of a sliver reads a negative albedo and draws a negative radiance; hdr-finite's shipped census, if its windows hold such a centre",
+  },
+  {
+    id: 'ceiling-off', file: 'src/post.js',
+    find: '\tconst float SCENE_CEIL = ${SCENE_CEILING.toFixed(1)};',
+    to: '\tconst float SCENE_CEIL = 1e30;',
+    why: "the scene ceiling's comparison never true: the block is in the chunk, the JS constant still reads 60,000, and a sunlit edge's specular overflows half float again - NaN down the corridor wagon's A-pillar; hdr-finite's shipped census, and its comparison with no samples, where the overflow no longer lands on the ceiling",
+  },
+  {
+    id: 'ceiling-unpatched', file: 'src/post.js',
+    find: '\nceilSceneOutput();',
+    to: '\n// ceilSceneOutput();',
+    why: "the ceiling defined, exported and never patched into opaque_fragment: everything that imports CEILING_GLSL finds the text, and no shader carries it; hdr-finite's seam reads it absent from the chunk and its shipped census finds the overflow",
+  },
+  {
+    id: 'ceiling-not-sky', file: 'src/post.js',
+    find: 'export const SCENE_CEILING = 60000;',
+    to: 'export const SCENE_CEILING = 65504;',
+    why: "the ceiling at half float's own maximum rather than the 60,000 every pass downstream pins to and src/sky.js clamps at: no frame changes on a pixel whose samples all overflow, and a part-covered glint averages a different number than the sky's; hdr-finite's one-number check",
+  },
+  {
+    id: 'census-alpha', file: 'tools/hdr-census.mjs',
+    find: '      for (let k = 0; k < 3; k++) {',
+    to: '      for (let k = 0; k < 4; k++) {',
+    why: "the census reads alpha as a radiance: #114's tag is -(1 + share) on every lit surface, so every lit pixel is 'negative' and the gate fails a clean frame; hdr-census's selftest plants the tags in a clean target",
+  },
+  {
+    id: 'census-negative-blind', file: 'tools/hdr-census.mjs',
+    find: '          if (v < 0) { c.neg++; ng = true; if (v < c.finiteMin) c.finiteMin = v; }',
+    to: '          if (false) { c.neg++; ng = true; if (v < c.finiteMin) c.finiteMin = v; }',
+    why: "a census of NaN and infinity only: #120's own pixel is FINITE, (35968, 36000, -29552), so it passes a census that never asks for a sign; hdr-census's selftest plants exactly that pixel",
+  },
+  {
+    id: 'census-top-down', file: 'tools/hdr-census.mjs',
+    find: '      const i = ((H - 1 - y) * W + x) * 4;',
+    to: '      const i = (y * W + x) * 4;',
+    why: "the read-back taken as top-down: every count is right and every place is mirrored, so a list of where the bad pixels are points at the wrong half of the frame; hdr-census's selftest plants a value on the buffer's first row",
   },
 ];
 
