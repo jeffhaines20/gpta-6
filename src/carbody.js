@@ -1240,17 +1240,21 @@ const COLOR_FRAGMENT_DECL = '#include <color_fragment>';
  * A multisampled target shades a primitive ONCE per pixel, at the pixel CENTRE, and writes the result to
  * every sample the primitive covers. When it covers a sample and not the centre, every varying is
  * EXTRAPOLATED to the centre, and `vColor` with it. The shells carry slivers 2.9 mm thick at the foot of
- * each flank, paint at two corners and trim at the third (triangle 596 of the coupe runs 0.617 m down the
- * flank ahead of the rear wheel): at 26 m a pixel is 26 mm across, so a centre half a pixel off the sliver
- * is several of its widths outside it and the paint comes out at three or more times itself.
+ * each flank, paint at two corners and trim at the third (triangles 596 and 597 of the coupe, one a flank,
+ * 0.617 m long ahead of the rear wheel). Seen obliquely they are thinner still: at fivepoints, 21.3 m out,
+ * 597 is 0.027 px wide and 31 px long on screen and stands 3.5 cm proud of the flank behind it, so it wins
+ * the sample it covers, and the pixel centre sits at barycentrics (-4.77, 12.70, -6.93) on it - the paint
+ * at 7.93 times itself less 6.93 times the trim, an albedo of (6.100, 6.100, 6.075) on a white car.
  *
  * The paint slot is metalness 0.60, so that albedo reaches three's indirect specular as an F0 OVER ONE, and
  * `computeMultiscattering` divides by `1 - Ems * Favg` with `Ems = 0.55 * roughness` (DFGApprox's two
  * terms sum to `1 - 0.55 * roughness` at every angle) and `Favg` the F0 pushed toward one. The denominator
- * has a pole per channel. A faintly blue white car - the parked pool paints its whites at hue 0.58 - puts
- * BLUE past it first, and #120's located pixel on fivepoints' white parked car was exactly that: the
- * resolved scene target held (35968, 36000, -29552) at noon, which the composite's sanitize() turns into
- * (36000, 36000, 0), pure yellow at every hour. The same car's roof and boot-lid edges held NaN.
+ * has a pole PER CHANNEL, and the channels' poles sit apart - at roughness 0.5123 for red and green and
+ * 0.5144 for blue here, because the trim's bluer colour enters with a negative weight - so near them each
+ * channel's sign is its own. #120's located pixel was one sample of four past the poles in all three: the
+ * coverage-masked reads put it at the half-float ceiling, red and green up and blue down, and the resolve
+ * averaged it with three samples of ordinary paint into (35968, 36000, -29552), which the composite's
+ * sanitize() turns into (36000, 36000, 0), pure yellow at every hour.
  *
  * The bound is the definition, not a tuning: every input to this albedo is in [0, 1] (the vertex colours are
  * bytes, instanceColor comes off setHSL in the working space, `color` is white), so the clamp is the identity

@@ -10,7 +10,7 @@
   paint at two corners and trim at the third, so at 21 m a centre half a pixel off one is several of its widths
   outside it and `vColor` comes out at three times the paint or more. The paint slot is metalness 0.60, so that
   albedo reaches three's multiscattering as an F0 over one and `Fms = FssEss * Favg / ( 1 - Ems * Favg )` passes
-  its pole, blue first on a faintly blue white car. The live frame held (35968, 36000, -29552) at noon; sanitize()
+  its pole, each channel at its own roughness. The live frame held (35968, 36000, -29552) at noon; sanitize()
   shows (36000, 36000, 0), pure yellow. src/carbody.js ALBEDO_RANGE_GLSL clamps the albedo to [0, 1].
 
   THE OVERFLOW (the corridor's near grey wagon). A sunlit edge's specular passes half float's 65,504 at noon and on

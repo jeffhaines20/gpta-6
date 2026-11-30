@@ -4377,7 +4377,7 @@ const MUTATIONS = [
     id: 'albedo-range-off', file: 'src/carbody.js',
     find: '\tdiffuseColor.rgb = clamp( diffuseColor.rgb, 0.0, 1.0 );`;',
     to: '\tdiffuseColor.rgb = diffuseColor.rgb;`;',
-    why: "the clamp a no-op and still in its seam: the shader text is inserted once, the replica takes it out once, and only what the shipped arm DRAWS changes - fivepoints' coupe back to (35968, 36000, -29552) and the corridor wagon's A-pillar to NaN; hdr-finite's shipped census",
+    why: "the clamp a no-op and still in its seam: the shader text is inserted once, the replica takes it out once, and only what the shipped arm DRAWS changes - fivepoints' coupe back to a negative channel (the corridor wagon's NaN is the OVERFLOW, which the scene ceiling holds either way); hdr-finite's shipped census, its negative check alone (9 px when swept)",
   },
   {
     id: 'albedo-range-unplaced', file: 'src/carbody.js',
