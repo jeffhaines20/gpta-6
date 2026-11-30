@@ -85,8 +85,10 @@ export function verdict(r, recipeTable = RECIPES) {
     levels(r?.ship, SHIPPED), say(r?.ship, SHIPPED));
   add('and the candidate a blind pair compares holds its documented levels',
     levels(r?.candidate, CANDIDATE), say(r?.candidate, CANDIDATE));
-  add('every facade material drawn carries the patch, after applyGlazingEnv',
-    names.every((n) => R[n]?.tags === 'glazeEnv|glassRoom'), list((n) => R[n]?.tags ?? 'none'));
+  // RESTATED for #151, which chains its own room term (applyLitRoom) AFTER this one and reads this
+  // patch's uniforms: still an exact chain, so a patch dropped, doubled or reordered still fails.
+  add('every facade material drawn carries the patch, after applyGlazingEnv and before #151\'s litRoom',
+    names.every((n) => R[n]?.tags === 'glazeEnv|glassRoom|litRoom'), list((n) => R[n]?.tags ?? 'none'));
   add('ONE compiled program serves every recipe - which is why the room\'s per-recipe numbers are uniforms',
     num(r?.programs?.glassRoom) === 1,
     `${r?.programs?.glassRoom} distinct program(s) drawing ${names.length} recipes; ${r?.programs?.keysMentioning ?? '?'} of ${r?.programs?.total} keys mention glassRoom (light-count variants)`);
@@ -148,7 +150,7 @@ function goodReport() {
   for (const n of RECIPES_DRAWN) {
     const g = glassRoomGeometry(RECIPES[n]);
     recipes[n] = {
-      glassPx: 9000, wallPx: 30000, tags: 'glazeEnv|glassRoom',
+      glassPx: 9000, wallPx: 30000, tags: 'glazeEnv|glassRoom|litRoom',
       uniforms: { geo: [g.floorM, g.floor, g.ceiling, g.tileV], dim: [g.width, g.depth] },
       stats: {
         offVsPreMax: 0, offVsPreDiffer: 0, dfltVsPreMax: 0, dfltVsPreDiffer: 0, nonFinite: 0, candWallMax: 0, glassChanged: 8950,

@@ -2738,6 +2738,120 @@ export function glassRoomState() {
     k: U.uGlassRoomK.value, t: U.uGlassRoomT.value };
 }
 
+// ---------------------------------------- #151: the room behind a LIT window, by its own light
+//
+// A lit window at night was a painted gradient on the wall plane - "a smooth gradient with nothing
+// inside it", in #123's blind reviewer's words, and measured so: tools/win-detail.mjs. This term
+// puts #36's room behind it, lit by the window's own light rather than the exterior's, under one
+// rule that keeps it from counting anything twice:
+//
+//   THE PAINTED EMISSIVE IS HOW MUCH LIGHT THE WINDOW HAS; THE ROOM ONLY DECIDES WHERE IT LANDS.
+//
+// So the room is a FACTOR on the emissive, s = rho(hit) / rho_seen, where rho(hit) is the
+// reflectance of what the eye ray meets (applyGlassRoom's ray cast and its finishes: a white
+// ceiling, warm walls with a furniture line below desk height, a dark floor) and rho_seen is the
+// mean reflectance this view direction sees across the pane - the ceiling share, the floor share
+// and the wall share, in closed form from the ray's slope, the pane's sill and head and the room's
+// depth.
+//
+// OPEN PLAN, ON PURPOSE. #36's room has a partition every two bays, registered to world s and not
+// to the pane, so the share of a pane its side walls take depends on where the pane sits in its
+// room - which the shader does not know. With them in, the room kept 0.78 to 1.07 of a pane's light
+// (tools/lit-window.html, oblique views of narrow rooms worst); without them the shares are the
+// closed form's exactly, and the room adds and removes no light, which is the rule. Under a uniform field (a room lit by its own light, no lamp invented) a surface's
+// luminance goes as its reflectance, and dividing by what the pane sees on average makes the
+// factor's mean over the pane 1: the window keeps its light, and gets a ceiling, a back wall and
+// the line where they meet, all moving with the eye. The painting it multiplies has its own
+// structure taken out (src/facades.js LIT_PAINT 'flatten': each pane's own linear-light mean),
+// which is the other half of not counting twice.
+//
+// A blind is never seen through: the term rides the glass-texel mask both #36 patches use, and a
+// drawn blind is painted rough (drawOpening), so a fully drawn blind keeps its painted diffuser
+// glow and a half-drawn one shows the room only below its hem. At noon and golden the emissive is
+// 0 (EMISSIVE_INTENSITY), and a finite factor on 0 is 0: the term cannot reach a daylight pixel.
+//
+// OFF IS THE BUILD BEFORE, BIT FOR BIT: uLitRoom 0 makes lr 0 and the branch never runs.
+export const LIT_ROOM_U = { uLitRoom: { value: 0 } };
+const LIT_ROOM_SEAM = '#include <lights_fragment_end>';
+
+/**
+ * @param {THREE.Material} material  a facade material that already carries applyGlassRoom (whose
+ *   uGlassRoomGeo / uGlassRoomDim this term reads)
+ * @param {{pane:{value:THREE.Vector2}}} room  the pane's sill and head above its band's foot, metres
+ */
+export function applyLitRoom(material, room, opts = {}) {
+  const n = (v) => Number(v).toFixed(4);
+  const mask = `( 1.0 - smoothstep( ${n(opts.roughLo ?? 0.34)}, ${n(opts.roughHi ?? 0.44)}, roughnessFactor ) )`
+    + ` * smoothstep( ${n(opts.metalLo ?? 0.34)}, ${n(opts.metalHi ?? 0.44)}, metalnessFactor )`;
+  const tags = material.userData.veranoTags ?? [];
+  if (!tags.includes('glassRoom')) throw new Error(`applyLitRoom: ${material.name} has no glassRoom patch to read the room from`);
+  if (!material.emissiveMap) throw new Error(`applyLitRoom: ${material.name} has no emissive map to put a room behind`);
+  material.userData.litRoom = room;
+  return patch(material, 'litRoom', (shader) => {
+    shader.uniforms.uLitRoom = LIT_ROOM_U.uLitRoom;
+    shader.uniforms.uLitRoomPane = room.pane;
+    const hits = shader.fragmentShader.split(LIT_ROOM_SEAM).length - 1;
+    if (hits !== 1) throw new Error(`applyLitRoom: ${LIT_ROOM_SEAM} occurs ${hits} times in ${material.name}, want 1`);
+    if (!shader.fragmentShader.includes('uniform vec4 uGlassRoomGeo;')) throw new Error(`applyLitRoom: ${material.name}'s shader declares no uGlassRoomGeo`);
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>
+uniform float uLitRoom;
+uniform vec2 uLitRoomPane;`)
+      .replace(LIT_ROOM_SEAM, `${LIT_ROOM_SEAM}
+#if defined( USE_MAP ) && defined( USE_EMISSIVEMAP )
+{
+  vec3 lrN = inverseTransformDirection( nonPerturbedNormal, viewMatrix );
+  float lr = uLitRoom * ${mask} * ( 1.0 - smoothstep( 0.55, 0.85, abs( lrN.y ) ) );
+  if ( lr > 0.0 && max( totalEmissiveRadiance.r, max( totalEmissiveRadiance.g, totalEmissiveRadiance.b ) ) > 0.0 ) {
+    // The eye ray in the room's frame - applyGlassRoom's construction, term for term.
+    vec3 lrDir = inverseTransformDirection( geometryPosition, viewMatrix );
+    vec3 lrWorld = cameraPosition + lrDir * length( geometryPosition );
+    float dn = max( - dot( lrDir, lrN ), 0.02 );
+    float dy = lrDir.y;
+    float vP = vMapUv.y * uGlassRoomGeo.w;
+    float fm = uGlassRoomGeo.x;
+    float band = floor( vP / fm );
+    float yLo = band * fm + uGlassRoomGeo.y;
+    float yHi = band * fm + uGlassRoomGeo.z;
+    float dep = uGlassRoomDim.y;
+    float tB = dep / dn;
+    float tV = dy > 1e-4 ? max( yHi - vP, 0.0 ) / dy : ( dy < -1e-4 ? max( vP - yLo, 0.0 ) / ( - dy ) : 1e6 );
+    float t = min( tB, tV );
+    float hitY = vP + t * dy - yLo;
+    // #36's finishes, and its furniture line along the walls below 0.85 m.
+    vec3 rhoC = vec3( 0.70, 0.68, 0.63 ), rhoF = vec3( 0.20, 0.15, 0.11 ), rhoW = vec3( 0.50, 0.45, 0.37 );
+    vec3 rho = rhoW * mix( 0.45, 1.0, step( 0.85, hitY ) );
+    if ( t == tV ) rho = dy > 0.0 ? rhoC : rhoF;
+    // WHAT THIS VIEW SEES ACROSS THE PANE, in closed form. A ray entering at height h (sill..head)
+    // rises dy/dn per metre of depth, so it meets the ceiling before the back wall when
+    // h > yHi - dep * slope, the floor when h < yLo - dep * slope, and the back wall otherwise,
+    // where the furniture line covers hits under 0.85 m.
+    float slope = dy / dn;
+    float sill = band * fm + uLitRoomPane.x, head = band * fm + uLitRoomPane.y;
+    float span = max( head - sill, 1e-3 );
+    float fC = slope > 0.0 ? clamp( ( head - max( yHi - dep * slope, sill ) ) / span, 0.0, 1.0 ) : 0.0;
+    float fF = slope < 0.0 ? clamp( ( min( yLo - dep * slope, head ) - sill ) / span, 0.0, 1.0 ) : 0.0;
+    float w0 = slope > 0.0 ? sill : max( sill, yLo - dep * slope );
+    float w1 = slope > 0.0 ? min( head, yHi - dep * slope ) : head;
+    float fUnder = clamp( ( min( w1, yLo + 0.85 - dep * slope ) - w0 ) / max( w1 - w0, 1e-3 ), 0.0, 1.0 );
+    vec3 lw = vec3( 0.2126, 0.7152, 0.0722 );
+    float seen = fC * dot( rhoC, lw ) + fF * dot( rhoF, lw )
+      + max( 1.0 - fC - fF, 0.0 ) * dot( rhoW, lw ) * mix( 1.0, 0.45, fUnder );
+    vec3 lrS = rho / max( seen, 1e-3 );
+    totalEmissiveRadiance *= mix( vec3( 1.0 ), lrS, lr );
+  }
+}
+#endif`);
+  });
+}
+/** #151's shader switch, shared by every facade material: 0 is the build before. Returns what it holds. */
+export function setLitRoom(v) {
+  if (!Number.isFinite(v) || v < 0 || v > 1) throw new Error(`setLitRoom: want a number in [0, 1], got ${v}`);
+  LIT_ROOM_U.uLitRoom.value = v;
+  return litRoomState();
+}
+export function litRoomState() { return { room: LIT_ROOM_U.uLitRoom.value }; }
+
 // One sampler2DArray for every wall and roof surface. `aLayer` is a per-vertex
 // attribute so a merged chunk mixing stucco walls and tile roofs is still one
 // draw call; uLayerBias lets a single-surface mesh skip the attribute entirely.

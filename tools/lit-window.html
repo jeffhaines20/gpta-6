@@ -1,0 +1,420 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>lit-window</title>
+<!--
+  A LIT WINDOW AT NIGHT - the gate page for BACKLOG #151 (src/facades.js LIT_PAINT / setLitWindows,
+  src/materials.js applyLitRoom), driven by tools/lit-window.mjs.
+
+  Two halves. The CANVASES, read straight off the painter: every recipe's shipped maps hashed (the node
+  side holds the pre-#151 hashes), the shipped painting replayed through the variant path, and the
+  candidate's painting against the shipped one - where it may differ (lit panes only), the bars it must
+  black out, and the light it must keep. The RENDERS: one wall per recipe built the way the streamer
+  builds one, drawn with the REAL memoised facadeMaterial at night into a float target with no tone
+  mapping, so an "unchanged" pixel is unchanged to the bit:
+    dflt    the untouched default, before any setLitWindows call
+    pre     a REPLICA of the facade material before #151: the same maps on a MeshStandardMaterial with
+            applyGlazingEnv and applyGlassRoom and nothing else. dflt and off must equal it bit for bit.
+    cand    setLitWindows('candidate')
+    norm    the candidate's painting with the room term held off - the light the room only redistributes
+    off     setLitWindows('shipped') after every other arm
+    up      cand and dflt again with the camera 2.2 m higher: the room's ceiling line moves on the pane,
+            the painting cannot
+    noon, golden   cand against the shipped material at those hours: nothing may move
+  ?debug=1 publishes the frames as well as the statistics.
+-->
+<style>html,body{margin:0;background:#000}canvas{display:block}</style>
+<script type="module">
+import * as THREE from '../vendor/three.module.min.js';
+import { facadeMaterial, facadeMaps, RECIPES, RECIPE_NAMES, glassRoomGeometry, setLitWindows, litWindowsState,
+  litEmissiveCanvas, litEmissiveReplay, facadeCellAt, litInterior, LIT_PAINT, glazingBarsOf, setFacadeTime,
+  EMISSIVE_INTENSITY } from '../src/facades.js';
+import { applyGlazingEnv, applyGlassRoom, setLitRoom } from '../src/materials.js';
+
+const W = 640, H = 480;
+const q = new URLSearchParams(location.search);
+const DEBUG = q.get('debug') === '1';
+const hex = (b) => [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, '0')).join('');
+const SL = new Float64Array(256);
+for (let i = 0; i < 256; i++) { const v = i / 255; SL[i] = v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }
+try {
+  const report = { boot: litWindowsState(), canvases: {}, recipes: {}, w: W, h: H };
+
+  // ------------------------------------------------------------------ the canvases
+  const ctxOf = (c) => c.getContext('2d', { willReadFrequently: true });
+  const bytes = (c) => ctxOf(c).getImageData(0, 0, c.width, c.height).data;
+  for (const name of RECIPE_NAMES) {
+    const m = facadeMaps(name), rec = m.recipe, P = rec.panel;
+    const out = { hashes: {}, replay: {}, outsideMax: {}, outsideDiffer: {}, litCells: 0, bars: 0, barsDark: 0, barDepth: [],
+      barNull: [], conserve: [], deckUnchanged: null };
+    for (const [k, c] of Object.entries({ albedo: m.map.image, rm: m.rmMap.image, dusk: m.emissive.dusk.image, night: m.emissive.night.image })) {
+      out.hashes[k] = `${c.width}x${c.height}:` + hex(await crypto.subtle.digest('SHA-256', bytes(c))).slice(0, 24);
+    }
+    for (const tod of ['dusk', 'night']) {
+      const ship = bytes(litEmissiveCanvas(name, tod, 'shipped'));
+      const rep = bytes(litEmissiveReplay(name, tod));
+      let differ = 0;
+      for (let i = 0; i < ship.length; i++) if (ship[i] !== rep[i]) differ++;
+      out.replay[tod] = differ;
+      const candC = litEmissiveCanvas(name, tod, 'candidate');
+      const cand = bytes(candC);
+      const S = candC.width / P;
+      // Every texel OUTSIDE a lit cell's rect must be untouched: the wall, the spandrels, unlit cells.
+      const inLit = new Uint8Array(candC.width * candC.height);
+      for (const c of m.cells) {
+        if (!c.lit[tod]) continue;
+        const x0 = Math.floor(c.x * S) - 1, x1 = Math.ceil((c.x + c.w) * S) + 1, y0 = Math.floor(c.y * S) - 1, y1 = Math.ceil((c.y + c.h) * S) + 1;
+        for (let y = Math.max(0, y0); y < Math.min(candC.height, y1); y++) for (let x = Math.max(0, x0); x < Math.min(candC.width, x1); x++) inLit[y * candC.width + x] = 1;
+      }
+      let omax = 0, odiff = 0;
+      for (let i = 0; i < inLit.length; i++) {
+        if (inLit[i]) continue;
+        for (let k = 0; k < 4; k++) { const d = Math.abs(cand[i * 4 + k] - ship[i * 4 + k]); if (d) { odiff++; omax = Math.max(omax, d); } }
+      }
+      out.outsideMax[tod] = omax; out.outsideDiffer[tod] = odiff;
+      if (tod !== 'night') continue;
+      // The frame, and the light each pane keeps, per lit cell.
+      const rev = rec.win.reveal * (P / 1024);
+      for (const c of m.cells) {
+        if (!c.lit.night) continue;
+        out.litCells++;
+        const gx = c.x + rev, gy = c.y + rev, gw = c.w - rev * 2, gh = c.h - rev * 1.4;
+        if (rec.shape === 'deck') {
+          let d = 0;
+          for (let y = Math.floor(c.y * S); y < Math.ceil((c.y + c.h) * S); y++) for (let x = Math.floor(c.x * S); x < Math.ceil((c.x + c.w) * S); x++) {
+            const i = (y * candC.width + x) * 4; if (cand[i] !== ship[i] || cand[i + 1] !== ship[i + 1] || cand[i + 2] !== ship[i + 2]) d++;
+          }
+          out.deckUnchanged = (out.deckUnchanged ?? 0) + d;
+          continue;
+        }
+        const bars = glazingBarsOf(rec, gx, gy, gw, gh);
+        const lum = (d, i) => SL[d[i]] * 0.2126 + SL[d[i + 1]] * 0.7152 + SL[d[i + 2]] * 0.0722;
+        for (const [bx, by, bw, bh] of bars) {
+          // A bar at half resolution is 1.3 texels (0.75 on a 512 panel), so no texel of it is black: what it
+          // can do is DARKEN the line it crosses. A quarter from each end (the middle is where a mullion crosses
+          // a transom, and its neighbour there is the other bar): the darker of the
+          // two texels its centre line falls between, against the candidate's pane level two bar-widths off
+          // the bar (the flattened level, so the comparison is with the light the bar stands in).
+          for (const f of [0.25, 0.75]) {
+            const vert = bh > bw;
+            const px = vert ? bx + bw / 2 : bx + bw * f, py = vert ? by + bh * f : by + bh / 2;
+            const tx = px * S - 0.5, ty = py * S - 0.5;
+            const t0 = vert ? [Math.floor(tx), Math.round(ty)] : [Math.round(tx), Math.floor(ty)];
+            const t1 = vert ? [t0[0] + 1, t0[1]] : [t0[0], t0[1] + 1];
+            const at = (t) => (t[1] * candC.width + t[0]) * 4;
+            const onBar = Math.min(lum(cand, at(t0)), lum(cand, at(t1)));
+            // either side, the brighter: at a mullion-transom cross one side is the other bar
+            const offA = vert ? [Math.round((px + bw * 2.5) * S - 0.5), t0[1]] : [t0[0], Math.round((py + bh * 2.5) * S - 0.5)];
+            const offB = vert ? [Math.round((px - bw * 2.5) * S - 0.5), t0[1]] : [t0[0], Math.round((py - bh * 2.5) * S - 0.5)];
+            const off2 = lum(cand, at(offA)) >= lum(cand, at(offB)) ? offA : offB;
+            const beside = lum(cand, at(off2));
+            out.bars++;
+            if (beside > 0 && onBar <= 0.6 * beside) out.barsDark++;
+            out.barDepth.push(beside > 0 ? +(onBar / beside).toFixed(3) : null);
+            if (!(beside > 0)) out.barNull.push({ cell: m.cells.indexOf(c), blind: c.blind, kind: litInterior(rec, c).kind, vert, f, t0, off2, gx: +gx.toFixed(1), gy: +gy.toFixed(1), gw: +gw.toFixed(1), gh: +gh.toFixed(1) });
+          }
+        }
+        // THE LIGHT EACH PANE KEEPS: flatten fills each part of a pane - a half-drawn blind's cloth and the glass
+        // below its hem, or the whole pane - with that part's own linear mean, before the frame blacks out the
+        // bars. So per part: the candidate's MEDIAN texel (the flat level; the bars are a minority and cannot
+        // move a median) against the shipped painting's mean over the same texels.
+        if (c.blind === 2) continue;
+        const hem = c.blind === 1 ? gy + gh * (c.blindH ?? 0.4) : gy;
+        for (const [y0, y1] of hem > gy ? [[gy, hem], [hem, gy + gh]] : [[gy, gy + gh]]) {
+          const X0 = Math.ceil(gx * S), X1 = Math.floor((gx + gw) * S), Y0 = Math.ceil(y0 * S), Y1 = Math.floor(y1 * S);
+          if (X1 <= X0 || Y1 <= Y0) continue;
+          const mean = [0, 0, 0], vals = [[], [], []];
+          for (let y = Y0; y < Y1; y++) for (let x = X0; x < X1; x++) {
+            const i = (y * candC.width + x) * 4;
+            for (let k = 0; k < 3; k++) { mean[k] += SL[ship[i + k]]; vals[k].push(cand[i + k]); }
+          }
+          const nn = (X1 - X0) * (Y1 - Y0);
+          const ratios = [], tols = [];
+          for (let k = 0; k < 3; k++) {
+            const m0 = mean[k] / nn;
+            vals[k].sort((a, b) => a - b);
+            const flat = SL[vals[k][vals[k].length >> 1]];
+            // The flat level is an 8-bit sRGB fill, so it can miss the mean by half a step at that level:
+            // the tolerance is derived, not picked, and a channel too dim to carry one is not asked.
+            let b8 = 0; while (b8 < 255 && SL[b8 + 1] <= m0) b8++;
+            if (b8 < 8) continue;
+            ratios.push(flat / m0); tols.push(SL[b8 + 1] / SL[b8] - 1);
+          }
+          out.conserve.push({ cell: m.cells.indexOf(c), blind: c.blind, part: y0 === gy && hem > gy ? 'cloth' : 'glass',
+            worst: ratios.length ? +Math.max(...ratios.map((rr, k) => Math.abs(rr - 1) / tols[k])).toFixed(3) : null,
+            ratios: ratios.map((v) => +v.toFixed(4)), tols: tols.map((v) => +v.toFixed(4)) });
+        }
+      }
+    }
+    report.canvases[name] = out;
+  }
+
+  // ------------------------------------------------------------------ the renders
+  const renderer = new THREE.WebGLRenderer({ antialias: false, preserveDrawingBuffer: true });
+  renderer.setPixelRatio(1);
+  renderer.setSize(W, H);
+  renderer.toneMapping = THREE.NoToneMapping;
+  document.body.appendChild(renderer.domElement);
+  // A night: a dim blue-black sky environment and a warm street-lamp light from below, so the walls are lit
+  // a little and the lit windows dominate, as at the district's night preset.
+  const skyScene = new THREE.Scene();
+  skyScene.add(new THREE.Mesh(new THREE.SphereGeometry(50, 32, 16), new THREE.MeshBasicMaterial({ color: new THREE.Color(0.004, 0.006, 0.012), side: THREE.BackSide })));
+  const env = new THREE.PMREMGenerator(renderer).fromScene(skyScene, 0.02).texture;
+  const scene = new THREE.Scene();
+  scene.environment = env;
+  scene.background = new THREE.Color(0, 0, 0);
+  const lamp = new THREE.PointLight(new THREE.Color(1.0, 0.78, 0.5), 60, 0, 2);
+  scene.add(lamp);
+  const camera = new THREE.PerspectiveCamera(55, W / H, 0.1, 400);
+  const rt = new THREE.WebGLRenderTarget(W, H, { type: THREE.FloatType });
+
+  function wallFor(name, mat) {
+    const rec = RECIPES[name], g = glassRoomGeometry(rec);
+    const w = 2 * rec.tileU, h = Math.min(2 * g.tileV, 24);
+    const geo = new THREE.BufferGeometry();
+    const x0 = -w / 2, x1 = w / 2;
+    geo.setAttribute('position', new THREE.Float32BufferAttribute([x0, 0, 0, x1, 0, 0, x1, h, 0, x0, h, 0], 3));
+    geo.setAttribute('normal', new THREE.Float32BufferAttribute([0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1], 3));
+    const u0 = -((w % rec.tileU) / 2) + 0.37;
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute([u0, 0, u0 + w, 0, u0 + w, h, u0, h], 2));
+    geo.setAttribute('color', new THREE.Float32BufferAttribute([1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1], 3));
+    geo.setIndex([0, 1, 2, 0, 2, 3]);
+    return { mesh: new THREE.Mesh(geo, mat), w, h };
+  }
+  function replicaFor(name) {
+    const m = facadeMaps(name), g = glassRoomGeometry(m.recipe);
+    const glazed = new THREE.MeshStandardMaterial({ name: `replica:${name}`, map: m.map, roughnessMap: m.rmMap, metalnessMap: m.rmMap,
+      roughness: 1, metalness: 1, emissiveMap: m.emissive.night, emissive: 0xffffff,
+      emissiveIntensity: EMISSIVE_INTENSITY.night * m.recipe.interior, vertexColors: true });
+    applyGlazingEnv(glazed, { glassTexelsOnly: true });
+    return applyGlassRoom(glazed, { geo: { value: new THREE.Vector4(g.floorM, g.floor, g.ceiling, g.tileV) },
+      dim: { value: new THREE.Vector2(g.width, g.depth) } });
+  }
+  const aim = (wall, lift = 0) => {
+    camera.position.set(2.0, 1.6 + lift, 13.0);
+    camera.lookAt(0, Math.min(wall.h * 0.55, 9), 0);
+    camera.updateMatrixWorld();
+    lamp.position.set(-4, 4.5, 6);
+  };
+  const render = (wall) => {
+    scene.add(wall.mesh);
+    renderer.setRenderTarget(rt); renderer.setClearColor(0x000000, 1); renderer.clear();
+    renderer.render(scene, camera);
+    const b = new Float32Array(W * H * 4);
+    renderer.readRenderTargetPixels(rt, 0, 0, W, H, b);
+    renderer.setRenderTarget(null);
+    scene.remove(wall.mesh);
+    return b;
+  };
+  // The wall's UV per pixel, through a material that writes it: the cell each pixel shows.
+  const uvMat = new THREE.ShaderMaterial({
+    vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4( position, 1.0 ); }',
+    fragmentShader: 'varying vec2 vUv; void main() { gl_FragColor = vec4( vUv, 1.0, 1.0 ); }' });
+  const rmMatFor = (name) => {
+    const tex = facadeMaps(name).rmMap.clone(); tex.colorSpace = THREE.NoColorSpace; tex.needsUpdate = true;
+    return new THREE.MeshBasicMaterial({ map: tex, toneMapped: false });
+  };
+
+  // THE SHIPPED BUILD, untouched: every recipe at night under the state the module booted with.
+  const dfltFrames = {};
+  for (const name of RECIPE_NAMES) {
+    const wall = wallFor(name, facadeMaterial(name, { time: 'night' }));
+    aim(wall);
+    dfltFrames[name] = render(wall);
+  }
+  const Yl = (b, i) => 0.2126 * b[i * 4] + 0.7152 * b[i * 4 + 1] + 0.0722 * b[i * 4 + 2];
+  const flip = (b) => { const o = new Float32Array(W * H * 4); for (let y = 0; y < H; y++) o.set(b.subarray((H - 1 - y) * W * 4, (H - y) * W * 4), y * W * 4); return o; };
+  // DARK: the sky and the lamp off, so a frame is the emissive alone and cand / norm IS the room's factor.
+  const light = (on) => { scene.environmentIntensity = on ? 1 : 0; lamp.visible = on; };
+  const CAM = { x: 2.0, y: 1.6, z: 13.0 }, LIFT = 2.2;
+  // #36's finishes, as the oracle reads them: luminance for the mean a pane sees, green for the factor.
+  const RHO = { C: 0.2126 * 0.70 + 0.7152 * 0.68 + 0.0722 * 0.63, W: 0.2126 * 0.50 + 0.7152 * 0.45 + 0.0722 * 0.37,
+    F: 0.2126 * 0.20 + 0.7152 * 0.15 + 0.0722 * 0.11 };
+  const RHO_G = { C: 0.68, W: 0.45, U: 0.45 * 0.45, F: 0.15 };
+  for (const name of RECIPE_NAMES) {
+    const rec = RECIPES[name], g = glassRoomGeometry(rec);
+    const mat = facadeMaterial(name, { time: 'night' });
+    const r = { tags: (mat.userData.veranoTags ?? []).join('|'), pane: mat.userData.litRoom ? mat.userData.litRoom.pane.value.toArray() : null };
+    const wall = wallFor(name, mat);
+    aim(wall);
+    // per pixel: which cell, on the pane or not, where on it, lit or not; and the wall point's height,
+    // which is the texture's v - the wall stands on y = 0 with v = y.
+    // Per pixel, from ONE camera: which cell, on the pane or not, where on it, lit or not, the wall point's
+    // height (the texture's v: the wall stands on y = 0 with v = y), and the shader's glass mask off the
+    // packed map - GLASS where it is 1 (pane-audit's test), SOLID where it is exactly 0 (roughness >= 0.44 or
+    // metalness <= 0.34: a blind, the wall). Taken again for the raised eye, because a raised camera puts
+    // other wall points under the same pixels.
+    const mapsAt = (lift) => {
+      aim(wall, lift);
+      const uvb = render(wallFor(name, uvMat)), rmb = render(wallFor(name, rmMatFor(name)));
+      const M = { cellOf: new Int32Array(W * H).fill(-1), onPane: new Uint8Array(W * H), litPx: new Uint8Array(W * H),
+        down: new Float32Array(W * H).fill(NaN), across: new Float32Array(W * H).fill(NaN), vAt: new Float32Array(W * H).fill(NaN),
+        glass: new Uint8Array(W * H), solid: new Uint8Array(W * H) };
+      for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+        const sx = ((H - 1 - y) * W + x) * 4, i = y * W + x;
+        if (uvb[sx + 2] !== 1) continue;
+        M.vAt[i] = uvb[sx + 1];
+        const hit = facadeCellAt(name, uvb[sx], uvb[sx + 1]);
+        if (!hit) continue;
+        M.cellOf[i] = hit.index * 10000 + (hit.tile[0] + 50) * 100 + (hit.tile[1] + 50);
+        if (hit.cell.lit.night) M.litPx[i] = 1;
+        if (hit.inPane) { M.onPane[i] = 1; M.across[i] = hit.pane[0]; M.down[i] = hit.pane[1]; }
+        const gg = rmb[sx + 1], bb = rmb[sx + 2];
+        if (gg < 0.34 && bb > 0.44) M.glass[i] = 1;
+        if (gg >= 0.44 || bb <= 0.34) M.solid[i] = 1;
+      }
+      aim(wall);
+      return M;
+    };
+    const M0 = mapsAt(0), MUp = mapsAt(LIFT);
+    const { cellOf, onPane, litPx, down, across, vAt, glass, solid } = M0;
+    const dflt = flip(dfltFrames[name]);
+    const pre = flip(render(wallFor(name, replicaFor(name))));
+    const candRead = setLitWindows('candidate');
+    const cand = flip(render(wall));
+    light(false);
+    const candD = flip(render(wall));
+    setLitRoom(0);
+    const normD = flip(render(wall));
+    light(true);
+    const norm = flip(render(wall));
+    setLitRoom(1);
+    aim(wall, LIFT); light(false);
+    const candDUp = flip(render(wall));
+    setLitRoom(0);
+    const normDUp = flip(render(wall));
+    setLitRoom(1); light(true); aim(wall);
+    setFacadeTime(name, 'noon');
+    const candNoon = flip(render(wall));
+    setFacadeTime(name, 'golden');
+    const candGolden = flip(render(wall));
+    const offRead = setLitWindows('shipped');
+    setFacadeTime(name, 'noon');
+    const shipNoon = flip(render(wall));
+    setFacadeTime(name, 'golden');
+    const shipGolden = flip(render(wall));
+    setFacadeTime(name, 'night');
+    const off = flip(render(wall));
+    light(false);
+    const shipD = flip(render(wall));
+    light(true);
+
+    // FILTERING SPREADS A PANE'S CHANGE: a mip texel covering a lit cell and the wall beside it moves
+    // with the pane. So "nothing outside a lit cell moves" is asserted on the TEXELS (the canvases above,
+    // exactly) and here on the pixels beyond a margin, with the counts inside each margin reported.
+    const near = new Int32Array(W * H).fill(1 << 20);
+    { const q2 = []; for (let i = 0; i < W * H; i++) if (litPx[i]) { near[i] = 0; q2.push(i); }
+      for (let h = 0; h < q2.length; h++) { const p = q2[h], x = p % W;
+        for (const nb of [x > 0 ? p - 1 : -1, x < W - 1 ? p + 1 : -1, p >= W ? p - W : -1, p < W * (H - 1) ? p + W : -1]) {
+          if (nb >= 0 && near[nb] > near[p] + 1) { near[nb] = near[p] + 1; q2.push(nb); } } } }
+    const st = { dfltVsPreMax: 0, dfltVsPreDiffer: 0, offVsPreMax: 0, offVsPreDiffer: 0, nonFinite: 0,
+      outside: { 0: 0, 2: 0, 4: 0, 8: 0, 16: 0 }, outsideMax16: 0, noonMax: 0, goldenMax: 0,
+      solidRoomMax: 0, solidPx: 0 };
+    const regPts = { '': {}, Up: {} };
+    for (let i = 0; i < W * H; i++) {
+      for (let c = 0; c < 4; c++) {
+        const k = i * 4 + c;
+        for (const b of [dflt, pre, cand, off, norm, candD, normD, candDUp, normDUp, candNoon, candGolden, shipD]) if (!Number.isFinite(b[k])) st.nonFinite++;
+        const a = Math.abs(dflt[k] - pre[k]), o = Math.abs(off[k] - pre[k]);
+        if (a) { st.dfltVsPreDiffer++; st.dfltVsPreMax = Math.max(st.dfltVsPreMax, a); }
+        if (o) { st.offVsPreDiffer++; st.offVsPreMax = Math.max(st.offVsPreMax, o); }
+        st.noonMax = Math.max(st.noonMax, Math.abs(candNoon[k] - shipNoon[k]));
+        st.goldenMax = Math.max(st.goldenMax, Math.abs(candGolden[k] - shipGolden[k]));
+      }
+      if (!litPx[i]) {
+        let d = 0; for (let c = 0; c < 3; c++) d = Math.max(d, Math.abs(cand[i * 4 + c] - dflt[i * 4 + c]));
+        if (d) for (const m of [0, 2, 4, 8, 16]) if (near[i] > m) st.outside[m]++;
+        if (near[i] > 16) st.outsideMax16 = Math.max(st.outsideMax16, d);
+      }
+      // the room may not reach a texel the mask calls solid: cand against norm, lit scene
+      if (litPx[i] && onPane[i] && solid[i]) {
+        st.solidPx++;
+        for (let c = 0; c < 3; c++) st.solidRoomMax = Math.max(st.solidRoomMax, Math.abs(cand[i * 4 + c] - norm[i * 4 + c]));
+      }
+      // REGISTERED, BY AN ORACLE: the factor each lit glass pixel should carry, derived here from the camera
+      // and the recipe's own geometry (glassRoomGeometry) and not read off the shader. On a wall facing the eye
+      // the ray from wall point v rises (v - cy) / cz per metre of depth, so it meets the band's ceiling, its
+      // floor or the back wall - under the furniture line below 0.85 m - and the pane's mean reflectance for
+      // that slope is the closed form's. The green channel is compared, because cand / norm on one channel is
+      // the factor exactly: the emissive texel is the same sample in both renders.
+      for (const [cy, cD, nD, key, MM] of [[CAM.y, candD, normD, '', M0], [CAM.y + LIFT, candDUp, normDUp, 'Up', MUp]]) {
+        if (!(MM.litPx[i] && MM.onPane[i] && MM.glass[i] && Number.isFinite(MM.vAt[i]) && MM.cellOf[i] >= 0)) continue;
+        const v = MM.vAt[i], band = Math.floor(v / g.floorM);
+        const yHi = band * g.floorM + g.ceiling, yLo = band * g.floorM + g.floor;
+        const sill = band * g.floorM + g.sill, head = band * g.floorM + g.head, span = Math.max(head - sill, 1e-3), D = g.depth;
+        {
+          const nE = nD[i * 4 + 1];
+          if (!(nE > 0)) continue;
+          const slope = (v - cy) / CAM.z, reach = v + D * slope;
+          const cls = reach > yHi ? 'C' : reach < yLo ? 'F' : reach - yLo < 0.85 ? 'U' : 'W';
+          const fC = slope > 0 ? Math.min(1, Math.max(0, (head - Math.max(yHi - D * slope, sill)) / span)) : 0;
+          const fF = slope < 0 ? Math.min(1, Math.max(0, (Math.min(yLo - D * slope, head) - sill) / span)) : 0;
+          const w0 = slope > 0 ? sill : Math.max(sill, yLo - D * slope), w1 = slope > 0 ? Math.min(head, yHi - D * slope) : head;
+          const fU = Math.min(1, Math.max(0, (Math.min(w1, yLo + 0.85 - D * slope) - w0) / Math.max(w1 - w0, 1e-3)));
+          const seen = fC * RHO.C + fF * RHO.F + Math.max(1 - fC - fF, 0) * RHO.W * (1 + (0.45 - 1) * fU);
+          const want = RHO_G[cls] / Math.max(seen, 1e-3);
+          (regPts[key][MM.cellOf[i]] ??= []).push([cls, cD[i * 4 + 1] / nE, nE, want]);
+        }
+      }
+    }
+    for (const key of ['', 'Up']) {
+      let agree = 0, n = 0, ceil = 0, worst = 0;
+      for (const pts of Object.values(regPts[key])) {
+        // the bars (emissive 0) and their filtered edges are not the room: keep pixels at the pane's own level
+        const lv = pts.map((p) => p[2]).sort((a, b) => a - b), med = lv[lv.length >> 1];
+        for (const p of pts) {
+          if (!(p[2] > 0.5 * med)) continue;
+          n++;
+          const e = Math.abs(p[1] / p[3] - 1);
+          if (e < 0.01) agree++;
+          if (p[0] === 'C') ceil++;
+        }
+      }
+      st[`regAgree${key}`] = agree; st[`regN${key}`] = n; st[`ceilShare${key}`] = n ? ceil / n : null;
+    }
+    // Per lit pane: the light it keeps, the light the room keeps, and its detail - each on the emissive alone.
+    const comps = new Map();
+    for (let i = 0; i < W * H; i++) {
+      if (!litPx[i] || !onPane[i] || cellOf[i] < 0) continue;
+      if (!comps.has(cellOf[i])) comps.set(cellOf[i], []);
+      comps.get(cellOf[i]).push(i);
+    }
+    const ldi = (b, idx, set) => {
+      let sd = 0, sy = 0, n = 0;
+      for (const p of idx) {
+        const x = p % W;
+        if (x < 1 || x > W - 2 || p < W || p >= W * (H - 1)) continue;
+        let inside = true;
+        for (const nb of [p - 1, p + 1, p - W, p + W, p - W - 1, p - W + 1, p + W - 1, p + W + 1]) if (!set.has(nb)) { inside = false; break; }
+        if (!inside) continue;
+        const bl = (4 * Yl(b, p) + 2 * (Yl(b, p - 1) + Yl(b, p + 1) + Yl(b, p - W) + Yl(b, p + W))
+          + Yl(b, p - W - 1) + Yl(b, p - W + 1) + Yl(b, p + W - 1) + Yl(b, p + W + 1)) / 16;
+        sd += Math.abs(Yl(b, p) - bl); sy += Yl(b, p); n++;
+      }
+      return { ldi: n && sy > 0 ? sd / sy : null, n };
+    };
+    const panes = [];
+    for (const [key, idx] of comps) {
+      if (idx.length < 150) continue;
+      const set = new Set(idx);
+      const ci = Math.floor(key / 10000), cell = facadeMaps(name).cells[ci];
+      let ys = 0, yc = 0, yn = 0;
+      for (const p of idx) { ys += Yl(shipD, p); yc += Yl(candD, p); yn += Yl(normD, p); }
+      const a = ldi(shipD, idx, set), b = ldi(candD, idx, set);
+      const edge = idx.some((p) => { const x = p % W, y = (p - x) / W; return x === 0 || y === 0 || x === W - 1 || y === H - 1; });
+      panes.push({ cell: ci, kind: litInterior(rec, cell).kind, blind: cell.blind, px: idx.length, n: b.n, edge,
+        keep: ys > 0 ? yc / ys : null, roomKeep: yn > 0 ? yc / yn : null, ldiShip: a.ldi, ldiCand: b.ldi,
+        ldiLitShip: ldi(dflt, idx, set).ldi, ldiLitCand: ldi(cand, idx, set).ldi });
+    }
+    r.stats = st; r.panes = panes; r.candRead = candRead; r.offRead = offRead;
+    report.recipes[name] = r;
+    if (DEBUG) (window.__frames ??= {})[name] = { dflt, cand, norm, off, pre, candD, normD, candDUp, normDUp, shipD };
+  }
+  const progs = (renderer.info.programs ?? []).map((p) => p.cacheKey ?? '');
+  const used = new Set(RECIPE_NAMES.map((n) => renderer.properties.get(facadeMaterial(n, { time: 'night' })).currentProgram));
+  report.programs = { litRoom: used.has(undefined) ? null : used.size, total: progs.length };
+  report.end = litWindowsState();
+  window.__report = report;
+} catch (e) {
+  window.__report = { error: `${e.message}\n${e.stack}` };
+}
+</script>

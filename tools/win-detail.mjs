@@ -329,7 +329,9 @@ void main() {
     const mode = { value: 0 };
     window.__wd = {
       // tod: the hour being probed, so the record says which cells are lit at it.
-      scan(tod) {
+      // opts.sampleOnly: only the SAMPLE pass, read at the pixels the last full scan recorded - an
+      // arm changes what is painted, never the geometry, so the window map is taken once.
+      scan(tod, opts = {}) {
         const cam = D.camera; cam.updateMatrixWorld();
         const size = R.getDrawingBufferSize(new THREE.Vector2());
         const W = size.x, H = size.y;
@@ -384,7 +386,7 @@ void main() {
         const bg = scene.background, ac = R.autoClear, au = R.shadowMap.autoUpdate, tm = R.toneMapping;
         scene.background = null; R.autoClear = false; R.shadowMap.autoUpdate = false; R.toneMapping = THREE.NoToneMapping;
         const bufs = [];
-        for (const md of [0, 1, 2]) {
+        for (const md of opts.sampleOnly ? [2] : [0, 1, 2]) {
           mode.value = md;
           R.setRenderTarget(rt); R.setClearColor(0x000000, 0); R.clear(true, true, true);
           R.render(scene, cam);
@@ -399,6 +401,20 @@ void main() {
         for (const m of flats.values()) m.dispose();
         for (const m of ids.values()) m.dispose();
         // Classify. Readback is bottom-up.
+        const b64 = (arr) => {
+          const u8 = new Uint8Array(arr.buffer);
+          let str = '';
+          for (let i = 0; i < u8.length; i += 32768) str += String.fromCharCode.apply(null, u8.subarray(i, i + 32768));
+          return btoa(str);
+        };
+        if (opts.sampleOnly) {
+          const last = window.__wdLast, Cs = bufs[0];
+          if (!last || last.W !== W || last.H !== H) throw new Error('win-detail: a sample-only scan needs a full scan first');
+          const lodS = new Float32Array(last.s.length), emS = new Float32Array(last.s.length);
+          for (let j = 0; j < last.s.length; j++) { lodS[j] = Cs[last.s[j]]; emS[j] = Cs[last.s[j] + 1]; }
+          return { lod: b64(lodS), em: b64(emS), n: last.s.length };
+        }
+        const sList = [];
         const [A, B, C] = bufs;
         const keyOf = new Map(), keys = [];
         const pix = [], key = [], pu = [], pv = [], lod = [], tmaj = [], tmin = [], emv = [];
@@ -438,16 +454,11 @@ void main() {
             }
             const dudx = B[s], dudy = B[s + 1], dvdx = B[s + 2], dvdy = B[s + 3];
             const jx = Math.hypot(dudx * P[name].ex, dvdx * P[name].ey), jy = Math.hypot(dudy * P[name].ex, dvdy * P[name].ey);
-            pix.push(y * W + x); key.push(k); pu.push(hit.pane[0]); pv.push(hit.pane[1]);
+            pix.push(y * W + x); key.push(k); pu.push(hit.pane[0]); pv.push(hit.pane[1]); sList.push(s);
             lod.push(C[s]); tmaj.push(Math.max(jx, jy)); tmin.push(Math.min(jx, jy)); emv.push(C[s + 1]);
           }
         }
-        const b64 = (arr) => {
-          const u8 = new Uint8Array(arr.buffer);
-          let str = '';
-          for (let i = 0; i < u8.length; i += 32768) str += String.fromCharCode.apply(null, u8.subarray(i, i + 32768));
-          return btoa(str);
-        };
+        window.__wdLast = { W, H, s: sList };
         return { W, H, keys, counts,
           pix: b64(Int32Array.from(pix)), key: b64(Int32Array.from(key)), pu: b64(Float32Array.from(pu)),
           pv: b64(Float32Array.from(pv)), lod: b64(Float32Array.from(lod)), tmaj: b64(Float32Array.from(tmaj)),
@@ -522,6 +533,8 @@ async function probe() {
   const TAG = process.env.WD_TAG ?? 'wd151';
   const BOX = process.env.WD_BOX ? process.env.WD_BOX.split(',').map(Number) : [1285, 1340, 130, 220];
   const OUTD = process.env.WD_OUT ?? 'docs/measurements';
+  const ARMS = (process.env.WD_ARMS ?? '').split(',').map((a) => a.trim()).filter(Boolean);
+  const ARM_TIMES = (process.env.WD_ARM_TIMES ?? TIMES.join(',')).split(',');
   fs.mkdirSync(OUTD, { recursive: true }); fs.mkdirSync('docs/shots', { recursive: true });
   await ensureServer(PORT);
   const browser = await chromium.launch(launchOptions());
@@ -570,8 +583,27 @@ async function probe() {
       const where = await page.evaluate(([x, y]) => window.__wd.where(x, y), [cx, cy]);
       const boxIdx = detailIndex(lumaPlane(img), boxMask(img.width, img.height, BOX[0], BOX[1], BOX[2], BOX[3]));
       overlay(img, label, windows, BOX, `docs/shots/${TAG}-${shotName}-${tod}.overlay.png`, writePNG);
+      // THE ARMS: each one a painting (src/facades.js LIT_PAINT) the page switches to, the same windows
+      // measured again in the same frame. The window map is the full scan's; only what is drawn moves.
+      const arms = {};
+      for (const arm of ARM_TIMES.includes(tod) ? ARMS : []) {
+        const held = await page.evaluate((a) => __district.setLitWindows(a), arm);
+        const f0 = await page.evaluate(() => __district.frames);
+        await page.waitForFunction((f) => __district.frames > f + 4, f0, { timeout: 600000, polling: 200 });
+        const apng = `docs/shots/${TAG}-${arm}-${shotName}-${tod}.png`;
+        await page.screenshot({ path: apng, timeout: Number(process.env.WD_SHOT_TIMEOUT ?? 600000) });
+        const sr = await page.evaluate((t) => window.__wd.scan(t, { sampleOnly: true }), tod);
+        const arec = { ...rec, lod: fromB64(sr.lod, Float32Array), em: fromB64(sr.em, Float32Array) };
+        const aimg = readPNG(apng);
+        const aw = windowsOf(aimg, arec, r.keys).windows;
+        arms[arm] = { held, png: apng,
+          boxLdi: detailIndex(lumaPlane(aimg), boxMask(aimg.width, aimg.height, BOX[0], BOX[1], BOX[2], BOX[3])),
+          windows: aw.map((w) => ({ key: w.key, n: w.n, nIn: w.nIn, ldi: w.ldi, ldiEm: w.ldiEm, meanY: w.meanY, meanEm: w.meanEm, lod: w.lod })) };
+        console.log(`  arm ${arm}: held ${JSON.stringify(held)}; box LDI ${arms[arm].boxLdi.ldi?.toFixed(5)}`);
+      }
+      if (ARMS.length && ARM_TIMES.includes(tod)) await page.evaluate(() => __district.setLitWindows('shipped'));
       const res = { shot: shotName, tod, frames, png, counts: r.counts, box: BOX, boxLdi: boxIdx, boxWindows: boxWins, where,
-        windows: windows.map(({ label: _l, ...w }) => w) };
+        windows: windows.map(({ label: _l, ...w }) => w), arms };
       fs.writeFileSync(`${OUTD}/${TAG}-${shotName}-${tod}.json`, JSON.stringify(res, null, 1));
       all.push(res);
       summarise(res);
@@ -613,6 +645,28 @@ export function summarise(res, minIn = Number(process.env.WD_MIN_IN ?? 40)) {
   table('blind', (w) => `blind ${w.blind}`);
   table('interior', (w) => w.kind);
   table('size', (w) => (w.n < 200 ? 'a: < 200 px' : w.n < 1000 ? 'b: 200-1000 px' : w.n < 5000 ? 'c: 1000-5000 px' : 'd: >= 5000 px'));
+  // PAIRED: the same resolved lit windows in every arm, so a column is one term's move.
+  const arms = Object.keys(res.arms ?? {});
+  if (arms.length) {
+    const ids = new Set(resolved.map((w) => w.key));
+    const by = (arm) => new Map(res.arms[arm].windows.filter((w) => ids.has(w.key)).map((w) => [w.key, w]));
+    const A = Object.fromEntries(arms.map((a) => [a, by(a)]));
+    const groups = new Map([['all', resolved]]);
+    for (const w of resolved) {
+      const g = `${w.kind}${w.blind === 1 ? ' (half blind)' : ''}`;
+      if (!groups.has(g)) groups.set(g, []);
+      groups.get(g).push(w);
+    }
+    console.log(`  PAIRED, median LDI over the same windows (frame | emissive as sampled):`);
+    console.log(`    ${'group'.padEnd(26)} ${'n'.padStart(4)}  ${['shipped', ...arms].map((a) => a.padStart(20)).join('')}`);
+    for (const [g, ws] of groups) {
+      const col = (get) => { const [, m] = quant(ws.map(get)); const [, me] = quant(ws.map((w) => get(w, true))); return `${m?.toFixed(4) ?? '-'} | ${me?.toFixed(4) ?? '-'}`.padStart(20); };
+      console.log(`    ${g.padEnd(26)} ${String(ws.length).padStart(4)}  ${col((w, e) => (e ? w.ldiEm : w.ldi))}`
+        + arms.map((a) => col((w, e) => { const x = A[a].get(w.key); return x ? (e ? x.ldiEm : x.ldi) : null; })).join(''));
+    }
+    console.log(`    box: shipped ${res.boxLdi.ldi?.toFixed(5)}  ` + arms.map((a) => `${a} ${res.arms[a].boxLdi.ldi?.toFixed(5)}`).join('  '));
+  }
 }
 
 if (IS_MAIN && argv[0] === '--probe') await probe();
+if (IS_MAIN && argv[0] === '--summary') for (const f of argv.slice(1)) summarise(JSON.parse(fs.readFileSync(f, 'utf8')));

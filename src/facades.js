@@ -25,7 +25,7 @@
 // 1/tileU x 1/tileV and every building of that recipe shares one texture.
 
 import * as THREE from '../vendor/three.module.min.js';
-import { applyGlazingEnv, applyStorefrontCoating, applyGlassRoom } from './materials.js';
+import { applyGlazingEnv, applyStorefrontCoating, applyGlassRoom, applyLitRoom, setLitRoom, litRoomState } from './materials.js';
 
 // ---------------------------------------------------------------- determinism
 // Buildings must look the same on every load and in every session, so every
@@ -552,6 +552,9 @@ function glazingBars(rec, P, gx, gy, gw, gh) {
   return out;
 }
 
+/** glazingBars at the recipe's own panel size, for a gate that checks the two paintings against each other. */
+export function glazingBarsOf(rec, gx, gy, gw, gh) { return glazingBars(rec, rec.panel, gx, gy, gw, gh); }
+
 // One window opening: reveal, glass, soft occlusion under the lintel, sill and
 // its grime streak, mullions. Drawn into albedo and RM together; lit state is
 // recorded on the cell and rendered by drawLit so extra times of day cost a
@@ -740,6 +743,9 @@ function drawOpening(L, rec, cell, r) {
   let bh = 0;
   if (cell.blind > 0) {
     bh = cell.blind === 2 ? gh : gh * (0.28 + r() * 0.34);
+    // #151: where the blind's hem is, as a fraction of the pane, so a lit painting can split the pane
+    // where THIS blind is rather than at a height of its own. A record, not a draw: nothing consumed.
+    cell.blindH = bh / gh;
     al.g.fillStyle = cell.blind === 2 ? 'rgba(216,208,192,0.88)' : 'rgba(198,192,178,0.8)';
     al.g.fillRect(gx, gy, gw, bh);
     al.g.strokeStyle = 'rgba(120,114,102,0.35)';
@@ -883,9 +889,43 @@ export function litInterior(rec, cell, blind = cell.blind) {
  *   furnishGap  ISOLATION: a k >= 0.78 cell, which draws nothing, gets the counter
  *   emScale     ISOLATION: the emissive canvas's scale against the panel (0.5 ships)
  */
+const LIT_SHIPPED = Object.freeze({ frame: false, blindsOpen: false, noInterior: false, furnishGap: false, emScale: 0.5,
+  flatten: false, room: false });
 export const LIT_PAINT = Object.freeze({
-  shipped: Object.freeze({ frame: false, blindsOpen: false, noInterior: false, furnishGap: false, emScale: 0.5 }),
+  shipped: LIT_SHIPPED,
+  // The isolation arms: one term each against the shipped painting.
+  frame: Object.freeze({ ...LIT_SHIPPED, frame: true }),
+  blindsOpen: Object.freeze({ ...LIT_SHIPPED, blindsOpen: true }),
+  noInterior: Object.freeze({ ...LIT_SHIPPED, noInterior: true }),
+  furnishGap: Object.freeze({ ...LIT_SHIPPED, furnishGap: true }),
+  fullRes: Object.freeze({ ...LIT_SHIPPED, emScale: 1 }),
+  flat: Object.freeze({ ...LIT_SHIPPED, flatten: true }),
+  // The candidate's terms: the room on its flattened painting, and all three.
+  room: Object.freeze({ ...LIT_SHIPPED, flatten: true, room: true }),
+  candidate: Object.freeze({ ...LIT_SHIPPED, frame: true, flatten: true, room: true }),
 });
+// The fields that change a painted map; `room` is the shader's, so 'flat' and 'room' share maps.
+const LIT_TEX_FIELDS = ['frame', 'blindsOpen', 'noInterior', 'furnishGap', 'emScale', 'flatten'];
+const litTexKey = (paint) => LIT_TEX_FIELDS.map((f) => `${f}=${paint[f]}`).join(',');
+
+// sRGB byte <-> linear, for the flatten term's mean, which has to be taken in linear light: the map
+// is decoded on sampling, so the light a pane emits is the mean of the DECODED texels.
+const SRGB_LIN = new Float64Array(256);
+for (let i = 0; i < 256; i++) { const v = i / 255; SRGB_LIN[i] = v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }
+const linToSrgbByte = (l) => {
+  const v = l <= 0.0031308 ? 12.92 * l : 1.055 * l ** (1 / 2.4) - 0.055;
+  return Math.max(0, Math.min(255, Math.round(v * 255)));
+};
+/** The linear-light mean of the device pixels wholly inside a panel-space rect, as an sRGB fill. */
+function paneMean(eg, s, x, y, w, h) {
+  const X0 = Math.ceil(x * s), X1 = Math.floor((x + w) * s), Y0 = Math.ceil(y * s), Y1 = Math.floor((y + h) * s);
+  if (X1 <= X0 || Y1 <= Y0) return null;
+  const d = eg.getImageData(X0, Y0, X1 - X0, Y1 - Y0).data;
+  let r = 0, g = 0, b = 0;
+  const n = d.length / 4;
+  for (let i = 0; i < d.length; i += 4) { r += SRGB_LIN[d[i]]; g += SRGB_LIN[d[i + 1]]; b += SRGB_LIN[d[i + 2]]; }
+  return `rgb(${linToSrgbByte(r / n)},${linToSrgbByte(g / n)},${linToSrgbByte(b / n)})`;
+}
 
 // Emissive for one cell at one time of day. Also draws the light spilling onto
 // the reveal, which is what makes a lit window read as recessed at night.
@@ -966,6 +1006,21 @@ function drawLit(L, rec, cell, tod, paint = LIT_PAINT.shipped) {
       eg.fillRect(gx, ty, gw, gy + gh - ty);
       eg.fillStyle = `rgba(${ct},${a * 0.18})`;
       eg.fillRect(gx, ty, gw, Math.max(1, gh * 0.05));
+    }
+  }
+
+  // #151's flatten: each part of the pane - a half-drawn blind's cloth above its hem and the open
+  // glass below it, or the whole pane - replaced by its own linear-light mean. The painting stays
+  // the measure of how much light the window has; applyLitRoom decides where it lands. A fully
+  // drawn blind is a diffuser and keeps its painted glow.
+  if (paint.flatten && blind !== 2) {
+    const sc = eg.getTransform().a;
+    const hem = blind === 1 ? gy + gh * (cell.blindH ?? 0.4) : gy;
+    for (const [y0, y1] of hem > gy ? [[gy, hem], [hem, gy + gh]] : [[gy, gy + gh]]) {
+      const fill = paneMean(eg, sc, gx, y0, gw, y1 - y0);
+      if (!fill) continue;
+      eg.fillStyle = fill;
+      eg.fillRect(gx, y0, gw, y1 - y0);
     }
   }
 
@@ -2183,10 +2238,13 @@ export function facadeMaterial(name, { time = 'night' } = {}) {
     // #36: a room behind the glass, registered to THIS recipe's floor bands. See
     // glassRoomGeometry above and applyGlassRoom in src/materials.js.
     const g = glassRoomGeometry(m.recipe);
-    return applyGlassRoom(glazed, {
+    applyGlassRoom(glazed, {
       geo: { value: new THREE.Vector4(g.floorM, g.floor, g.ceiling, g.tileV) },
       dim: { value: new THREE.Vector2(g.width, g.depth) },
     });
+    // #151: the same room behind a LIT window, by the window's own light. Off unless setLitWindows
+    // switches to a painting with `room`; see applyLitRoom in src/materials.js.
+    return applyLitRoom(glazed, { pane: { value: new THREE.Vector2(g.sill, g.head) } });
   });
   setFacadeTime(name, time);
   return mat;
@@ -2302,9 +2360,10 @@ export function setFacadeTime(name, time) {
 let litActive = 'shipped';
 const litVariants = new Map();
 function litEmissive(name, tod, variant) {
-  const key = `${variant}:${name}:${tod}`;
+  const paint = LIT_PAINT[variant];
+  const key = `${litTexKey(paint)}:${name}:${tod}`;
   if (litVariants.has(key)) return litVariants.get(key);
-  const maps = facadeMaps(name), rec = maps.recipe, P = rec.panel, paint = LIT_PAINT[variant];
+  const maps = facadeMaps(name), rec = maps.recipe, P = rec.panel;
   const s = paint.emScale;
   const c = canvas(Math.round(P * s)), g = c.getContext('2d');
   g.setTransform(s, 0, 0, s, 0, 0);
@@ -2312,7 +2371,7 @@ function litEmissive(name, tod, variant) {
   g.fillRect(0, 0, P, P);
   for (const cell of maps.cells) drawLit({ P, em: { c, g } }, rec, cell, tod, paint);
   const t = toTexture(c, { srgb: true, repeatU: 1 / maps.tileU, repeatV: 1 / maps.tileV });
-  t.userData.litVariant = variant;
+  t.userData.litPaint = litTexKey(paint);
   litVariants.set(key, t);
   return t;
 }
@@ -2343,6 +2402,7 @@ export function setLitWindows(variant = 'shipped') {
     throw new Error(`setLitWindows: unknown painting '${variant}' (want one of ${Object.keys(LIT_PAINT).join(', ')})`);
   }
   litActive = variant;
+  setLitRoom(LIT_PAINT[variant].room ? 1 : 0);
   for (const n of RECIPE_NAMES) {
     const m = cache.get(`mat:${n}`);
     if (m) setFacadeTime(n, m.userData.facadeTime ?? 'night');
@@ -2356,10 +2416,10 @@ export function litWindowsState() {
     const m = cache.get(`mat:${n}`);
     if (!m) continue;
     materials++;
-    const v = m.emissiveMap?.userData?.litVariant ?? (Object.values(facadeMaps(n).emissive).includes(m.emissiveMap) ? 'shipped' : 'other');
+    const v = m.emissiveMap?.userData?.litPaint ?? (Object.values(facadeMaps(n).emissive).includes(m.emissiveMap) ? 'shipped' : 'other');
     held[v] = (held[v] ?? 0) + 1;
   }
-  return { variant: litActive, materials, held, built: litVariants.size };
+  return { variant: litActive, room: litRoomState().room, materials, held, built: litVariants.size };
 }
 
 /**

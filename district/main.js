@@ -30,7 +30,7 @@ import {
   planStreetSignage, bladeCells,
   setSignageTime, spillMaterial, soffitMaterial, setSpillScale, setSoffitScale, spillScaleOf,
 } from '../src/signage.js';
-import { buildingStyle } from '../src/facades.js';
+import { buildingStyle, setLitWindows, litWindowsState } from '../src/facades.js';
 import { setGlassRoom, glassRoomState } from '../src/materials.js';
 import { KerbFace } from '../src/kerb.js';
 import { CarContact, planFromCar } from '../src/carcontact.js';
@@ -3078,6 +3078,11 @@ window.__district = {
   setLeafTransmit: (k) => { furniture.setLeafTransmit(k); return furniture.leafTransmit(); },
   leafTransmit: () => furniture.leafTransmit(),
   facadeGlass: () => glassRoomState(),
+  // #151, A LIT WINDOW'S PAINTING (src/facades.js LIT_PAINT): every facade material's lit-window maps,
+  // switched to a second set painted from the same cells. 'shipped' is the build, the same texture
+  // objects; the call returns what the materials hold, read back off their emissive maps.
+  setLitWindows: (v) => setLitWindows(v),
+  litWindows: () => litWindowsState(),
   // THE NUMBER PLATE'S FACE (src/carbody.js PLATE): one uniform on every car material. 0 is the blank
   // plate the face replaced, on the plate's new 12 x 6 in geometry — the shape is not switchable.
   setCarPlate: (k) => setPlateText(k),

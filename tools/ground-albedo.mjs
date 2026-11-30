@@ -561,6 +561,15 @@ export const ARM_STATE = {
   leaf0: { albedo: null, skyProxy: false, nightGlowLux: 0, leafTransmit: 0 },
   leaf1: { albedo: null, skyProxy: false, nightGlowLux: 0, leafTransmit: 'demo' },
   leaf2: { albedo: null, skyProxy: false, nightGlowLux: 0, leafTransmit: 'on' },
+
+  // #151, A LIT WINDOW AT NIGHT (src/facades.js LIT_PAINT, src/materials.js applyLitRoom): `litWindows` is a
+  // PAINTING NAME pushed through __district.setLitWindows. win0 is 'shipped', the build before #151 bit for
+  // bit - the same emissive texture objects and the room term's uniform at 0 (tools/lit-window.mjs renders the
+  // untouched default against a replica of the pre-#151 material) - and is what ships. win1 is the candidate:
+  // the glazing bars black in the emissive, each pane flattened to its own mean, and the room behind it lit by
+  // that light. Words, so an arm reads the module's table and cannot drift from it.
+  win0: { albedo: null, skyProxy: false, nightGlowLux: 0, litWindows: 'shipped' },
+  win1: { albedo: null, skyProxy: false, nightGlowLux: 0, litWindows: 'candidate' },
 };
 
 /**
@@ -823,6 +832,12 @@ export async function setArm(page, name) {
       if (window.__armSavedLeaf === undefined) window.__armSavedLeaf = D.leafTransmit().value;
       leafTransmit = D.setLeafTransmit(s.leafTransmit ?? window.__armSavedLeaf);
     }
+    // #151's lit-window painting, saved and restored off the APP like every term above.
+    let litWindows = null;
+    if (D && D.setLitWindows) {
+      if (window.__armSavedLit === undefined) window.__armSavedLit = D.litWindows().variant;
+      litWindows = D.setLitWindows(s.litWindows ?? window.__armSavedLit);
+    }
     let carFinish = null;
     if (D && D.setCarLensFinish) {
       const fin = s.carFinish ?? [sv.finish.roughness, sv.finish.metalness];
@@ -916,6 +931,9 @@ export async function setArm(page, name) {
       // IN THE KEY: leaf0 and leaf1 differ in nothing else. Fifteenth time. Read back off the foliage
       // material: the k it carries, its uniform, and whether the define (the injection) is there.
       leafTransmit: leafTransmit ? [leafTransmit.value, leafTransmit.uniform, leafTransmit.define] : null,
+      // IN THE KEY: win0 and win1 differ in nothing else. Sixteenth time. Read back off the materials: the
+      // painting each facade material's emissive map was painted under, and the room term's uniform.
+      litWindows: litWindows ? [litWindows.variant, litWindows.room, JSON.stringify(litWindows.held)] : null,
       carTone: carTone ? [carTone.traffic ? +carTone.traffic.span.toFixed(3) : null,
         carTone.parked ? +carTone.parked.span.toFixed(3) : null] : null,
       carShells: (window.__district && window.__district.carShells)
@@ -958,7 +976,7 @@ export async function proveArmsDiffer(page, arms) {
   const EXACT = ['albedo', 'skyIlluminance', 'msWhitenAnti', 'ao', 'carLens', 'carProfile', 'carGlass',
     'carFront', 'carTyre', 'carFinish', 'carHub', 'carAlbedo', 'carGlassAlbedo', 'carGlassEnv', 'carShells',
     'carPaintTint', 'aoKernel', 'aoEmit', 'carCabin', 'carPlate', 'carLamp', 'bloomLit', 'bloomGlare', 'facadeGlass',
-    'leafTransmit'];
+    'leafTransmit', 'litWindows'];
   const toneClass = (t) => (Array.isArray(t) ? t.map((v) => (v === null ? null : v > 5 ? 'census' : 'legacy')) : t);
   const near = (a, b) => (Number.isFinite(a) && Number.isFinite(b)
     ? Math.abs(a - b) <= 0.05 * Math.max(Math.abs(a), Math.abs(b), 1e-9) : a === b);
