@@ -668,6 +668,23 @@ export function summarise(res, minIn = Number(process.env.WD_MIN_IN ?? 40)) {
         + arms.map((a) => col((w, e) => { const x = A[a].get(w); return x ? (e ? x.ldiEm : x.ldi) : null; })).join(''));
     }
     console.log(`    box: shipped ${res.boxLdi.ldi?.toFixed(5)}  ` + arms.map((a) => `${a} ${res.arms[a].boxLdi.ldi?.toFixed(5)}`).join('  '));
+    // PER WINDOW, which the table above cannot say: each column's median is a DIFFERENT window, so two arms'
+    // medians can rank one way while the arms rank the other way in most windows (#151: the composition's median
+    // read 0.0267 against the frame's 0.0225 while it sat below the frame in 11 of the 15 windows). WD_REF names
+    // an arm to compare the others against as well as the shipped painting.
+    const ref = process.env.WD_REF;
+    const pairs = arms.map((a) => [a, 'shipped']);
+    if (ref && arms.includes(ref)) for (const a of arms) if (a !== ref) pairs.push([a, ref]);
+    console.log(`  PER WINDOW, the same ${resolved.length} windows: arm / reference, and how many move up, down or stay within 0.5%`);
+    for (const [a, b] of pairs) {
+      const r = resolved.map((w) => {
+        const x = A[a].get(w)?.ldi, y = b === 'shipped' ? w.ldi : A[b].get(w)?.ldi;
+        return Number.isFinite(x) && Number.isFinite(y) && y > 0 ? x / y : null;
+      }).filter((v) => v !== null);
+      const [p10, p50, p90] = quant(r);
+      console.log(`    ${`${a} / ${b}`.padEnd(28)} n ${String(r.length).padStart(3)}  median x${p50?.toFixed(3) ?? '-'}  p10 x${p10?.toFixed(3) ?? '-'}  p90 x${p90?.toFixed(3) ?? '-'}`
+        + `   up ${r.filter((v) => v > 1.005).length}  down ${r.filter((v) => v < 0.995).length}  same ${r.filter((v) => v >= 0.995 && v <= 1.005).length}`);
+    }
   }
 }
 
